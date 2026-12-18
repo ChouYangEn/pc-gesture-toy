@@ -1,0 +1,194 @@
+"""平台層的介面：所有會「真的動到電腦」的事都經過這裡。
+
+- Windows 上是 :class:`gesture_toy.platform.win32.WindowsPlatform`（SendInput、os.startfile、視窗聚焦）。
+- 其他情況（Linux、測試、``--dry-run``）是 :class:`gesture_toy.platform.dryrun.DryRunPlatform`：
+  只記錄、不執行。
+
+規矩：
+- 指令一律是 argv list、``shell=False``，絕不 join 成字串丟給 shell。
+- 子行程的文字一律明寫編碼（預設 UTF-8、``errors="replace"``），不靠系統編碼（Windows 是 cp950）。
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Callable, Sequence
+
+COMMAND_MODES = ("capture", "detach", "console")
+OUTPUT_LIMIT = 20_000  # 回給 UI 的輸出最多幾個字
+
+
+@dataclass
+class CommandResult:
+    ok: bool
+    exit_code: int | None = None
+    output: str = ""
+    message: str = ""
+    timed_out: bool = False
+
+
+class PlatformError(RuntimeError):
+    """平台層做不到的事（找不到程式、Win32 呼叫失敗…）。訊息要能直接給人看。"""
+
+
+class Platform(ABC):
+    name = "abstract"
+    dry_run = False
+    supports_windows = False  # 能不能找視窗、聚焦、最小化
+
+    # ---- 鍵盤 ----
+    @abstractmethod
+    def send_hotkey(self, keys: Sequence[str]) -> None: ...
+
+    # ---- 開東西 ----
+    @abstractmethod
+    def open_url(self, url: str) -> None: ...
+
+    @abstractmethod
+    def open_path(self, path: str) -> None: ...
+
+    # ---- 指令 ----
+    def run_command(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: str | None = None,
+        mode: str = "capture",
+        timeout: float = 15.0,
+        encoding: str = "utf-8",
+    ) -> CommandResult:
+        return run_subprocess(argv, cwd=cwd, mode=mode, timeout=timeout, encoding=encoding)
+
+    # ---- 啟動器視窗 ----
+    def focus_window(self, title: str) -> bool:
+        """把標題是 ``title`` 的視窗叫到前景；找不到回 False。"""
+        return False
+
+    def minimize_window(self, title: str) -> bool:
+        return False
+
+    def is_window_foreground(self, title: str) -> bool:
+        return False
+
+    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str) -> str:
+        """開一個瀏覽器視窗到 ``url``；回傳用了哪一個（給 log 看）。"""
+        return "none"
+
+    # ---- 全域快捷鍵 ----
+    def start_hotkey_listener(
+        self, keys: Sequence[str], callback: Callable[[], None]
+    ) -> Callable[[], None] | None:
+        """註冊全域快捷鍵；回傳停止用的函式。不支援就回 None。"""
+        return None
+
+
+def _creationflags(mode: str) -> int:
+    if os.name != "nt":
+        return 0
+    if mode == "capture":
+        return getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    if mode == "console":
+        return getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010)
+    # detach：自己一個行程群組，GestureToy 關掉時不會被一起帶走
+    return getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200) | getattr(
+        subprocess, "DETACHED_PROCESS", 0x00000008
+    )
+
+
+def resolve_program(argv0: str, cwd: str | None = None) -> str | None:
+    """找出 argv[0] 的完整路徑。
+
+    Windows 的 CreateProcess 不會照 PATHEXT 補 ``.cmd``，所以 ``code``、``npm`` 這種要先用
+    :func:`shutil.which` 找出 ``code.cmd``。有寫路徑（含 ``/`` 或 ``\\``）的就照原樣。
+    """
+    if any(sep in argv0 for sep in ("/", "\\")):
+        candidate = argv0 if os.path.isabs(argv0) or cwd is None else os.path.join(cwd, argv0)
+        return candidate if os.path.exists(candidate) else None
+    return shutil.which(argv0)
+
+
+def run_subprocess(
+    argv: Sequence[str],
+    *,
+    cwd: str | None,
+    mode: str,
+    timeout: float,
+    encoding: str,
+) -> CommandResult:
+    """真的執行一個指令。argv 一定是 list、一定 ``shell=False``。"""
+    if isinstance(argv, (str, bytes)):
+        raise TypeError("argv 必須是 list，不能是字串（不准把指令 join 成字串給 shell）")
+    args = [str(a) for a in argv]
+    if not args:
+        return CommandResult(False, message="argv 是空的")
+    if mode not in COMMAND_MODES:
+        return CommandResult(False, message=f"不認得的 mode：{mode}")
+    if cwd is not None and not os.path.isdir(cwd):
+        return CommandResult(False, message=f"資料夾不存在：{cwd}（改設定檔裡這個動作的 cwd）")
+    program = resolve_program(args[0], cwd)
+    if program is None:
+        return CommandResult(False, message=f"找不到程式：{args[0]}（在 PATH 裡嗎？）")
+    args[0] = program
+    flags = _creationflags(mode)
+
+    if mode == "capture":
+        try:
+            proc = subprocess.run(
+                args,
+                cwd=cwd,
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding=encoding,
+                errors="replace",
+                timeout=timeout,
+                creationflags=flags,
+            )
+        except subprocess.TimeoutExpired as exc:
+            partial = _as_text(exc.stdout, encoding) + _as_text(exc.stderr, encoding)
+            return CommandResult(
+                False,
+                output=partial[-OUTPUT_LIMIT:],
+                message=f"超過 {timeout:g} 秒，已停止",
+                timed_out=True,
+            )
+        except OSError as exc:
+            return CommandResult(False, message=f"執行失敗：{exc}")
+        output = (proc.stdout or "") + (proc.stderr or "")
+        if len(output) > OUTPUT_LIMIT:
+            output = output[:OUTPUT_LIMIT] + "\n…（後面截掉了）"
+        return CommandResult(
+            proc.returncode == 0,
+            exit_code=proc.returncode,
+            output=output,
+            message="完成" if proc.returncode == 0 else f"結束碼 {proc.returncode}",
+        )
+
+    # detach / console：丟出去就不管
+    try:
+        subprocess.Popen(
+            args,
+            cwd=cwd,
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            stdout=None if mode == "console" else subprocess.DEVNULL,
+            stderr=None if mode == "console" else subprocess.DEVNULL,
+            creationflags=flags,
+            close_fds=True,
+        )
+    except OSError as exc:
+        return CommandResult(False, message=f"執行失敗：{exc}")
+    return CommandResult(True, message="已啟動")
+
+
+def _as_text(data: bytes | str | None, encoding: str) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode(encoding, errors="replace")
+    return data
