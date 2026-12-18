@@ -1,0 +1,111 @@
+"""合成的手：給測試與 ``--fake-camera`` 示範用。
+
+用「手掌大小 = 1」畫一隻手（手腕在原點、手指朝上），再平移、縮放到畫面上。
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Iterator
+
+from .landmarks import HandFrame
+
+# 手掌單位的座標，y 往下為正，所以手指朝上是負的 y
+_OPEN = [
+    (0.0, 0.0),                                               # 0 wrist
+    (-0.35, -0.25), (-0.6, -0.45), (-0.8, -0.65), (-0.95, -0.85),  # thumb
+    (-0.3, -0.95), (-0.35, -1.4), (-0.38, -1.7), (-0.4, -1.95),    # index
+    (0.0, -1.0), (0.0, -1.5), (0.0, -1.8), (0.0, -2.05),           # middle
+    (0.25, -0.95), (0.28, -1.4), (0.3, -1.65), (0.32, -1.9),       # ring
+    (0.48, -0.85), (0.55, -1.2), (0.6, -1.4), (0.63, -1.6),        # pinky
+]
+
+_FIST = [
+    (0.0, 0.0),
+    (-0.35, -0.25), (-0.45, -0.5), (-0.2, -0.65), (0.1, -0.7),     # 大拇指收進來
+    (-0.3, -0.95), (-0.33, -1.25), (-0.3, -1.05), (-0.28, -0.8),
+    (0.0, -1.0), (0.0, -1.3), (0.02, -1.08), (0.03, -0.82),
+    (0.25, -0.95), (0.27, -1.22), (0.27, -1.02), (0.26, -0.8),
+    (0.48, -0.85), (0.52, -1.08), (0.5, -0.92), (0.48, -0.75),
+]
+
+ASPECT = 4 / 3
+
+
+def _centroid(pts: list[tuple[float, float]]) -> tuple[float, float]:
+    idx = (0, 5, 9, 13, 17)
+    return (sum(pts[i][0] for i in idx) / 5, sum(pts[i][1] for i in idx) / 5)
+
+
+def hand(cx: float, cy: float, size: float = 0.15, *, pose: str = "open",
+         angle: float = 0.0, aspect: float = ASPECT, jitter: float = 0.0,
+         rng: random.Random | None = None) -> HandFrame:
+    """在畫面上 (cx, cy)（正規化座標，手掌中心）放一隻手。``size`` 是手掌大小（畫面高度的倍數）。"""
+    base = _OPEN if pose == "open" else _FIST
+    ox, oy = _centroid(base)
+    ca, sa = math.cos(angle), math.sin(angle)
+    rng = rng or random
+    pts = []
+    for x, y in base:
+        x, y = x - ox, y - oy
+        x, y = x * ca - y * sa, x * sa + y * ca
+        px = cx * aspect + x * size
+        py = cy + y * size
+        if jitter:
+            px += rng.gauss(0, jitter)
+            py += rng.gauss(0, jitter)
+        pts.append((px / aspect, py))
+    return HandFrame(tuple(pts), aspect=aspect)
+
+
+def frames(segments: list[tuple], fps: float = 30.0, t0: float = 0.0,
+           size: float = 0.15, jitter: float = 0.0, seed: int = 7) -> list[tuple[float, HandFrame | None]]:
+    """把一段段的腳本變成 (t, hand) 序列。
+
+    每段是 ``(秒數, 起點, 終點, 姿勢)``：起點／終點是 (cx, cy) 或 None（沒有手），姿勢 open／fist。
+    """
+    rng = random.Random(seed)
+    out: list[tuple[float, HandFrame | None]] = []
+    t = t0
+    dt = 1.0 / fps
+    for dur, start, end, pose in segments:
+        n = max(1, round(dur * fps))
+        for i in range(n):
+            if start is None:
+                out.append((t, None))
+            else:
+                k = i / max(1, n - 1) if n > 1 else 1.0
+                end_ = end if end is not None else start
+                cx = start[0] + (end_[0] - start[0]) * k
+                cy = start[1] + (end_[1] - start[1]) * k
+                out.append((t, hand(cx, cy, size, pose=pose, jitter=jitter, rng=rng)))
+            t += dt
+    return out
+
+
+def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, HandFrame | None]]:
+    """``--fake-camera`` 用的無限迴圈：停住→上滑、停住→右滑、停住→左滑、隨手晃（不該觸發）。"""
+    script = [
+        (1.2, None, None, "open"),
+        (0.4, (0.5, 0.95), (0.5, 0.62), "fist"),     # 手從下面舉起來（沒武裝，不算）
+        (0.3, (0.5, 0.62), None, "open"),
+        (1.9, (0.5, 0.62), None, "open"),            # 停住 → 武裝（多停一下，畫面上看得到「已武裝」）
+        (0.22, (0.5, 0.62), (0.5, 0.22), "open"),    # 上滑
+        (0.5, (0.5, 0.22), None, "open"),
+        (0.6, None, None, "open"),
+        (1.1, (0.38, 0.5), None, "open"),            # 停住 → 武裝
+        (0.2, (0.38, 0.5), (0.8, 0.52), "open"),     # 右滑
+        (0.6, None, None, "open"),
+        (1.1, (0.62, 0.5), None, "open"),
+        (0.2, (0.62, 0.5), (0.2, 0.48), "open"),     # 左滑
+        (0.6, None, None, "open"),
+        (2.5, (0.3, 0.55), (0.6, 0.45), "fist"),     # 握拳慢慢晃：不該觸發
+        (0.8, None, None, "open"),
+    ]
+    t = 0.0
+    while True:
+        seq = frames(script, fps=fps, t0=t, jitter=0.002, seed=int(t) + 1)
+        for item in seq:
+            yield item
+        t = seq[-1][0] + 1.0 / fps

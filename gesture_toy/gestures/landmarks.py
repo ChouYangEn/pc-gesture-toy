@@ -1,0 +1,87 @@
+"""一隻手的 21 個關鍵點（MediaPipe Hand Landmarker 的定義）與幾何小工具。
+
+座標：MediaPipe 給的是 0～1 的正規化座標（x 對寬、y 對高，y 往下）。
+這裡一律換成「以畫面高度為 1」的單位（x 乘上寬高比），水平與垂直的距離才可以直接比。
+
+這支檔案不 import mediapipe，所以測試與 Linux 都能用。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+WRIST = 0
+THUMB_CMC, THUMB_MCP, THUMB_IP, THUMB_TIP = 1, 2, 3, 4
+INDEX_MCP, INDEX_PIP, INDEX_DIP, INDEX_TIP = 5, 6, 7, 8
+MIDDLE_MCP, MIDDLE_PIP, MIDDLE_DIP, MIDDLE_TIP = 9, 10, 11, 12
+RING_MCP, RING_PIP, RING_DIP, RING_TIP = 13, 14, 15, 16
+PINKY_MCP, PINKY_PIP, PINKY_DIP, PINKY_TIP = 17, 18, 19, 20
+
+FINGERS = {
+    "index": (INDEX_MCP, INDEX_PIP, INDEX_DIP, INDEX_TIP),
+    "middle": (MIDDLE_MCP, MIDDLE_PIP, MIDDLE_DIP, MIDDLE_TIP),
+    "ring": (RING_MCP, RING_PIP, RING_DIP, RING_TIP),
+    "pinky": (PINKY_MCP, PINKY_PIP, PINKY_DIP, PINKY_TIP),
+}
+
+# 畫骨架用（跟 MediaPipe 的 HAND_CONNECTIONS 同樣的連法）
+CONNECTIONS = (
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (5, 9), (9, 10), (10, 11), (11, 12),
+    (9, 13), (13, 14), (14, 15), (15, 16),
+    (13, 17), (0, 17), (17, 18), (18, 19), (19, 20),
+)
+
+FINGER_RATIO = 1.15  # 指尖離手腕要比 PIP 遠這麼多倍才算伸直
+THUMB_RATIO = 1.1
+
+
+def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+@dataclass(frozen=True)
+class HandFrame:
+    """一格畫面裡的一隻手。``points`` 是 21 個 MediaPipe 正規化座標 (x, y)。"""
+
+    points: tuple[tuple[float, float], ...]
+    aspect: float = 4 / 3  # 畫面寬 ÷ 高
+
+    def __post_init__(self) -> None:
+        if len(self.points) != 21:
+            raise ValueError(f"一隻手要 21 個點，拿到 {len(self.points)} 個")
+
+    def p(self, i: int) -> tuple[float, float]:
+        """第 i 點，換成「畫面高度 = 1」的單位。"""
+        x, y = self.points[i]
+        return (x * self.aspect, y)
+
+    @property
+    def palm_center(self) -> tuple[float, float]:
+        idx = (WRIST, INDEX_MCP, MIDDLE_MCP, RING_MCP, PINKY_MCP)
+        xs = [self.p(i)[0] for i in idx]
+        ys = [self.p(i)[1] for i in idx]
+        return (sum(xs) / len(xs), sum(ys) / len(ys))
+
+    @property
+    def palm_size(self) -> float:
+        """手腕到中指根部的距離：拿來當尺，人離鏡頭遠近都一樣用。"""
+        return _dist(self.p(WRIST), self.p(MIDDLE_MCP))
+
+    def finger_extended(self, name: str) -> bool:
+        _mcp, pip, _dip, tip = FINGERS[name]
+        w = self.p(WRIST)
+        return _dist(w, self.p(tip)) > _dist(w, self.p(pip)) * FINGER_RATIO
+
+    def thumb_extended(self) -> bool:
+        ref = self.p(PINKY_MCP)
+        return _dist(self.p(THUMB_TIP), ref) > _dist(self.p(THUMB_MCP), ref) * THUMB_RATIO
+
+    def is_open_palm(self, require_thumb: bool = True) -> bool:
+        if self.palm_size < 1e-4:
+            return False
+        if not all(self.finger_extended(f) for f in FINGERS):
+            return False
+        return self.thumb_extended() if require_thumb else True
