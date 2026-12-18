@@ -1,0 +1,293 @@
+"""把設定、平台、動作、鏡頭、偵測器、事件綁在一起的那一個物件。
+
+網頁（server.py）、鏡頭執行緒、全域快捷鍵都只跟這裡講話。
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from . import config as configmod
+from .actions import ActionResult, Dispatcher
+from .config import Config, ConfigError
+from .events import EventHub
+from .gestures.camera import CameraWorker, FakeCameraWorker, camera_support
+from .gestures.detector import GESTURES, GestureDetector
+from .gestures.landmarks import HandFrame
+from .platform import Platform, PlatformError
+
+log = logging.getLogger(__name__)
+
+WINDOW_TITLE = "GestureToy ✦ Launcher"  # 跟 web/index.html 的 <title> 一致；找視窗靠它
+DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
+LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
+
+
+class _Sink:
+    """一個鏡頭執行緒專用的入口；舊的執行緒（已經被換掉的）講話一律忽略。"""
+
+    def __init__(self, rt: "Runtime", gen: int) -> None:
+        self.rt, self.gen = rt, gen
+
+    def on_frame(self, t: float, hand: HandFrame | None) -> None:
+        if self.gen == self.rt._camera_gen:
+            self.rt._on_frame(t, hand)
+
+    def on_status(self, state: str, message: str = "") -> None:
+        if self.gen == self.rt._camera_gen:
+            self.rt._set_camera_state(state, message)
+
+
+class Runtime:
+    def __init__(self, cfg: Config, platform: Platform, *, token: str, port: int, home: Path,
+                 fake_camera: bool = False) -> None:
+        self.config = cfg
+        self.platform = platform
+        self.token = token
+        self.port = port
+        self.home = home
+        self.fake_camera = fake_camera
+        self.hub = EventHub()
+        self.dispatcher = Dispatcher(platform, self, lambda: self.config)
+        self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="action")
+
+        self._cam_lock = threading.Lock()
+        self._camera: CameraWorker | FakeCameraWorker | None = None
+        self._camera_gen = 0
+        self.camera_state: dict[str, Any] = {"state": "off", "message": ""}
+
+        self._det_lock = threading.Lock()
+        self.detector = GestureDetector(cfg.detector)
+        self._last_detector_push = 0.0
+        self._last_landmark_push = 0.0
+        self._hand_visible = False
+
+        self.ui_visible = True
+        self._hotkey_stop = None
+        self.hotkey_error = ""
+        self._config_mtime = self._mtime()
+
+    # ------------------------------------------------------------ 基本
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/?token={self.token}"
+
+    def public_state(self) -> dict[str, Any]:
+        ok, why = (True, "") if self.fake_camera else camera_support()
+        with self._det_lock:
+            snap = self.detector.snapshot(time.monotonic())
+        return {
+            "version": __version__,
+            "title": WINDOW_TITLE,
+            "config": self.config.public(),
+            "camera": self.camera_state,
+            "camera_supported": ok,
+            "camera_unsupported_reason": why,
+            "fake_camera": self.fake_camera,
+            "detector": snap,
+            "gestures": list(GESTURES),
+            "platform": {"name": self.platform.name, "dry_run": self.platform.dry_run},
+            "hotkey_error": self.hotkey_error,
+        }
+
+    def start(self) -> None:
+        self._register_hotkey()
+        if self.config.camera.enabled or self.fake_camera:
+            self.camera_on()
+
+    def shutdown(self) -> None:
+        self.camera_off()
+        if self._hotkey_stop:
+            self._hotkey_stop()
+            self._hotkey_stop = None
+        self.hub.close()
+        self.executor.shutdown(wait=False, cancel_futures=True)
+
+    # ------------------------------------------------------------ 視窗
+
+    def open_window(self) -> str:
+        app = self.config.app
+        if app.browser == "none":
+            return "none"
+        used = self.platform.launch_browser(
+            self.url, browser=app.browser, window=app.window,
+            profile_dir=str(self.home / "browser-profile"),
+        )
+        log.info("開啟啟動器視窗（%s）", used)
+        return used
+
+    def ui_show(self, menu: str | None = None, source: str = "ui") -> None:
+        self.ui_visible = True
+        self.hub.publish({"type": "ui", "op": "show", "menu": menu, "source": source})
+        if self.platform.supports_windows:
+            if not self.platform.focus_window(WINDOW_TITLE):
+                self.open_window()
+        elif self.hub.client_count == 0:
+            self.open_window()
+
+    def ui_hide(self, source: str = "ui") -> None:
+        self.ui_visible = False
+        self.hub.publish({"type": "ui", "op": "hide", "source": source})
+        self.platform.minimize_window(WINDOW_TITLE)
+
+    def ui_toggle(self, source: str = "ui") -> None:
+        if self.platform.supports_windows:
+            visible = self.platform.is_window_foreground(WINDOW_TITLE)
+        else:
+            visible = self.ui_visible
+        if visible:
+            self.ui_hide(source)
+        else:
+            self.ui_show(source=source)
+
+    def _register_hotkey(self) -> None:
+        if self._hotkey_stop:
+            self._hotkey_stop()
+            self._hotkey_stop = None
+        keys = self.config.app.summon_hotkey
+        self.hotkey_error = ""
+        if not keys:
+            return
+        try:
+            self._hotkey_stop = self.platform.start_hotkey_listener(
+                keys, lambda: self.executor.submit(self.ui_toggle, "hotkey")
+            )
+        except PlatformError as exc:
+            self.hotkey_error = str(exc)
+            log.warning("%s", exc)
+
+    # ------------------------------------------------------------ 動作
+
+    def run_action(self, action_id: str, source: str = "ui") -> ActionResult:
+        result = self.dispatcher.run(action_id, source)
+        ev = result.public()
+        if ev.get("output") and len(ev["output"]) > 4000:
+            ev["output"] = ev["output"][:4000] + "\n…"
+        self.hub.publish({"type": "action", **ev})
+        return result
+
+    def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False) -> str | None:
+        action_id = self.config.bindings.get(gesture)
+        action = self.config.action(action_id) if action_id else None
+        self.hub.publish({
+            "type": "gesture", "gesture": gesture, "action": action_id,
+            "label": action.label if action else "", "source": source, "blur": blur,
+        })
+        if action_id:
+            self.executor.submit(self.run_action, action_id, source)
+        return action_id
+
+    # ------------------------------------------------------------ 鏡頭
+
+    def camera_on(self) -> dict[str, Any]:
+        with self._cam_lock:
+            if self._camera is not None and self._camera.is_alive():
+                return self.camera_state
+            if not self.fake_camera:
+                ok, why = camera_support()
+                if not ok:
+                    self._set_camera_state("unavailable", why)
+                    return self.camera_state
+            self._camera_gen += 1
+            sink = _Sink(self, self._camera_gen)
+            with self._det_lock:
+                self.detector = GestureDetector(self.config.detector)
+            if self.fake_camera:
+                self._camera = FakeCameraWorker(sink)
+            else:
+                self._camera = CameraWorker(self.config.camera, self.home / "models", sink)
+            self._set_camera_state("starting", "")
+            self._camera.start()
+            return self.camera_state
+
+    def camera_off(self) -> dict[str, Any]:
+        with self._cam_lock:
+            cam = self._camera
+            self._camera = None
+            self._camera_gen += 1  # 舊執行緒之後講的話都不算
+        if cam is not None:
+            cam.stop()
+        self._set_camera_state("off", "")
+        self.hub.publish({"type": "landmarks", "points": None})
+        return self.camera_state
+
+    def _set_camera_state(self, state: str, message: str = "") -> None:
+        self.camera_state = {"state": state, "message": message}
+        self.hub.publish({"type": "camera", **self.camera_state})
+
+    def _on_frame(self, t: float, hand: HandFrame | None) -> None:
+        with self._det_lock:
+            events = self.detector.update(t, hand)
+            snap = self.detector.snapshot(t)
+        for ev in events:
+            if ev.kind == "gesture":
+                self.handle_gesture(ev.gesture, "gesture", blur=bool(ev.data.get("blur")))
+        if events or t - self._last_detector_push >= DETECTOR_PUSH_INTERVAL:
+            self._last_detector_push = t
+            self.hub.publish({"type": "detector", **snap,
+                              "events": [e.kind for e in events]})
+        if not self.config.camera.preview:
+            return
+        if hand is None:
+            if self._hand_visible:
+                self._hand_visible = False
+                self.hub.publish({"type": "landmarks", "points": None})
+        elif t - self._last_landmark_push >= LANDMARK_PUSH_INTERVAL:
+            self._last_landmark_push = t
+            self._hand_visible = True
+            # 只送 21 個點（x 已換成畫面高度單位前的正規化座標），從來不送影像
+            self.hub.publish({
+                "type": "landmarks",
+                "points": [[round(x, 4), round(y, 4)] for x, y in hand.points],
+                "aspect": round(hand.aspect, 4),
+            })
+
+    # ------------------------------------------------------------ 設定熱重載
+
+    def _mtime(self) -> float:
+        src = self.config.source
+        try:
+            return src.stat().st_mtime if src else 0.0
+        except OSError:
+            return 0.0
+
+    def reload_if_changed(self) -> bool:
+        src = self.config.source
+        if src is None:
+            return False
+        m = self._mtime()
+        if m == self._config_mtime:
+            return False
+        self._config_mtime = m
+        try:
+            new = configmod.load(src)
+        except ConfigError as exc:
+            log.warning("設定檔有錯，繼續用舊的：\n%s", exc)
+            self.hub.publish({"type": "config_error", "problems": exc.problems})
+            return False
+        self.apply_config(new)
+        return True
+
+    def apply_config(self, new: Config) -> None:
+        old = self.config
+        self.config = new
+        if new.app.port != old.app.port or new.app.browser != old.app.browser or new.app.window != old.app.window:
+            log.info("[app] 的 port／browser／window 要重新啟動才會生效")
+        if new.app.summon_hotkey != old.app.summon_hotkey:
+            self._register_hotkey()
+        running = self._camera is not None
+        if new.camera != old.camera or new.detector != old.detector:
+            if new.camera.enabled != old.camera.enabled:
+                (self.camera_on if new.camera.enabled else self.camera_off)()
+            elif running:
+                self.camera_off()
+                self.camera_on()
+        log.info("設定檔已重新載入（%d 個動作）", len(new.actions))
+        self.hub.publish({"type": "config", "config": new.public()})

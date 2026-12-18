@@ -1,0 +1,152 @@
+"""``python -m gesture_toy``：讀設定 → 起本機 server → 開啟動器視窗。
+
+    python -m gesture_toy                 # 照設定檔
+    python -m gesture_toy --check         # 只檢查設定檔
+    python -m gesture_toy --camera on     # 這次開鏡頭（不改設定檔）
+    python -m gesture_toy --dry-run       # 什麼都不真的做（Linux 上一律是這樣）
+    python -m gesture_toy --fake-camera   # 合成的手（示範用，隱含 --dry-run）
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import logging.handlers
+import os
+import secrets
+import socket
+import sys
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+from . import __version__
+from . import config as configmod
+from .config import ConfigError
+
+log = logging.getLogger("gesture_toy")
+
+
+def home_dir() -> Path:
+    env = os.environ.get("GESTURE_TOY_HOME")
+    return Path(env) if env else configmod.REPO_ROOT / "var"
+
+
+def _utf8_stdio() -> None:
+    # Windows 的系統編碼是 cp950；導到檔案或管線時一律用 UTF-8，emoji、中文才不會炸
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
+def _setup_logging(home: Path, verbose: bool) -> None:
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
+    if sys.stderr is not None:  # pythonw 沒有主控台
+        h = logging.StreamHandler(sys.stderr)
+        h.setFormatter(fmt)
+        root.addHandler(h)
+    (home / "logs").mkdir(parents=True, exist_ok=True)
+    fh = logging.handlers.RotatingFileHandler(
+        home / "logs" / "gesture-toy.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+    )
+    fh.setFormatter(fmt)
+    root.addHandler(fh)
+    for noisy in ("uvicorn", "uvicorn.error", "uvicorn.access", "httpx"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _say(text: str) -> None:
+    if sys.stdout is not None:
+        print(text, flush=True)
+
+
+def _port_in_use(port: int) -> bool:
+    """有人在聽這個 port 嗎？（用 connect 判斷：bind 測試會被 TIME_WAIT 誤判）"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m gesture_toy", description="GestureToy 生活啟動器")
+    p.add_argument("--config", type=Path, help="設定檔（預設 config/actions.toml，沒有就用 actions.example.toml）")
+    p.add_argument("--port", type=int, help="覆寫 [app].port")
+    p.add_argument("--camera", choices=("on", "off"), help="這次開／關鏡頭（不改設定檔）")
+    p.add_argument("--dry-run", action="store_true", help="不真的送鍵、不開程式（只記錄）")
+    p.add_argument("--fake-camera", action="store_true", help="用合成的手示範手勢（隱含 --dry-run）")
+    p.add_argument("--no-browser", action="store_true", help="啟動時不開視窗")
+    p.add_argument("--check", action="store_true", help="只檢查設定檔就結束")
+    p.add_argument("--verbose", action="store_true")
+    p.add_argument("--version", action="version", version=f"GestureToy {__version__}")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
+    args = build_parser().parse_args(argv)
+    home = home_dir()
+    _setup_logging(home, args.verbose)
+
+    try:
+        cfg = configmod.load(args.config)
+    except ConfigError as exc:
+        _say(str(exc))
+        return 2
+
+    if args.check:
+        n_user = sum(1 for a in cfg.actions.values() if not a.builtin)
+        _say(f"OK：{cfg.source}")
+        _say(f"  動作 {n_user} 個、選單首頁 {len(cfg.launcher)} 項、手勢綁定 {len(cfg.bindings)} 個")
+        for g, aid in cfg.bindings.items():
+            _say(f"  {g:12s} → {aid}（{cfg.actions[aid].label}）")
+        return 0
+
+    if args.camera:
+        cfg = replace(cfg, camera=replace(cfg.camera, enabled=args.camera == "on"))
+
+    from .platform import get_platform
+    from .runtime import Runtime
+    from .server import create_app
+    import uvicorn
+
+    dry = args.dry_run or args.fake_camera or os.name != "nt"
+    platform = get_platform(dry_run=dry)
+    port = args.port or cfg.app.port
+    if _port_in_use(port):
+        _say(f"127.0.0.1:{port} 已經被用了——GestureToy 是不是已經在跑？要換 port 用 --port。")
+        return 3
+
+    token = secrets.token_urlsafe(24)
+    rt = Runtime(cfg, platform, token=token, port=port, home=home, fake_camera=args.fake_camera)
+    app = create_app(rt)
+    server = uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=port, log_level="warning", access_log=False,
+        timeout_graceful_shutdown=2, lifespan="on",
+    ))
+
+    _say(f"GestureToy {__version__}  ·  {'DRY-RUN（只記錄、不執行）' if dry else 'Windows'}  ·  設定檔 {cfg.source}")
+    _say(f"啟動器網址（含這次的 token，只在這個視窗顯示）：\n  {rt.url}")
+    if cfg.app.summon_hotkey:
+        _say(f"全域快捷鍵：{' + '.join(cfg.app.summon_hotkey)}　｜　Ctrl+C 結束")
+
+    if cfg.app.open_on_start and not args.no_browser:
+        def open_when_ready() -> None:
+            for _ in range(100):
+                if server.started:
+                    rt.open_window()
+                    return
+                time.sleep(0.05)
+        threading.Thread(target=open_when_ready, name="open-window", daemon=True).start()
+
+    server.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
