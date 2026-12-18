@@ -1,0 +1,251 @@
+# GestureToy ✦ 生活啟動器
+
+Windows 上的一個「生活啟動器」：一個好看的本機網頁 UI（可以是小視窗，也可以全螢幕沉浸），
+裡面的每一個方塊都是你在設定檔裡綁好的東西——快捷鍵、CLI 工具、網址（影片連結也是）、資料夾、程式。
+
+- **滑鼠鍵盤就能完整使用**，鏡頭是選配，關掉一樣好用。
+- **鏡頭手勢**（選配）：張開手掌停 0.5 秒＝武裝，之後 2 秒內往上滑叫出選單、左右快揮切換虛擬桌面。
+- **全部是資料**：動作、選單、手勢綁定都寫在 `config/actions.toml`，改完存檔幾秒內自動套用，不用改程式。
+
+這是一個實驗：「這東西用起來到底爽不爽？」成功的定義是——一週後它還開著。
+
+![鏡頭開著、已武裝](docs/screenshots/launcher-camera-armed.jpg)
+
+| 鏡頭關著（純滑鼠鍵盤） | 子選單 | 指令輸出 |
+|---|---|---|
+| ![](docs/screenshots/launcher-camera-off.jpg) | ![](docs/screenshots/submenu.jpg) | ![](docs/screenshots/command-output.jpg) |
+
+> 截圖是在 Linux 上用 dry-run＋模擬鏡頭（合成的手）拍的：`node tools/screenshots.cjs`。
+
+---
+
+## Windows 快速開始
+
+需要 Python 3.11 以上（`py --version` 看一下）。在 PowerShell 裡：
+
+```powershell
+git clone <這個 repo 的網址> pc-gesture-toy   # 或在 GitHub 上 Download ZIP 解壓縮
+cd pc-gesture-toy
+
+py -3 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt   # 只要滑鼠鍵盤
+.\.venv\Scripts\python -m gesture_toy
+```
+
+會自動開一個 Edge（沒有就 Chrome）的 app 模式視窗。之後：
+
+- **全域快捷鍵 `Ctrl + Alt + Space`**：隨時叫出／收起選單。
+- 方塊用滑鼠點，或 `← ↑ → ↓` 移動、`Enter` 執行、`1`–`9`／`0` 直接按、`Esc` 收起（退回上一層）、`C` 開關鏡頭。
+- 結束：在跑它的 PowerShell 按 `Ctrl + C`。
+
+要鏡頭手勢的話，多裝一包（會連 OpenCV 一起裝）：
+
+```powershell
+.\.venv\Scripts\python -m pip install -r requirements-camera.txt
+.\.venv\Scripts\python -m gesture_toy --camera on
+```
+
+第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`）。
+
+懶得打指令也可以用小幫手（第一次會自己建 `.venv`、裝套件）：
+
+```powershell
+.\tools\start.ps1            # 只要滑鼠鍵盤
+.\tools\start.ps1 -Camera    # 連鏡頭一起
+.\tools\start.ps1 -Check     # 只檢查設定檔
+.\tools\autostart.ps1        # 開機登入時自動啟動（沒有主控台視窗；-Remove 取消）
+```
+
+如果 PowerShell 說不能執行指令碼：`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
+
+### 其他參數
+
+```powershell
+python -m gesture_toy --check          # 只檢查設定檔（列出所有錯誤）
+python -m gesture_toy --port 8800      # 換 port
+python -m gesture_toy --no-browser     # 不自動開視窗（網址會印在主控台，含這次的 token）
+python -m gesture_toy --dry-run        # 什麼都不真的做，只記錄（試設定用）
+python -m gesture_toy --fake-camera    # 用合成的手示範整條手勢管線（隱含 --dry-run）
+python run.py                          # 等於 python -m gesture_toy
+```
+
+---
+
+## 改設定：綁快捷鍵、CLI 工具、網址
+
+```powershell
+Copy-Item config\actions.example.toml config\actions.toml
+notepad config\actions.toml
+```
+
+`config/actions.toml` 不進版控，是你自己的。存檔後**幾秒內自動重新載入**；寫錯的話網頁上方會列出
+「哪一個動作、哪一個欄位、是不是打錯字」，舊的設定繼續用。也可以先跑 `python -m gesture_toy --check`。
+檔案用 UTF-8 存（VS Code、記事本預設都是；有沒有 BOM 都可以）。
+
+每個動作長這樣：
+
+```toml
+[[actions]]
+id = "desktop-next"          # 小寫英數與 - _ .
+type = "hotkey"
+label = "下一個桌面"          # 方塊上的字
+icon = "desktop-next"        # 內建圖示名稱，或直接放一個 emoji
+color = "#7c5cff"            # 方塊的主色
+category = "桌面"
+keys = ["ctrl", "win", "right"]
+```
+
+| type | 欄位 | 做什麼 |
+|---|---|---|
+| `hotkey` | `keys = ["ctrl","win","right"]`、`hide_first = true`（先把選單收起來，快捷鍵才會送到原本的視窗） | 用 Win32 SendInput 送出快捷鍵 |
+| `command` | `argv = ["git","status"]`、`cwd = "C:/work/sandbox-app"`、`mode = "capture" \| "detach" \| "console"`、`timeout = 15`、`encoding = "utf-8"` | 執行 CLI。`capture` 的輸出會顯示在網頁右邊；`detach` 開了就不管（GUI 程式）；`console` 開一個新主控台視窗 |
+| `url` | `url = "https://…"` | 用預設瀏覽器開（影片連結、`ms-settings:` 也可以） |
+| `open` | `path = "C:/work"`、`"~"`、`"%USERPROFILE%/Downloads"` | 開檔案、資料夾或程式 |
+| `menu` | `items = ["play-pause","vol-up"]` | 子選單 |
+
+幾個例子：
+
+```toml
+[[actions]]
+id = "lofi"
+type = "url"
+label = "Lo-fi 音樂"
+icon = "🎧"
+url = "https://www.youtube.com/results?search_query=lofi+hip+hop"
+
+[[actions]]
+id = "code-here"
+type = "command"
+label = "用 VS Code 開專案"
+argv = ["code", "C:/work/sandbox-app"]   # code.cmd 也找得到
+mode = "detach"
+
+[[actions]]
+id = "big-log"
+type = "command"
+label = "最近的 commit"
+argv = ["git", "log", "--oneline", "-15"]
+cwd = "C:/work/sandbox-app"
+```
+
+- **`argv` 一定是 list**，每個參數一格；程式不會把它拼成一串交給 shell（所以 `&&`、`|`、重新導向都不會作用）。
+  真的需要 shell 功能，就自己寫明 `argv = ["cmd", "/c", "…"]` 或 `["pwsh", "-File", "C:/work/my-script.ps1"]`。
+- 舊工具輸出 cp950 亂碼的話，在那個動作加 `encoding = "cp950"`。
+- 按鍵名稱：`ctrl alt shift win`、`a`–`z`、`0`–`9`、`f1`–`f24`、`left right up down`、`enter esc tab space`、
+  `home end pageup pagedown insert delete backspace`、`printscreen`、
+  媒體鍵 `playpause nexttrack prevtrack mediastop mute volumeup volumedown`、標點 `comma period slash minus equal …`。
+- 內建圖示：`desktop-prev desktop-next desktop grid stack music play play-pause next volume-up volume-down mute
+  note folder terminal git globe gear scissors camera hand arrow-up arrow-down arrow-left arrow-right bolt star
+  home search lock clock moon`。
+
+選單首頁的順序寫在 `[launcher] items = [...]`；不寫的話就是「不在子選單裡的動作」照檔案順序。
+
+### 手勢綁定也是資料
+
+```toml
+[gestures.bindings]
+swipe_up = "ui.show"          # 內建：ui.show／ui.hide／ui.toggle
+swipe_left = "desktop-prev"
+swipe_right = "desktop-next"
+swipe_down = "media"          # 綁到一個 menu＝叫出選單並直接打開那個子選單
+```
+
+可用的手勢：`swipe_up`、`swipe_down`、`swipe_left`、`swipe_right`。網頁左邊每個手勢旁的「試試」按鈕
+可以不開鏡頭就試綁定。
+
+### 其他設定
+
+```toml
+[app]
+port = 8765
+browser = "auto"     # auto | edge | chrome | default（一般分頁）| none（不自動開視窗）
+window = "app"       # app＝獨立小視窗 | fullscreen＝全螢幕沉浸（F11 可切換）
+open_on_start = true
+summon_hotkey = ["ctrl", "alt", "space"]   # [] 關掉
+
+[camera]
+enabled = false      # 啟動時要不要開鏡頭
+device = 0           # 第幾支鏡頭
+mirror = true
+preview = true       # 狀態球裡畫手的骨架（只有 21 個點，沒有影像）
+
+[gestures]
+arm_hold = 0.5       # 停幾秒武裝
+arm_window = 2.0     # 武裝後幾秒內有效
+cooldown = 0.8
+swipe_distance = 1.6 # 滑動至少幾個「手掌」遠（人離鏡頭遠近都一樣）
+swipe_time = 0.45    # 而且要在幾秒內滑完
+```
+
+---
+
+## 鏡頭：開、關、隱私
+
+- **開關**：右上角的 `CAM` 開關、鍵盤 `C`、啟動參數 `--camera on|off`，或設定檔 `[camera] enabled`。
+  關掉＝釋放鏡頭裝置（鏡頭燈會熄）。
+- **看得到它開著**：右上角的狀態膠囊（關閉／偵測中／停住…／已武裝 1.4s／觸發！）和中間的狀態球；
+  開著的時候狀態球下方有紅字「鏡頭開啟中」。
+- **影像不落地、不上網**：畫面只在記憶體裡交給 MediaPipe 算出 21 個點就丟掉，不存檔、不送到網路，
+  連網頁都拿不到影像——狀態球裡的骨架是用那 21 個點畫的。整個程式唯一會連網的是第一次下載模型。
+  細節：[docs/security.md](docs/security.md)。
+
+## 三個手勢
+
+| 手勢 | 怎麼比 | 預設做什麼 |
+|---|---|---|
+| ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2 秒內的滑動才算數 |
+| ↑ 上滑 | 武裝後，手**由下往上**快速滑一段（大約 1.5～2 個手掌的距離、半秒內） | 叫出選單（把視窗拉到最前面） |
+| ← → 左右揮 | 武裝後，手**快速往左／往右**揮 | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
+
+為什麼要先武裝：抓頭、拿杯子、揮手打招呼都很像手勢（HCI 裡叫 Midas touch 問題）。
+「張開手掌停住」是日常很少做的動作，當成開關，誤觸會少很多。觸發後有 0.8 秒冷卻，揮完把手收回來不會被當成反方向。
+
+---
+
+## 已知限制（請先讀）
+
+- **只在 Windows 上真的會動**。其他系統一律 dry-run（只記錄）。
+- **鏡頭、真的送鍵、視窗聚焦，在開發環境（Linux 容器、沒有鏡頭）都沒辦法實測**；
+  手勢偵測是用合成的關鍵點序列測的。第一次在 Windows 上用，`[gestures]` 的數字可能要調。
+- **便宜的 webcam 揮太快會糊掉**，MediaPipe 會「看不到手」幾格。偵測器有容忍（掉幾格沒關係；
+  手在高速中消失、已經走了六成距離也算），但光線暗的時候還是會漏。房間亮一點、鏡頭 30 fps 最好。
+- **把視窗叫到前面**：Windows 只讓「剛收到使用者輸入」的程式搶前景。用手勢叫的時候會先送一下 Alt 解鎖，
+  大多數情況可以；不行的話視窗會在工作列閃，按一下就好。
+- **虛擬桌面**：啟動器視窗在哪個桌面，叫出時 Windows 可能會跳回那個桌面。想讓它在每個桌面都出現：
+  `Win + Tab` → 在 GestureToy 視窗上按右鍵 →「在所有桌面上顯示這個視窗」（視窗開著就一直有效）。
+- **送不到系統管理員權限的視窗**：前景是「以系統管理員身分執行」的程式時，Windows（UIPI）會擋掉模擬按鍵。
+- 全域快捷鍵如果被別的程式佔用，網頁會跳出提示；改 `[app] summon_hotkey`。
+- 只追蹤一隻手。
+
+## 專案結構
+
+```
+gesture_toy/
+  __main__.py        python -m gesture_toy：讀設定、起 server、開視窗
+  config.py          設定檔讀取與驗證（一次列出所有錯誤）
+  actions.py         動作分派：只認 id（HTTP、手勢、快捷鍵共用）
+  runtime.py         把設定、平台、鏡頭、偵測器、事件綁在一起
+  server.py          本機 server（Host／token／Origin 檢查、SSE）
+  events.py          事件匯流排（執行緒 → 網頁）
+  platform/          Windows（SendInput、os.startfile、視窗）與 dry-run
+  gestures/          landmarks（手的幾何）、detector（狀態機）、camera（鏡頭）、model（模型快取）、synthetic（合成的手）
+  web/               index.html、app.css、app.js、icons.js（原生，沒有 build）
+config/actions.example.toml
+tests/               pytest（不需要鏡頭、不送真的按鍵）
+tools/               start.ps1、autostart.ps1、screenshots.cjs
+docs/                research.md（參考了誰）、security.md、screenshots/
+```
+
+## 開發
+
+```powershell
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python -m pytest
+```
+
+慣例見 [CLAUDE.md](CLAUDE.md)；參考過的專案與文章見 [docs/research.md](docs/research.md)。
+
+## 授權
+
+[Apache-2.0](LICENSE)。相依套件：FastAPI（MIT）、Uvicorn（BSD-3-Clause）、選配的 MediaPipe（Apache-2.0）
+與 OpenCV（Apache-2.0）；本專案不重新散布它們，用 pip 安裝。
