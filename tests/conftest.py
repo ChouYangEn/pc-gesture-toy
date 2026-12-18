@@ -1,0 +1,69 @@
+"""共用的 fixture：範例設定、dry-run 平台、Runtime、HTTP client。
+
+測試不碰真的鏡頭、不送真的按鍵、不開真的程式：平台一律是 DryRunPlatform。
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import pytest
+
+from gesture_toy import config as configmod
+from gesture_toy.platform import DryRunPlatform
+
+PORT = 8765
+TOKEN = "test-token-123"
+BASE = f"http://127.0.0.1:{PORT}"
+
+
+@pytest.fixture
+def example_config():
+    return configmod.load(configmod.CONFIG_DIR / "actions.example.toml")
+
+
+@pytest.fixture
+def platform():
+    return DryRunPlatform()
+
+
+@pytest.fixture
+def runtime(example_config, platform, tmp_path):
+    from gesture_toy.runtime import Runtime
+
+    rt = Runtime(example_config, platform, token=TOKEN, port=PORT, home=tmp_path)
+    yield rt
+    rt.shutdown()
+
+
+@pytest.fixture
+def client(runtime):
+    from fastapi.testclient import TestClient
+
+    from gesture_toy.server import create_app
+
+    app = create_app(runtime, reload_interval=0)
+    with TestClient(app, base_url=BASE) as c:
+        yield c
+
+
+def auth(extra: dict | None = None) -> dict:
+    h = {"X-GestureToy-Token": TOKEN, "Content-Type": "application/json"}
+    if extra:
+        h.update(extra)
+    return h
+
+
+def wait_for(cond, timeout: float = 3.0) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return cond()
+
+
+def write_config(path: Path, text: str) -> Path:
+    path.write_text(text, encoding="utf-8")
+    return path

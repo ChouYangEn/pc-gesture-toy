@@ -1,0 +1,220 @@
+# GestureToy 設定檔（範例）
+#
+# 想改：先複製一份成 config/actions.toml（不進版控），改那一份就好。
+#   Copy-Item config\actions.example.toml config\actions.toml
+# 存檔後幾秒內自動重新載入；寫錯的話網頁會跳出哪一行錯、舊的設定繼續用。
+# 只檢查不啟動：python -m gesture_toy --check
+#
+# 檔案一定要用 UTF-8 存（VS Code、記事本預設都是）。
+
+[app]
+port = 8765                 # 本機 port（只綁 127.0.0.1）
+browser = "auto"            # auto | edge | chrome | default | none（none＝不自動開視窗）
+window = "app"              # app＝獨立小視窗 | fullscreen＝全螢幕沉浸
+open_on_start = true        # 啟動時就把視窗開出來
+summon_hotkey = ["ctrl", "alt", "space"]   # 全域快捷鍵：叫出／收起選單。不要就寫 []
+
+[camera]
+enabled = false             # 預設不開鏡頭；網頁右上角也能開關
+device = 0                  # 第幾支鏡頭
+mirror = true               # 自拍視角（你往右，畫面也往右）
+preview = true              # 網頁角落畫手的骨架（只有 21 個點，沒有影像）
+
+[gestures]
+# 數字都有合理的預設，看不懂可以整段不寫。距離的單位是「你的手掌大小」，人離鏡頭遠近都一樣。
+arm_hold = 0.5              # 張開手掌停住幾秒 → 武裝
+arm_window = 2.0            # 武裝後幾秒內的滑動才算
+cooldown = 0.8              # 觸發後冷卻幾秒
+swipe_distance = 1.6        # 滑動至少幾個手掌遠
+swipe_time = 0.45           # 而且要在幾秒內滑完（慢慢飄不算）
+
+[gestures.bindings]
+# 手勢 → 動作 id。可用的手勢：swipe_up、swipe_down、swipe_left、swipe_right
+# 內建動作：ui.show（叫出選單）、ui.hide（收起）、ui.toggle
+swipe_up = "ui.show"
+swipe_left = "desktop-prev"
+swipe_right = "desktop-next"
+# swipe_down = "ui.hide"    # 放下手的動作很像下滑，預設不綁
+
+[launcher]
+# 選單首頁的順序（動作 id）。不寫的話＝所有「不在子選單裡」的動作，照下面的順序。
+items = [
+  "desktop-prev", "desktop-next", "task-view", "media",
+  "notepad", "explorer", "terminal", "repo-status",
+  "wiki", "lofi", "settings", "snip",
+]
+
+# ---------------------------------------------------------------- 動作
+# 共通欄位：id（小寫英數）、type、label（UI 上的名字）、icon、color（#rrggbb）、category、hint
+# icon：內建圖示名稱（desktop-next、terminal、globe、folder、note、play、music、gear、git…）或一個 emoji
+#
+# type = "hotkey"   keys = ["ctrl", "win", "right"]        送出快捷鍵（hide_first = true：先收起選單再送）
+# type = "command"  argv = ["git", "status"]  cwd = "…"     執行指令（一定是 list，不經過 shell）
+#                   mode = "capture"（輸出顯示在網頁）| "detach"（開了就不管）| "console"（新主控台視窗）
+#                   timeout = 15、encoding = "utf-8"（有些舊工具輸出 cp950，可以改這裡）
+# type = "url"      url = "https://…"                       用預設瀏覽器開
+# type = "open"     path = "C:/work"                        開檔案／資料夾／程式（~ 與 %USERPROFILE% 會展開）
+# type = "menu"     items = ["id1", "id2"]                  子選單
+
+[[actions]]
+id = "desktop-prev"
+type = "hotkey"
+label = "上一個桌面"
+icon = "desktop-prev"
+color = "#7c5cff"
+category = "桌面"
+keys = ["ctrl", "win", "left"]
+
+[[actions]]
+id = "desktop-next"
+type = "hotkey"
+label = "下一個桌面"
+icon = "desktop-next"
+color = "#7c5cff"
+category = "桌面"
+keys = ["ctrl", "win", "right"]
+
+[[actions]]
+id = "task-view"
+type = "hotkey"
+label = "工作檢視"
+icon = "grid"
+color = "#22d3ee"
+category = "桌面"
+keys = ["win", "tab"]
+hide_first = true
+
+[[actions]]
+id = "media"
+type = "menu"
+label = "媒體"
+icon = "music"
+color = "#f472b6"
+category = "媒體"
+items = ["play-pause", "next-track", "vol-up", "vol-down", "mute"]
+
+[[actions]]
+id = "play-pause"
+type = "hotkey"
+label = "播放／暫停"
+icon = "play-pause"
+color = "#f472b6"
+category = "媒體"
+keys = ["playpause"]
+
+[[actions]]
+id = "next-track"
+type = "hotkey"
+label = "下一首"
+icon = "next"
+color = "#f472b6"
+category = "媒體"
+keys = ["nexttrack"]
+
+[[actions]]
+id = "vol-up"
+type = "hotkey"
+label = "大聲一點"
+icon = "volume-up"
+color = "#fb923c"
+category = "媒體"
+keys = ["volumeup"]
+
+[[actions]]
+id = "vol-down"
+type = "hotkey"
+label = "小聲一點"
+icon = "volume-down"
+color = "#fb923c"
+category = "媒體"
+keys = ["volumedown"]
+
+[[actions]]
+id = "mute"
+type = "hotkey"
+label = "靜音"
+icon = "mute"
+color = "#fb923c"
+category = "媒體"
+keys = ["mute"]
+
+[[actions]]
+id = "notepad"
+type = "command"
+label = "記事本"
+icon = "note"
+color = "#34d399"
+category = "工具"
+argv = ["notepad.exe"]
+mode = "detach"
+
+[[actions]]
+id = "explorer"
+type = "open"
+label = "我的資料夾"
+icon = "folder"
+color = "#fbbf24"
+category = "工具"
+path = "~"
+
+[[actions]]
+id = "terminal"
+type = "command"
+label = "終端機"
+icon = "terminal"
+color = "#a3e635"
+category = "工具"
+hint = "Windows Terminal"
+argv = ["wt.exe"]
+mode = "detach"
+
+[[actions]]
+id = "repo-status"
+type = "command"
+label = "專案 git status"
+icon = "git"
+color = "#f97316"
+category = "開發"
+hint = "改 cwd 成你自己的專案資料夾"
+argv = ["git", "status", "--short", "--branch"]
+cwd = "C:/work/sandbox-app"
+mode = "capture"
+timeout = 10
+
+[[actions]]
+id = "wiki"
+type = "url"
+label = "維基百科"
+icon = "globe"
+color = "#60a5fa"
+category = "網路"
+url = "https://zh.wikipedia.org/"
+
+[[actions]]
+id = "lofi"
+type = "url"
+label = "Lo-fi 音樂"
+icon = "play"
+color = "#e879f9"
+category = "網路"
+hint = "影片連結也是一個 url 動作"
+url = "https://www.youtube.com/results?search_query=lofi+hip+hop"
+
+[[actions]]
+id = "settings"
+type = "url"
+label = "Windows 設定"
+icon = "gear"
+color = "#94a3b8"
+category = "系統"
+url = "ms-settings:"
+
+[[actions]]
+id = "snip"
+type = "hotkey"
+label = "截圖"
+icon = "scissors"
+color = "#38bdf8"
+category = "系統"
+keys = ["win", "shift", "s"]
+hide_first = true

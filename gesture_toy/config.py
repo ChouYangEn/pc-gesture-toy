@@ -1,0 +1,469 @@
+"""設定檔（TOML）的讀取與驗證。
+
+動作、選單、手勢綁定全部是資料：改 ``config/actions.toml`` 就好，不用改程式。
+驗證時把**所有**問題一次列出來（含位置與「是不是打錯字」），不要讓人一個一個撞。
+
+設定檔是擁有者自己寫的，是可信的；HTTP API 只能「用 id 觸發設定檔裡的動作」，
+永遠不接受從網頁傳來的指令、網址或路徑（→ docs/security.md）。
+"""
+
+from __future__ import annotations
+
+import codecs
+import difflib
+import os
+import re
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from .gestures.detector import GESTURES, DetectorConfig
+from .platform import keys as keymod
+from .platform.base import COMMAND_MODES
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = REPO_ROOT / "config"
+
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
+COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):")
+BLOCKED_SCHEMES = {"javascript", "data", "vbscript", "file"}  # file 請用 type = "open"
+
+USER_TYPES = ("hotkey", "command", "url", "open", "menu")
+BROWSERS = ("auto", "edge", "chrome", "default", "none")
+WINDOW_MODES = ("app", "fullscreen")
+
+COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
+TYPE_FIELDS = {
+    "hotkey": ("keys", "hide_first"),
+    "command": ("argv", "cwd", "mode", "timeout", "encoding"),
+    "url": ("url",),
+    "open": ("path",),
+    "menu": ("items",),
+}
+
+
+class ConfigError(Exception):
+    def __init__(self, problems: list[str], source: Path | None = None):
+        self.problems = problems
+        self.source = source
+        where = f"{source}" if source else "設定"
+        super().__init__(f"{where} 有 {len(problems)} 個問題：\n" + "\n".join(f"  - {p}" for p in problems))
+
+
+@dataclass(frozen=True)
+class Action:
+    id: str
+    type: str
+    label: str
+    icon: str = ""
+    color: str = ""
+    category: str = ""
+    hint: str = ""
+    keys: tuple[str, ...] = ()
+    hide_first: bool = False
+    argv: tuple[str, ...] = ()
+    cwd: str | None = None
+    mode: str = "capture"
+    timeout: float = 15.0
+    encoding: str = "utf-8"
+    url: str = ""
+    path: str = ""
+    items: tuple[str, ...] = ()
+    op: str = ""  # 只有內建的 ui.* 用
+
+    @property
+    def builtin(self) -> bool:
+        return self.type == "ui"
+
+    def detail(self) -> str:
+        """給 UI 顯示的一行說明（不是拿來執行的）。"""
+        if self.type == "hotkey":
+            return " + ".join(keymod.display(k) for k in self.keys)
+        if self.type == "command":
+            return " ".join(self.argv)
+        if self.type == "url":
+            return self.url
+        if self.type == "open":
+            return self.path
+        if self.type == "menu":
+            return f"{len(self.items)} 項"
+        return ""
+
+    def public(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "id": self.id,
+            "type": self.type,
+            "label": self.label,
+            "icon": self.icon,
+            "color": self.color,
+            "category": self.category,
+            "hint": self.hint,
+            "detail": self.detail(),
+        }
+        if self.type == "hotkey":
+            d["keycaps"] = [keymod.display(k) for k in self.keys]
+        if self.type == "menu":
+            d["items"] = list(self.items)
+        if self.type == "command":
+            d["mode"] = self.mode
+        return d
+
+
+BUILTIN_ACTIONS: dict[str, Action] = {
+    "ui.show": Action("ui.show", "ui", "叫出選單", icon="arrow-up", op="show", category="GestureToy"),
+    "ui.hide": Action("ui.hide", "ui", "收起選單", icon="arrow-down", op="hide", category="GestureToy"),
+    "ui.toggle": Action("ui.toggle", "ui", "切換選單", icon="grid", op="toggle", category="GestureToy"),
+}
+
+
+@dataclass(frozen=True)
+class AppSettings:
+    port: int = 8765
+    browser: str = "auto"
+    window: str = "app"
+    open_on_start: bool = True
+    summon_hotkey: tuple[str, ...] = ("ctrl", "alt", "space")
+
+
+@dataclass(frozen=True)
+class CameraSettings:
+    enabled: bool = False
+    device: int = 0
+    mirror: bool = True
+    width: int = 640
+    height: int = 480
+    preview: bool = True
+    model_path: str = ""
+    min_detection_confidence: float = 0.6
+    min_tracking_confidence: float = 0.5
+
+
+@dataclass(frozen=True)
+class Config:
+    app: AppSettings
+    camera: CameraSettings
+    detector: DetectorConfig
+    bindings: dict[str, str]
+    actions: dict[str, Action]  # 依設定檔順序；含內建的 ui.*
+    launcher: tuple[str, ...]
+    source: Path | None = None
+
+    def action(self, action_id: str) -> Action | None:
+        return self.actions.get(action_id)
+
+    def public(self) -> dict[str, Any]:
+        """給網頁的設定（不含 argv 以外的秘密——設定檔本來就不該有秘密）。"""
+        return {
+            "launcher": list(self.launcher),
+            "actions": {a.id: a.public() for a in self.actions.values()},
+            "bindings": [
+                {
+                    "gesture": g,
+                    "action": aid,
+                    "label": self.actions[aid].label if aid in self.actions else aid,
+                }
+                for g, aid in self.bindings.items()
+            ],
+            "camera": {"enabled": self.camera.enabled, "preview": self.camera.preview},
+            "gestures": {
+                "arm_hold": self.detector.arm_hold,
+                "arm_window": self.detector.arm_window,
+            },
+            "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
+            "source": self.source.name if self.source else "",
+        }
+
+
+# ---------------------------------------------------------------- 讀檔
+
+def default_config_path() -> Path:
+    real = CONFIG_DIR / "actions.toml"
+    return real if real.exists() else CONFIG_DIR / "actions.example.toml"
+
+
+def load(path: Path | str | None = None) -> Config:
+    p = Path(path) if path else default_config_path()
+    try:
+        # utf-8-sig：Windows 記事本存的 UTF-8 可能帶 BOM，tomllib 不吃 BOM
+        text = p.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        raise ConfigError([f"找不到設定檔：{p}"], p) from None
+    except UnicodeDecodeError as exc:
+        raise ConfigError([f"設定檔不是 UTF-8（{exc}）。請用 UTF-8 存檔"], p) from None
+    return parse(text, source=p)
+
+
+def parse(text: str, source: Path | None = None) -> Config:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError([f"TOML 語法錯誤：{exc}"], source) from None
+    return from_dict(data, source=source)
+
+
+# ---------------------------------------------------------------- 驗證
+
+class _P(list):
+    def add(self, where: str, msg: str) -> None:
+        self.append(f"{where}：{msg}")
+
+
+_KIND = {bool: "true/false", int: "整數", float: "數字", str: "字串", list: "list"}
+
+
+def _unknown(tbl: dict, known: tuple[str, ...] | list[str], where: str, p: _P) -> None:
+    for k in tbl:
+        if k not in known:
+            hint = difflib.get_close_matches(k, list(known), n=1)
+            p.add(where, f"不認得的欄位 {k!r}" + (f"（是不是 {hint[0]!r}？）" if hint else ""))
+
+
+def _get(tbl: dict, key: str, kind: type, default: Any, where: str, p: _P, *,
+         choices: tuple | None = None, lo: float | None = None, hi: float | None = None) -> Any:
+    if key not in tbl:
+        return default
+    v = tbl[key]
+    if kind is float and isinstance(v, int) and not isinstance(v, bool):
+        v = float(v)
+    if (kind in (int, float) and isinstance(v, bool)) or not isinstance(v, kind):
+        p.add(f"{where}.{key}", f"要是{_KIND.get(kind, kind.__name__)}，現在是 {v!r}")
+        return default
+    if choices is not None and v not in choices:
+        p.add(f"{where}.{key}", f"只能是 {' | '.join(map(str, choices))}，現在是 {v!r}")
+        return default
+    if lo is not None and v < lo or hi is not None and v > hi:
+        p.add(f"{where}.{key}", f"要在 {lo}～{hi} 之間，現在是 {v!r}")
+        return default
+    return v
+
+
+def _str_list(tbl: dict, key: str, where: str, p: _P, default: tuple = ()) -> tuple[str, ...]:
+    if key not in tbl:
+        return default
+    v = tbl[key]
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        extra = "（不接受一整串字串，避免變成 shell 指令）" if key == "argv" and isinstance(v, str) else ""
+        p.add(f"{where}.{key}", f"要是字串的 list，例如 [\"a\", \"b\"]，現在是 {v!r}{extra}")
+        return default
+    return tuple(v)
+
+
+def _keys(names: tuple[str, ...], where: str, p: _P, allow_empty: bool = False) -> tuple[str, ...]:
+    if not names:
+        if not allow_empty:
+            p.add(where, "至少要一個按鍵")
+        return ()
+    out = []
+    for n in names:
+        k = keymod.lookup(n)
+        if k is None:
+            hint = difflib.get_close_matches(n.lower(), list(keymod.KEYS), n=1)
+            p.add(where, f"不認得的按鍵 {n!r}" + (f"（是不是 {hint[0]!r}？）" if hint else ""))
+        else:
+            out.append(k.name)
+    if out and all(k in keymod.MODIFIERS for k in out):
+        p.add(where, "只有修飾鍵（ctrl/alt/shift/win），還要一個主鍵")
+    return tuple(out)
+
+
+def _app(tbl: dict, p: _P) -> AppSettings:
+    _unknown(tbl, [f.name for f in fields(AppSettings)], "[app]", p)
+    hotkey = _str_list(tbl, "summon_hotkey", "[app]", p, AppSettings.summon_hotkey)
+    if hotkey:
+        hotkey = _keys(hotkey, "[app].summon_hotkey", p)
+    return AppSettings(
+        port=_get(tbl, "port", int, 8765, "[app]", p, lo=1024, hi=65535),
+        browser=_get(tbl, "browser", str, "auto", "[app]", p, choices=BROWSERS),
+        window=_get(tbl, "window", str, "app", "[app]", p, choices=WINDOW_MODES),
+        open_on_start=_get(tbl, "open_on_start", bool, True, "[app]", p),
+        summon_hotkey=hotkey,
+    )
+
+
+def _camera(tbl: dict, p: _P) -> CameraSettings:
+    _unknown(tbl, [f.name for f in fields(CameraSettings)], "[camera]", p)
+    w = "[camera]"
+    return CameraSettings(
+        enabled=_get(tbl, "enabled", bool, False, w, p),
+        device=_get(tbl, "device", int, 0, w, p, lo=0, hi=63),
+        mirror=_get(tbl, "mirror", bool, True, w, p),
+        width=_get(tbl, "width", int, 640, w, p, lo=160, hi=3840),
+        height=_get(tbl, "height", int, 480, w, p, lo=120, hi=2160),
+        preview=_get(tbl, "preview", bool, True, w, p),
+        model_path=_get(tbl, "model_path", str, "", w, p),
+        min_detection_confidence=_get(tbl, "min_detection_confidence", float, 0.6, w, p, lo=0.0, hi=1.0),
+        min_tracking_confidence=_get(tbl, "min_tracking_confidence", float, 0.5, w, p, lo=0.0, hi=1.0),
+    )
+
+
+def _detector(tbl: dict, p: _P) -> DetectorConfig:
+    known = [f.name for f in fields(DetectorConfig)]
+    _unknown({k: v for k, v in tbl.items() if k != "bindings"}, known, "[gestures]", p)
+    d = DetectorConfig()
+    kwargs: dict[str, Any] = {}
+    for f in fields(DetectorConfig):
+        default = getattr(d, f.name)
+        kind = bool if isinstance(default, bool) else float
+        lo, hi = DetectorConfig.LIMITS.get(f.name, (None, None))
+        kwargs[f.name] = _get(tbl, f.name, kind, default, "[gestures]", p, lo=lo, hi=hi)
+    return DetectorConfig(**kwargs)
+
+
+def _action(i: int, tbl: Any, p: _P) -> Action | None:
+    where = f"[[actions]] 第 {i + 1} 個"
+    if not isinstance(tbl, dict):
+        p.add(where, "要是一個表格")
+        return None
+    aid = tbl.get("id")
+    if not isinstance(aid, str) or not ID_RE.match(aid):
+        p.add(where, f"id 要是小寫英數字與 - _ .（最多 64 字），現在是 {aid!r}")
+        return None
+    where = f"[[actions]] id={aid!r}"
+    if aid.startswith("ui."):
+        p.add(where, "ui. 開頭是保留給內建動作的（ui.show／ui.hide／ui.toggle）")
+        return None
+    atype = tbl.get("type")
+    if atype not in USER_TYPES:
+        hint = difflib.get_close_matches(str(atype), USER_TYPES, n=1)
+        p.add(where, f"type 只能是 {' | '.join(USER_TYPES)}，現在是 {atype!r}"
+              + (f"（是不是 {hint[0]!r}？）" if hint else ""))
+        return None
+    _unknown(tbl, COMMON_FIELDS + TYPE_FIELDS[atype], where, p)
+
+    label = _get(tbl, "label", str, "", where, p)
+    if not label.strip():
+        p.add(where, "label 不能是空的（這是 UI 上的名字）")
+    elif len(label) > 40:
+        p.add(where, "label 太長（最多 40 字）")
+    color = _get(tbl, "color", str, "", where, p)
+    if color and not COLOR_RE.match(color):
+        p.add(f"{where}.color", f"要是 #rgb 或 #rrggbb，現在是 {color!r}")
+        color = ""
+    icon = _get(tbl, "icon", str, "", where, p)
+    if len(icon) > 24:
+        p.add(f"{where}.icon", "太長（一個 emoji 或內建圖示名稱）")
+        icon = ""
+    common = dict(
+        id=aid, type=atype, label=label, icon=icon, color=color,
+        category=_get(tbl, "category", str, "", where, p),
+        hint=_get(tbl, "hint", str, "", where, p),
+    )
+
+    if atype == "hotkey":
+        keys = _keys(_str_list(tbl, "keys", where, p), f"{where}.keys", p)
+        return Action(**common, keys=keys, hide_first=_get(tbl, "hide_first", bool, False, where, p))
+    if atype == "command":
+        argv = _str_list(tbl, "argv", where, p)
+        if not argv:
+            p.add(f"{where}.argv", "必填，例如 [\"git\", \"status\"]")
+        elif not argv[0].strip():
+            p.add(f"{where}.argv", "第一個（程式名稱）不能是空的")
+        encoding = _get(tbl, "encoding", str, "utf-8", where, p)
+        try:
+            codecs.lookup(encoding)
+        except LookupError:
+            p.add(f"{where}.encoding", f"不認得的編碼 {encoding!r}")
+            encoding = "utf-8"
+        cwd = _get(tbl, "cwd", str, "", where, p) or None
+        return Action(
+            **common, argv=argv, cwd=cwd,
+            mode=_get(tbl, "mode", str, "capture", where, p, choices=COMMAND_MODES),
+            timeout=_get(tbl, "timeout", float, 15.0, where, p, lo=1.0, hi=600.0),
+            encoding=encoding,
+        )
+    if atype == "url":
+        url = _get(tbl, "url", str, "", where, p)
+        m = SCHEME_RE.match(url)
+        if not m:
+            p.add(f"{where}.url", f"要是完整網址（https://…），現在是 {url!r}")
+        elif m.group(1).lower() in BLOCKED_SCHEMES:
+            p.add(f"{where}.url", f"不接受 {m.group(1)}: 網址（檔案請用 type = \"open\"）")
+        return Action(**common, url=url)
+    if atype == "open":
+        path = _get(tbl, "path", str, "", where, p)
+        if not path.strip():
+            p.add(f"{where}.path", "必填（檔案、資料夾或程式的路徑）")
+        return Action(**common, path=path)
+    # menu
+    items = _str_list(tbl, "items", where, p)
+    if not items:
+        p.add(f"{where}.items", "選單至少要一個項目（動作的 id）")
+    if aid in items:
+        p.add(f"{where}.items", "選單不能包含自己")
+    return Action(**common, items=items)
+
+
+def from_dict(data: dict, source: Path | None = None) -> Config:
+    p = _P()
+    _unknown(data, ("app", "camera", "gestures", "launcher", "actions"), "設定檔最上層", p)
+
+    def section(name: str) -> dict:
+        v = data.get(name, {})
+        if not isinstance(v, dict):
+            p.add(f"[{name}]", "要是一個表格")
+            return {}
+        return v
+
+    app = _app(section("app"), p)
+    camera = _camera(section("camera"), p)
+    gest = section("gestures")
+    detector = _detector(gest, p)
+
+    actions: dict[str, Action] = {}
+    raw_actions = data.get("actions", [])
+    if not isinstance(raw_actions, list):
+        p.add("[[actions]]", "要用 [[actions]] 寫成一串")
+        raw_actions = []
+    for i, tbl in enumerate(raw_actions):
+        a = _action(i, tbl, p)
+        if a is None:
+            continue
+        if a.id in actions:
+            p.add(f"[[actions]] id={a.id!r}", "id 重複了")
+            continue
+        actions[a.id] = a
+    all_actions = {**actions, **BUILTIN_ACTIONS}
+
+    for a in actions.values():
+        if a.type == "menu":
+            for item in a.items:
+                if item not in all_actions:
+                    p.add(f"[[actions]] id={a.id!r}.items", f"沒有 id 是 {item!r} 的動作")
+
+    bindings_raw = gest.get("bindings", {})
+    bindings: dict[str, str] = {}
+    if not isinstance(bindings_raw, dict):
+        p.add("[gestures.bindings]", "要是一個表格，例如 swipe_up = \"ui.show\"")
+    else:
+        for g, aid in bindings_raw.items():
+            if g not in GESTURES:
+                hint = difflib.get_close_matches(g, GESTURES, n=1)
+                p.add("[gestures.bindings]", f"不認得的手勢 {g!r}，可用：{', '.join(GESTURES)}"
+                      + (f"（是不是 {hint[0]!r}？）" if hint else ""))
+            elif not isinstance(aid, str) or aid not in all_actions:
+                p.add(f"[gestures.bindings].{g}", f"沒有 id 是 {aid!r} 的動作")
+            else:
+                bindings[g] = aid
+
+    launcher_tbl = section("launcher")
+    _unknown(launcher_tbl, ("items",), "[launcher]", p)
+    if "items" in launcher_tbl:
+        launcher = _str_list(launcher_tbl, "items", "[launcher]", p)
+        for item in launcher:
+            if item not in all_actions:
+                p.add("[launcher].items", f"沒有 id 是 {item!r} 的動作")
+    else:
+        in_menus = {i for a in actions.values() if a.type == "menu" for i in a.items}
+        launcher = tuple(aid for aid in actions if aid not in in_menus)
+
+    if p:
+        raise ConfigError(list(p), source)
+    return Config(app=app, camera=camera, detector=detector, bindings=bindings,
+                  actions=all_actions, launcher=launcher, source=source)
+
+
+def expand_path(raw: str) -> str:
+    """``~``、``%USERPROFILE%``／``$HOME`` 展開，斜線方向整理成這台機器的樣子。"""
+    return os.path.normpath(os.path.expandvars(os.path.expanduser(raw)))
