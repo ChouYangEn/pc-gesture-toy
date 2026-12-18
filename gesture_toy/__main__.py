@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     server = uvicorn.Server(uvicorn.Config(
         app, host="127.0.0.1", port=port, log_level="warning", access_log=False,
         timeout_graceful_shutdown=2, lifespan="on",
+        log_config=None,  # 用我們自己的 logging：pythonw 沒有 stderr，uvicorn 預設的設定會寫到 None
     ))
 
     _say(f"GestureToy {__version__}  ·  {'DRY-RUN（只記錄、不執行）' if dry else 'Windows'}  ·  設定檔 {cfg.source}")
