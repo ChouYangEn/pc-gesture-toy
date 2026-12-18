@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# 本機狀態：模型快取、瀏覽器設定檔、log（GESTURE_TOY_HOME 預設在這裡）
+var/
+
+# 真正的設定檔是你自己的，不進版控；版控只放 actions.example.toml
+config/actions.toml
+
+# 編輯器
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# node（只用來截圖）
+node_modules/

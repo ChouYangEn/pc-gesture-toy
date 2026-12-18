@@ -1,0 +1,3 @@
+# 選配：鏡頭手勢（OpenCV 由 mediapipe 一起裝進來，是 opencv-contrib-python）
+-r requirements.txt
+mediapipe>=0.10.14

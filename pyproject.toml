@@ -1,0 +1,29 @@
+[project]
+name = "gesture-toy"
+version = "0.1.0"
+description = "A Windows life launcher with a local web UI, data-driven actions and optional webcam hand gestures."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.110", "uvicorn>=0.29"]
+
+[project.optional-dependencies]
+camera = ["mediapipe>=0.10.14"]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+gesture-toy = "gesture_toy.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["gesture_toy*"]
+
+[tool.setuptools.package-data]
+gesture_toy = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+  # starlette 新版建議改用 httpx2；舊的 httpx 還能用，先不吵
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
