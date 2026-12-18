@@ -1,0 +1,62 @@
+"""MediaPipe Hand Landmarker 的模型檔：第一次開鏡頭時下載一次、驗 SHA-256、之後都讀本機快取。
+
+- 來源：Google 官方的 MediaPipe 模型儲存區（固定在版本 1，不跟 latest）。
+- 授權：MediaPipe 與它的模型以 Apache-2.0 釋出（→ docs/research.md）。
+- 這是整個程式**唯一**會連網的地方；鏡頭影像從來不上網（→ docs/security.md）。
+- 不想讓它連網：自己把檔案放到 ``var/models/hand_landmarker.task``，或在設定檔寫 ``[camera].model_path``。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import urllib.request
+from pathlib import Path
+
+log = logging.getLogger(__name__)
+
+MODEL_URL = (
+    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+    "hand_landmarker/float16/1/hand_landmarker.task"
+)
+MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+MODEL_NAME = "hand_landmarker.task"
+
+
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def ensure_model(cache_dir: Path, custom_path: str = "") -> Path:
+    """回傳模型檔路徑；沒有就下載。有寫 ``custom_path`` 就只用它（不驗、不下載）。"""
+    if custom_path:
+        p = Path(os.path.expandvars(os.path.expanduser(custom_path)))
+        if not p.is_file():
+            raise FileNotFoundError(f"[camera].model_path 指的檔案不存在：{p}")
+        return p
+    target = cache_dir / MODEL_NAME
+    if target.is_file() and sha256_of(target) == MODEL_SHA256:
+        return target
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".part")
+    log.info("下載手部模型（約 7.8 MB，只有第一次）：%s", MODEL_URL)
+    try:
+        with urllib.request.urlopen(MODEL_URL, timeout=60) as resp, open(tmp, "wb") as out:
+            while chunk := resp.read(1 << 16):
+                out.write(chunk)
+        got = sha256_of(tmp)
+        if got != MODEL_SHA256:
+            raise RuntimeError(f"模型檔的 SHA-256 對不上（拿到 {got}），不使用")
+        os.replace(tmp, target)
+    except Exception as exc:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"手部模型下載失敗：{exc}\n"
+            f"可以手動下載 {MODEL_URL}\n放到 {target}"
+        ) from exc
+    return target
