@@ -125,7 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     token = secrets.token_urlsafe(24)
     rt = Runtime(cfg, platform, token=token, port=port, home=home, fake_camera=args.fake_camera)
     app = create_app(rt)
-    server = uvicorn.Server(uvicorn.Config(
+    class _Server(uvicorn.Server):
+        def handle_exit(self, sig, frame):  # Ctrl+C：先讓 SSE 串流結束，uvicorn 才不用等到逾時
+            rt.hub.close_from_signal()
+            super().handle_exit(sig, frame)
+
+    server = _Server(uvicorn.Config(
         app, host="127.0.0.1", port=port, log_level="warning", access_log=False,
         timeout_graceful_shutdown=2, lifespan="on",
         log_config=None,  # 用我們自己的 logging：pythonw 沒有 stderr，uvicorn 預設的設定會寫到 None
@@ -145,7 +150,11 @@ def main(argv: list[str] | None = None) -> int:
                 time.sleep(0.05)
         threading.Thread(target=open_when_ready, name="open-window", daemon=True).start()
 
-    server.run()
+    try:
+        server.run()
+    except KeyboardInterrupt:  # uvicorn 收完尾會把 Ctrl+C 再丟一次
+        pass
+    _say("GestureToy 已結束")
     return 0
 
 

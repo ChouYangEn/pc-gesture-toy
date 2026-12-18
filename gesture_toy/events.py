@@ -41,6 +41,15 @@ class EventHub:
     def close(self) -> None:
         self._send(CLOSE)
 
+    def close_from_signal(self) -> None:
+        """在訊號處理函式裡用：一律排進 loop，不在中斷的當下碰佇列。"""
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self._deliver, CLOSE)
+            except RuntimeError:
+                pass
+
     def _send(self, item: Any) -> None:
         loop = self._loop
         if loop is None or loop.is_closed():
