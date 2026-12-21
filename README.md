@@ -21,6 +21,8 @@ Windows 上的一個「生活啟動器」：一個好看的本機網頁 UI（可
 
 ## Windows 快速開始
 
+> 第一次試、以及一週的試用紀錄：照 [docs/trial-week.md](docs/trial-week.md) 的順序做。
+
 需要 Python 3.11 以上（`py --version` 看一下）。在 PowerShell 裡：
 
 ```powershell
