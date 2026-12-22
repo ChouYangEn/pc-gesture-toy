@@ -33,7 +33,8 @@ BLOCKED_SCHEMES = {"javascript", "data", "vbscript", "file"}  # file 請用 type
 
 USER_TYPES = ("hotkey", "command", "url", "open", "menu")
 BROWSERS = ("auto", "edge", "chrome", "default", "none")
-WINDOW_MODES = ("app", "fullscreen")
+WINDOW_MODES = ("sidebar", "app", "fullscreen")  # sidebar＝貼在主螢幕右邊、整個高度
+LAYOUTS = ("orbs", "grid")                       # orbs＝右邊一排球；grid＝舊的方塊格
 
 COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
 TYPE_FIELDS = {
@@ -129,7 +130,9 @@ BUILTIN_ACTIONS: dict[str, Action] = {
 class AppSettings:
     port: int = 8765
     browser: str = "auto"
-    window: str = "app"
+    window: str = "sidebar"
+    sidebar_width: int = 440
+    layout: str = "orbs"
     open_on_start: bool = True
     summon_hotkey: tuple[str, ...] = ("ctrl", "alt", "space")
 
@@ -179,6 +182,8 @@ class Config:
                 "arm_window": self.detector.arm_window,
             },
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
+            "layout": self.app.layout,
+            "window": self.app.window,
             "source": self.source.name if self.source else "",
         }
 
@@ -285,7 +290,9 @@ def _app(tbl: dict, p: _P) -> AppSettings:
     return AppSettings(
         port=_get(tbl, "port", int, 8765, "[app]", p, lo=1024, hi=65535),
         browser=_get(tbl, "browser", str, "auto", "[app]", p, choices=BROWSERS),
-        window=_get(tbl, "window", str, "app", "[app]", p, choices=WINDOW_MODES),
+        window=_get(tbl, "window", str, "sidebar", "[app]", p, choices=WINDOW_MODES),
+        sidebar_width=_get(tbl, "sidebar_width", int, 440, "[app]", p, lo=320, hi=1600),
+        layout=_get(tbl, "layout", str, "orbs", "[app]", p, choices=LAYOUTS),
         open_on_start=_get(tbl, "open_on_start", bool, True, "[app]", p),
         summon_hotkey=hotkey,
     )

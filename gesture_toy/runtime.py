@@ -25,6 +25,7 @@ from .platform import Platform, PlatformError
 log = logging.getLogger(__name__)
 
 WINDOW_TITLE = "GestureToy ✦ Launcher"  # 跟 web/index.html 的 <title> 一致；找視窗靠它
+DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗出現再把它貼到右邊
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
 
@@ -69,6 +70,7 @@ class Runtime:
         self._hand_visible = False
 
         self.ui_visible = True
+        self._own_window = False  # 我們自己開的 --app 視窗（不是一般分頁）：只有這種才可以貼到右邊
         self._hotkey_stop = None
         self.hotkey_error = ""
         self._config_mtime = self._mtime()
@@ -118,10 +120,29 @@ class Runtime:
             return "none"
         used = self.platform.launch_browser(
             self.url, browser=app.browser, window=app.window,
-            profile_dir=str(self.home / "browser-profile"),
+            profile_dir=str(self.home / "browser-profile"), sidebar_width=app.sidebar_width,
         )
         log.info("開啟啟動器視窗（%s）", used)
+        # 退回成預設瀏覽器的一般分頁時，那個視窗是你平常的瀏覽器：絕對不能去搬它、縮它
+        self._own_window = used not in ("default", "none")
+        if self._own_window and app.window == "sidebar" and self.platform.supports_windows:
+            threading.Thread(target=self._dock_when_ready, name="dock-window", daemon=True).start()
         return used
+
+    def _dock_when_ready(self, wait: float = DOCK_WAIT, step: float = 0.25) -> bool:
+        """瀏覽器第一次開可能要好幾秒；等標題變成我們的（頁面載入了）再貼齊右邊。"""
+        end = time.monotonic() + wait
+        while True:
+            try:
+                if self.platform.dock_window(WINDOW_TITLE, self.config.app.sidebar_width):
+                    return True
+            except Exception:  # noqa: BLE001 — 貼不齊只是不好看，不能拖垮啟動
+                log.exception("側邊欄貼齊失敗")
+                return False
+            if time.monotonic() >= end:
+                log.warning("等不到啟動器視窗出現，側邊欄沒有貼齊")
+                return False
+            time.sleep(step)
 
     def ui_show(self, menu: str | None = None, source: str = "ui") -> None:
         self.ui_visible = True
@@ -129,6 +150,12 @@ class Runtime:
         if self.platform.supports_windows:
             if not self.platform.focus_window(WINDOW_TITLE):
                 self.open_window()
+            elif self._own_window and self.config.app.window == "sidebar":
+                # 每次叫出來都重新貼齊：換過解析度、接了螢幕、被拖走都會回到右邊
+                try:
+                    self.platform.dock_window(WINDOW_TITLE, self.config.app.sidebar_width)
+                except Exception:  # noqa: BLE001
+                    log.exception("側邊欄貼齊失敗")
         elif self.hub.client_count == 0:
             self.open_window()
 
@@ -278,8 +305,8 @@ class Runtime:
     def apply_config(self, new: Config) -> None:
         old = self.config
         self.config = new
-        if new.app.port != old.app.port or new.app.browser != old.app.browser or new.app.window != old.app.window:
-            log.info("[app] 的 port／browser／window 要重新啟動才會生效")
+        if (new.app.port, new.app.browser, new.app.window) != (old.app.port, old.app.browser, old.app.window):
+            log.info("[app] 的 port／browser／window 要重新啟動才會生效（layout、sidebar_width 馬上生效）")
         if new.app.summon_hotkey != old.app.summon_hotkey:
             self._register_hotkey()
         running = self._camera is not None

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import os
@@ -37,6 +38,15 @@ VK_MASK = 0xE8  # 沒有指派的 VK：夾在 Alt 中間，避免單按 Alt 把�
 SW_SHOW = 5
 SW_MINIMIZE = 6
 SW_RESTORE = 9
+
+SPI_GETWORKAREA = 0x0030
+MONITOR_DEFAULTTOPRIMARY = 1
+MDT_EFFECTIVE_DPI = 0
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
+SWP_NOSIZE = 0x0001
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -170,8 +180,44 @@ class _Win32Api:
         u.PostThreadMessageW.restype = w.BOOL
         k.GetCurrentThreadId.argtypes = ()
         k.GetCurrentThreadId.restype = w.DWORD
+
+        # 側邊欄：工作區、DPI、移動視窗。舊版 Windows 沒有的函式是 None（退回「當成 96 dpi」）。
+        u.SystemParametersInfoW.argtypes = (w.UINT, w.UINT, ctypes.c_void_p, w.UINT)
+        u.SystemParametersInfoW.restype = w.BOOL
+        u.GetWindowRect.argtypes = (w.HWND, POINTER(w.RECT))
+        u.GetWindowRect.restype = w.BOOL
+        u.SetWindowPos.argtypes = (w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT)
+        u.SetWindowPos.restype = w.BOOL
+        u.IsZoomed.argtypes = (w.HWND,)
+        u.IsZoomed.restype = w.BOOL
+        u.MonitorFromPoint.argtypes = (w.POINT, w.DWORD)
+        u.MonitorFromPoint.restype = w.HMONITOR
+        self.set_thread_dpi_context = _optional(u, "SetThreadDpiAwarenessContext",  # Windows 10 1607+
+                                                ctypes.c_void_p, (ctypes.c_void_p,))
+        self.get_dpi_for_monitor = None
+        self.dwm_get_window_attribute = None
+        try:
+            self.get_dpi_for_monitor = _optional(ctypes.WinDLL("shcore"), "GetDpiForMonitor", ctypes.c_long,
+                                                 (w.HMONITOR, ctypes.c_int, POINTER(w.UINT), POINTER(w.UINT)))
+        except OSError:
+            pass
+        try:
+            self.dwm_get_window_attribute = _optional(ctypes.WinDLL("dwmapi"), "DwmGetWindowAttribute",
+                                                      ctypes.c_long, (w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD))
+        except OSError:
+            pass
         self.user32 = u
         self.kernel32 = k
+
+
+def _optional(dll, name: str, restype, argtypes):
+    try:
+        fn = getattr(dll, name)
+    except AttributeError:
+        return None
+    fn.restype = restype
+    fn.argtypes = argtypes
+    return fn
 
 
 class WindowsPlatform(Platform):
@@ -302,13 +348,23 @@ class WindowsPlatform(Platform):
         hwnd = self.find_window(title)
         return hwnd is not None and self.api.user32.GetForegroundWindow() == hwnd
 
-    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str) -> str:
+    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
+                       sidebar_width: int = 440) -> str:
         exe = browsers.find_browser(browser)
         if exe is None:
             os.startfile(url)  # type: ignore[attr-defined]  # 沒有 Edge／Chrome：用預設瀏覽器開一般分頁
             return "default"
         os.makedirs(profile_dir, exist_ok=True)
-        argv = browsers.launcher_argv(exe, url, profile_dir=profile_dir, window=window)
+        sidebar = None
+        if window == "sidebar":
+            # 先用參數告訴瀏覽器大概的位置（DIP），視窗出現後 runtime 會再用 dock_window 精確貼齊
+            try:
+                with self._per_monitor_dpi() as aware:
+                    work, dpi = self._work_area(aware)
+                sidebar = browsers.to_dips(browsers.sidebar_rect(work, browsers.scale(sidebar_width, dpi)), dpi)
+            except (OSError, PlatformError) as exc:
+                log.warning("讀不到螢幕的工作區，側邊欄先用預設大小：%s", exc)
+        argv = browsers.launcher_argv(exe, url, profile_dir=profile_dir, window=window, sidebar=sidebar)
         subprocess.Popen(
             argv,
             shell=False,
@@ -318,6 +374,70 @@ class WindowsPlatform(Platform):
             close_fds=True,
         )
         return os.path.basename(exe)
+
+    # ---- 側邊欄 ----
+    @contextlib.contextmanager
+    def _per_monitor_dpi(self):
+        """這條執行緒暫時用「每個螢幕各自的 DPI」：座標一律是實體像素，跟瀏覽器（也是 per-monitor）一致。
+
+        python.exe 預設是 DPI-unaware，Windows 會把座標換算成 96 dpi 的假像素；沒有這個 API 的舊 Windows
+        就照那樣算（yield False，呼叫端把 DPI 當 96）。
+        """
+        fn = self.api.set_thread_dpi_context
+        old = fn(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) if fn else None
+        try:
+            yield bool(old)
+        finally:
+            if old:
+                fn(old)
+
+    def _work_area(self, aware: bool) -> tuple[browsers.Rect, int]:
+        """主螢幕的工作區（扣掉工作列）與它的 DPI。"""
+        w, u = self.api.w, self.api.user32
+        r = w.RECT()
+        if not u.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(r), 0):
+            raise PlatformError(f"SystemParametersInfo 失敗（錯誤碼 {ctypes.get_last_error()}）")
+        dpi = 96
+        if aware and self.api.get_dpi_for_monitor:
+            hmon = u.MonitorFromPoint(w.POINT(0, 0), MONITOR_DEFAULTTOPRIMARY)
+            x, y = w.UINT(), w.UINT()
+            if self.api.get_dpi_for_monitor(hmon, MDT_EFFECTIVE_DPI, ctypes.byref(x), ctypes.byref(y)) == 0:
+                dpi = x.value or 96
+        return browsers.Rect(r.left, r.top, r.right, r.bottom), dpi
+
+    def _rects(self, hwnd: int, aware: bool) -> tuple[browsers.Rect, browsers.Rect]:
+        """（GetWindowRect，看得見的那塊）。DWM 的值永遠是實體像素，所以只在 per-monitor 時才拿來扣隱形邊框。"""
+        w = self.api.w
+        r = w.RECT()
+        self.api.user32.GetWindowRect(hwnd, ctypes.byref(r))
+        outer = browsers.Rect(r.left, r.top, r.right, r.bottom)
+        fn = self.api.dwm_get_window_attribute
+        if aware and fn:
+            v = w.RECT()
+            if fn(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, ctypes.byref(v), ctypes.sizeof(v)) == 0:
+                return outer, browsers.Rect(v.left, v.top, v.right, v.bottom)
+        return outer, outer
+
+    def dock_window(self, title: str, width: int) -> bool:
+        hwnd = self.find_window(title)
+        if hwnd is None:
+            return False
+        u = self.api.user32
+        flags = SWP_NOZORDER | SWP_NOACTIVATE
+        with self._per_monitor_dpi() as aware:
+            work, dpi = self._work_area(aware)
+            target = browsers.sidebar_rect(work, browsers.scale(width, dpi))
+            if u.IsZoomed(hwnd):
+                u.ShowWindow(hwnd, SW_RESTORE)
+            outer, visible = self._rects(hwnd, aware)
+            r = browsers.with_invisible_frame(target, outer, visible)
+            u.SetWindowPos(hwnd, None, r.left, r.top, r.width, r.height, flags)
+            # 瀏覽器視窗有最小寬度：比要的寬的話，保持寬度、整個往左挪，右邊貼齊螢幕
+            outer, visible = self._rects(hwnd, aware)
+            if abs(visible.right - work.right) > 1:
+                r = browsers.with_invisible_frame(browsers.flush_right(visible, work), outer, visible)
+                u.SetWindowPos(hwnd, None, r.left, r.top, 0, 0, flags | SWP_NOSIZE)
+        return True
 
     # ---- 全域快捷鍵 ----
     def start_hotkey_listener(

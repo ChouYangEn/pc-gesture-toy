@@ -10,7 +10,9 @@
 [app]
 port = 8765                 # 本機 port（只綁 127.0.0.1）
 browser = "auto"            # auto | edge | chrome | default | none（none＝不自動開視窗）
-window = "app"              # app＝獨立小視窗 | fullscreen＝全螢幕沉浸
+window = "sidebar"          # sidebar＝貼在主螢幕右邊、整個高度 | app＝獨立小視窗 | fullscreen＝全螢幕沉浸
+sidebar_width = 440         # sidebar 的寬度（跟 Windows 的縮放無關，150% 時實際是 660 個像素）
+layout = "orbs"             # orbs＝右邊一排球、點了往左展開選項 | grid＝舊的方塊格（配 window = "app" 最好看）
 open_on_start = true        # 啟動時就把視窗開出來
 summon_hotkey = ["ctrl", "alt", "space"]   # 全域快捷鍵：叫出／收起選單。不要就寫 []
 

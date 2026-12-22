@@ -85,10 +85,15 @@ class DryRunPlatform(Platform):
     def is_window_foreground(self, title: str) -> bool:
         return self.window_visible
 
-    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str) -> str:
+    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
+                       sidebar_width: int = 440) -> str:
         # 不把 token 寫進 log
         self._record("launch_browser", browser, window, os.path.basename(profile_dir))
         return "dry-run"
+
+    def dock_window(self, title: str, width: int) -> bool:
+        self._record("dock", title, width)
+        return True
 
     def start_hotkey_listener(
         self, keys: Sequence[str], callback: Callable[[], None]

@@ -76,9 +76,17 @@ class Platform(ABC):
     def is_window_foreground(self, title: str) -> bool:
         return False
 
-    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str) -> str:
-        """開一個瀏覽器視窗到 ``url``；回傳用了哪一個（給 log 看）。"""
+    def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
+                       sidebar_width: int = 440) -> str:
+        """開一個瀏覽器視窗到 ``url``；回傳用了哪一個（給 log 看）。``default``＝退回成一般分頁。
+
+        ``window``：sidebar（貼在主螢幕右邊、整個高度、寬 ``sidebar_width`` DIP）｜app｜fullscreen。
+        """
         return "none"
+
+    def dock_window(self, title: str, width: int) -> bool:
+        """把標題是 ``title`` 的視窗貼到主螢幕工作區的右邊（寬 ``width`` DIP、整個高度）。找不到回 False。"""
+        return False
 
     # ---- 全域快捷鍵 ----
     def start_hotkey_listener(

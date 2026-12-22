@@ -1,6 +1,6 @@
-"""瀏覽器：找執行檔、組 argv、列出設定檔（帳號）。
+"""瀏覽器：找執行檔、組 argv、列出設定檔（帳號）、算側邊欄的位置。
 
-這裡全部是**純函式**：只讀檔、只組 list，不開任何東西；真的開由 ``win32.py`` 做
+這裡全部是**純函式**：只讀檔、只組 list、只算數字，不開任何東西；真的開由 ``win32.py`` 做
 （argv list、``shell=False``）。所以整支在 Linux 上也能測。
 
 argv 的每一格只來自設定檔（已經過 ``config.py`` 驗證）或這台機器上找到的瀏覽器路徑，
@@ -117,8 +117,64 @@ def describe(browser: str, profile: str = "", private: bool = False) -> str:
     return text + (" " + PRIVATE_NAME[browser] if private else "")
 
 
-def launcher_argv(exe: str, url: str, *, profile_dir: str, window: str) -> list[str]:
-    """啟動器自己的視窗（Edge／Chrome 的 --app 模式）。"""
+# ---------------------------------------------------------------- 啟動器視窗與側邊欄
+
+@dataclass(frozen=True)
+class Rect:
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    @property
+    def width(self) -> int:
+        return self.right - self.left
+
+    @property
+    def height(self) -> int:
+        return self.bottom - self.top
+
+
+def sidebar_rect(work_area: Rect, width: int) -> Rect:
+    """貼著工作區（扣掉工作列的螢幕）右邊、整個高度的一條。單位跟 ``work_area`` 一樣。"""
+    w = max(1, min(width, work_area.width))
+    return Rect(work_area.right - w, work_area.top, work_area.right, work_area.bottom)
+
+
+def scale(width_dip: int, dpi: int) -> int:
+    """DIP → 實體像素（440 DIP 在 150% 縮放＝660 px）。"""
+    return round(width_dip * (dpi or 96) / 96)
+
+
+def flush_right(visible: Rect, work_area: Rect) -> Rect:
+    """瀏覽器不肯縮到那麼窄（視窗有最小寬度）時：保持它實際的寬度，整個往左挪到右邊貼齊。"""
+    w = min(visible.width, work_area.width)
+    return Rect(work_area.right - w, work_area.top, work_area.right, work_area.bottom)
+
+
+def to_dips(r: Rect, dpi: int) -> Rect:
+    """實體像素 → Chromium 的 DIP（96 dpi 的像素）。125% 縮放＝120 dpi。"""
+    s = 96 / (dpi or 96)
+    return Rect(round(r.left * s), round(r.top * s), round(r.right * s), round(r.bottom * s))
+
+
+def with_invisible_frame(target: Rect, window: Rect, visible: Rect) -> Rect:
+    """Windows 10／11 的視窗四周有看不見的縮放邊框（約 7px）。
+
+    ``window`` 是 GetWindowRect（含隱形邊框）、``visible`` 是 DWM 的 EXTENDED_FRAME_BOUNDS（看得見的那塊）。
+    回傳要交給 SetWindowPos 的矩形，讓「看得見的那塊」剛好等於 ``target``。
+    """
+    return Rect(
+        target.left - (visible.left - window.left),
+        target.top - (visible.top - window.top),
+        target.right + (window.right - visible.right),
+        target.bottom + (window.bottom - visible.bottom),
+    )
+
+
+def launcher_argv(exe: str, url: str, *, profile_dir: str, window: str,
+                  sidebar: Rect | None = None) -> list[str]:
+    """啟動器自己的視窗（Edge／Chrome 的 --app 模式）。``sidebar`` 是 DIP 單位的位置與大小。"""
     argv = [
         exe,
         f"--app={url}",
@@ -126,8 +182,12 @@ def launcher_argv(exe: str, url: str, *, profile_dir: str, window: str) -> list[
         f"--user-data-dir={profile_dir}",
         "--no-first-run",
         "--no-default-browser-check",
-        "--window-size=1280,820",
     ]
+    if window == "sidebar" and sidebar is not None:
+        argv += [f"--window-position={sidebar.left},{sidebar.top}",
+                 f"--window-size={sidebar.width},{sidebar.height}"]
+    else:
+        argv.append("--window-size=1280,820")
     if window == "fullscreen":
         argv.append("--start-fullscreen")
     return argv
