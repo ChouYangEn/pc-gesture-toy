@@ -1,6 +1,10 @@
-// GestureToy 前端：原生 JS，沒有框架、沒有 build。
+// GestureToy 前端的核心：原生 JS，沒有框架、沒有 build。
 // 跟 server 講話只有兩條路：fetch /api/*（帶 token header）、EventSource /api/events（帶 token query）。
-// 設定檔來的字一律用 textContent 放進畫面（不用 innerHTML），innerHTML 只放自己寫死的 SVG 圖示。
+// 設定檔來的字一律用 textContent 放進畫面（不用 innerHTML），innerHTML 只放 icons.js 自己寫死的 SVG。
+//
+// 畫面長什麼樣是「layout」的事：orbs.js（右邊一排球，預設）與 grid.js（舊的方塊格），
+// 由設定檔 [app] layout 決定。這支只管：token、API、事件、鏡頭狀態、動態紀錄、toast、輸出抽屜、
+// 顯示／收起、鍵盤的共用鍵，然後把畫面的事交給 layout。
 'use strict';
 (function () {
   const $ = (sel, el) => (el || document).querySelector(sel);
@@ -33,9 +37,8 @@
   const S = {
     state: null,
     config: null,
-    stack: [],          // 子選單路徑（menu 的 id）
-    focus: 0,
     visible: true,
+    connected: false,
     camera: { state: 'off', message: '' },
     det: { state: 'idle' },
     detAt: 0,
@@ -43,8 +46,10 @@
     feed: [],
     points: null,
     aspect: 4 / 3,
-    trail: [],
+    lastOutput: null,   // 最後一次指令輸出（抽屜關掉之後還叫得回來）
+    replayUntil: 0,
   };
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   // ---------------------------------------------------------------- API
   async function api(path, body) {
@@ -68,260 +73,174 @@
     $('#lock').hidden = false;
   }
 
-  // ---------------------------------------------------------------- 時鐘
-  const timeFmt = new Intl.DateTimeFormat('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
-  function tickClock() {
-    $('#orb-time').textContent = timeFmt.format(new Date());
-  }
-
-  // ---------------------------------------------------------------- 選單
-  function currentIds() {
-    const cfg = S.config;
-    if (!cfg) return [];
-    const top = S.stack.length ? cfg.actions[S.stack[S.stack.length - 1]] : null;
-    return top ? top.items : cfg.launcher;
-  }
-  function currentItems() {
-    return currentIds().map((id) => S.config.actions[id]).filter(Boolean);
-  }
-
-  function iconNode(a) {
+  // ---------------------------------------------------------------- 共用的小零件
+  function iconNode(a, cls) {
     const span = document.createElement('span');
-    span.className = 'tile-icon';
+    span.className = cls;
     const name = a.icon || (a.type === 'menu' ? 'stack' : 'bolt');
     if (window.GTIcons.has(name)) span.innerHTML = ICON(name);
     else if (/^[a-z0-9-]+$/.test(name)) span.innerHTML = ICON('bolt');
-    else span.textContent = name; // emoji 或其他文字
+    else { span.textContent = name; span.classList.add('is-emoji'); } // emoji 或其他文字
     return span;
   }
 
-  function detailNode(a) {
+  function keycaps(list, cls) {
     const d = document.createElement('span');
-    d.className = 'tile-detail';
+    d.className = cls || 'keys';
+    (list || []).forEach((k, i) => {
+      if (i) d.append('+');
+      const kb = document.createElement('kbd');
+      kb.textContent = k;
+      d.append(kb);
+    });
+    return d;
+  }
+
+  // 一行說明：快捷鍵＝鍵帽、選單＝幾項、網址＝網域（或 hint）、其他＝hint 或指令
+  function detailNode(a, cls) {
+    let d;
     if (a.type === 'hotkey' && a.keycaps) {
-      a.keycaps.forEach((k, i) => {
-        if (i) d.append('+');
-        const kb = document.createElement('kbd');
-        kb.textContent = k;
-        d.append(kb);
-      });
-    } else if (a.type === 'menu') {
-      d.textContent = (a.items || []).length + ' 項 ›';
-    } else if (a.type === 'url') {
-      let host = a.detail;
-      try { const u = new URL(a.detail); host = u.host || a.detail; } catch (e) { /* ms-settings: 之類 */ }
-      d.textContent = a.hint || host;
+      d = keycaps(a.keycaps, cls);
     } else {
-      d.classList.add('mono');
-      d.textContent = a.hint || a.detail;
-      if (a.hint) d.classList.remove('mono');
+      d = document.createElement('span');
+      d.className = cls;
+      if (a.type === 'menu') {
+        d.textContent = (a.items || []).length + ' 項 ›';
+      } else if (a.type === 'url') {
+        let host = a.detail;
+        try { const u = new URL(a.detail); host = u.host || a.detail; } catch (e) { /* ms-settings: 之類 */ }
+        d.textContent = a.hint || (a.browser ? a.browser.text + ' · ' + host : host);
+      } else {
+        d.textContent = a.hint || a.detail;
+        if (!a.hint) d.classList.add('mono');
+      }
     }
     d.title = a.detail || '';
     return d;
   }
 
-  function renderTiles(animate) {
-    const wrap = $('#tiles');
-    wrap.textContent = '';
-    const items = currentItems();
-    items.forEach((a, i) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'tile';
-      b.dataset.id = a.id;
-      b.dataset.type = a.type;
-      b.style.setProperty('--i', String(i));
-      if (a.color) b.style.setProperty('--c', a.color);
-      b.title = a.label + (a.detail ? '\n' + a.detail : '');
-
-      const top = document.createElement('span');
-      top.className = 'tile-top';
-      top.append(iconNode(a));
-      if (i < 10) {
-        const num = document.createElement('span');
-        num.className = 'tile-num';
-        num.textContent = String((i + 1) % 10);
-        top.append(num);
-      }
-      const label = document.createElement('span');
-      label.className = 'tile-label';
-      label.textContent = a.label;
-      const foot = document.createElement('span');
-      foot.className = 'tile-foot';
-      if (a.category) {
-        const cat = document.createElement('span');
-        cat.className = 'tag';
-        cat.textContent = a.category;
-        foot.append(cat);
-      }
-      const typ = document.createElement('span');
-      typ.className = 'tag tag-type';
-      typ.textContent = TYPE_LABEL[a.type] || a.type;
-      foot.append(typ);
-
-      b.append(top, label, detailNode(a), foot);
-      b.addEventListener('click', () => activate(a.id, b));
-      b.addEventListener('mouseenter', () => setFocus(i, false));
-      wrap.append(b);
-    });
-    if (!animate) wrap.querySelectorAll('.tile').forEach((t) => { t.style.animation = 'none'; });
-    S.focus = Math.min(S.focus, Math.max(0, items.length - 1));
-    setFocus(S.focus, false);
-    renderCrumbs();
+  const timeFmt = new Intl.DateTimeFormat('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const dateFmt = new Intl.DateTimeFormat('zh-TW', { month: 'long', day: 'numeric', weekday: 'long' });
+  function tickClock() {
+    const now = new Date();
+    document.querySelectorAll('[data-clock]').forEach((el) => { el.textContent = timeFmt.format(now); });
+    document.querySelectorAll('[data-date]').forEach((el) => { el.textContent = dateFmt.format(now); });
   }
 
-  function renderCrumbs() {
-    const nav = $('#crumbs');
-    nav.textContent = '';
-    const home = document.createElement('button');
-    home.type = 'button';
-    home.className = 'crumb';
-    home.innerHTML = ICON('home');
-    home.append('首頁');
-    home.addEventListener('click', () => { S.stack = []; S.focus = 0; renderTiles(true); });
-    if (!S.stack.length) home.setAttribute('aria-current', 'page');
-    nav.append(home);
-    S.stack.forEach((id, idx) => {
-      const sep = document.createElement('span');
-      sep.className = 'crumb-sep';
-      sep.innerHTML = ICON('chevron');
-      const c = document.createElement('button');
-      c.type = 'button';
-      c.className = 'crumb';
-      c.textContent = (S.config.actions[id] || {}).label || id;
-      if (idx === S.stack.length - 1) c.setAttribute('aria-current', 'page');
-      else c.addEventListener('click', () => { S.stack = S.stack.slice(0, idx + 1); renderTiles(true); });
-      nav.append(sep, c);
-    });
+  // ---------------------------------------------------------------- 鏡頭狀態
+  function camOn() { return !['off', 'error', 'unavailable'].includes(S.camera.state); }
+  function camSupported() { const st = S.state || {}; return !!(st.camera_supported || st.fake_camera); }
+
+  function setCamera(c) {
+    S.camera = c;
+    if (!camOn()) { S.points = null; }
+    if (c.state === 'error' && c.message) toast('err', '鏡頭：' + c.message);
+    renderStatus();
   }
 
-  function tiles() { return Array.from(document.querySelectorAll('#tiles .tile')); }
-
-  function setFocus(i, scroll) {
-    const ts = tiles();
-    if (!ts.length) return;
-    S.focus = Math.max(0, Math.min(i, ts.length - 1));
-    ts.forEach((t, k) => t.classList.toggle('is-focus', k === S.focus));
-    if (scroll !== false) ts[S.focus].focus({ preventScroll: false });
+  function visualState() {
+    const c = S.camera.state;
+    if (!camOn()) return c === 'off' && !camSupported() ? 'unavailable' : c;
+    if (c === 'starting') return 'starting';
+    if (performance.now() < S.flashUntil) return 'fired';
+    return S.det.state === 'idle' ? 'watching' : S.det.state;
   }
 
-  function columns() {
-    const ts = tiles();
-    if (ts.length < 2) return 1;
-    const top = ts[0].offsetTop;
-    let n = 0;
-    for (const t of ts) { if (t.offsetTop === top) n++; else break; }
-    return Math.max(1, n);
+  // 給 layout 的一份狀態：哪一種、標題、小字、進度（0–1，武裝圈）
+  function status() {
+    const vs = visualState();
+    let label = CAM_LABEL[vs] || vs;
+    if (vs === 'armed' && S.det.remaining !== undefined) {
+      const left = Math.max(0, S.det.remaining - (performance.now() - S.detAt) / 1000);
+      label = '已武裝 ' + left.toFixed(1) + 's';
+    }
+    let sub = '';
+    if (vs === 'off') sub = '滑鼠鍵盤照樣能用';
+    else if (vs === 'unavailable') sub = 'pip install -r requirements-camera.txt';
+    else if (vs === 'watching') sub = S.points ? '張開手掌停住' : '把手舉到鏡頭前';
+    else if (vs === 'arming') sub = '別動…';
+    else if (vs === 'armed') sub = '現在滑！';
+    else if (vs === 'starting') sub = S.camera.message || '';
+    else if (vs === 'error') sub = S.camera.message || '看訊息';
+    if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
+    const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
+    const dt = (performance.now() - S.detAt) / 1000;
+    let p = 0;
+    if (vs === 'arming') p = Math.min(1, (S.det.progress || 0) + dt / g.arm_hold);
+    else if (vs === 'armed') p = Math.max(0, ((S.det.remaining || 0) - dt) / (S.det.window || g.arm_window));
+    else if (vs === 'fired') p = 1;
+    return { vs, label, sub, progress: p, on: camOn(), supported: camSupported(),
+      privacy: camOn() && !(S.state || {}).fake_camera, hand: !!S.points && vs !== 'fired' };
   }
 
-  async function activate(id, el) {
-    const a = S.config.actions[id];
-    if (!a) return;
-    if (a.type === 'menu') { // 子選單在前端處理，不用問 server
-      S.stack.push(id);
-      S.focus = 0;
-      renderTiles(true);
-      setFocus(0);
+  function renderStatus() {
+    if (layout) layout.status(status());
+  }
+
+  function toggleCamera() {
+    if (!camSupported()) {
+      toast('err', (S.state || {}).camera_unsupported_reason || '鏡頭套件未安裝');
       return;
     }
-    const tile = el || tiles().find((t) => t.dataset.id === id);
-    if (tile) { tile.classList.add('is-running'); tile.classList.remove('failed'); }
-    try {
-      const res = await api('/api/actions/' + encodeURIComponent(id), {});
-      if (tile) {
-        tile.classList.toggle('failed', !res.ok);
-        tile.classList.remove('fired'); void tile.offsetWidth; tile.classList.add('fired');
-      }
-      if (!S.connected) onAction(res); // SSE 斷了才自己顯示，不然等 SSE 的 action 事件
-    } catch (e) {
-      if (tile) tile.classList.add('failed');
-      toast('err', a.label + '：' + e.message);
-    } finally {
-      if (tile) tile.classList.remove('is-running');
-    }
+    const on = !camOn();
+    api('/api/camera', { on }).then((r) => setCamera(r.camera)).catch((e) => toast('err', e.message));
   }
 
-  // ---------------------------------------------------------------- 顯示／收起
-  function setVisible(v, opts) {
-    opts = opts || {};
-    const was = S.visible;
-    S.visible = v;
-    document.body.classList.toggle('is-shown', v);
-    document.body.classList.toggle('is-hidden', !v);
-    if (v) {
-      if (opts.menu) S.stack = [opts.menu];
-      if (!was || opts.menu) renderTiles(true);
-      if (!was) shock();
-      setTimeout(() => setFocus(S.focus), 60);
-    }
-  }
-  function shock() {
-    const s = $('#shock');
-    s.classList.remove('go'); void s.offsetWidth; s.classList.add('go');
-  }
-  function hide() {
-    setVisible(false);
-    api('/api/ui/hide', {}).catch(() => {});
-  }
-
-  // ---------------------------------------------------------------- 手勢說明（左邊卡片）
-  function renderLegend() {
-    const cfg = S.config;
-    const list = $('#legend-list');
-    list.textContent = '';
-    const binding = {};
-    (cfg.bindings || []).forEach((b) => { binding[b.gesture] = b; });
-    const rows = [{ icon: 'hand', title: '張開手掌停 ' + cfg.gestures.arm_hold + ' 秒', sub: '武裝；之後 ' + cfg.gestures.arm_window + ' 秒內的滑動才算', gesture: null }];
-    ['swipe_up', 'swipe_left', 'swipe_right', 'swipe_down'].forEach((g) => {
-      if (!binding[g]) return;
-      rows.push({ icon: GESTURE_META[g].icon, title: GESTURE_META[g].text, sub: binding[g].label, gesture: g });
+  // 手的骨架（只有 21 個點，沒有影像）。每一個 canvas 各自記鏡頭跟到哪、尾巴。
+  const views = new WeakMap();
+  function drawHand(cv, size, color, zoom) {
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.round(size * dpr)) { cv.width = Math.round(size * dpr); cv.height = Math.round(size * dpr); }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    const pts = S.points;
+    const v = views.get(cv) || { view: null, trail: [] };
+    views.set(cv, v);
+    if (!pts || visualState() === 'fired') { v.view = null; v.trail = []; return; }
+    // 鏡頭慢慢跟著手走：手看得清楚，快速滑動時又看得出它往哪邊衝
+    const palmN = [0, 5, 9, 13, 17].reduce((acc, i) => [acc[0] + pts[i][0] / 5, acc[1] + pts[i][1] / 5], [0, 0]);
+    if (!v.view) v.view = palmN.slice();
+    v.view[0] += (palmN[0] - v.view[0]) * 0.12;
+    v.view[1] += (palmN[1] - v.view[1]) * 0.12;
+    const W = size * (zoom || 2.2), H = W / S.aspect;
+    const map = ([x, y]) => [size / 2 + (x - v.view[0]) * W, size * 0.45 + (y - v.view[1]) * H];
+    const P = pts.map(map);
+    const palm = map(palmN);
+    v.trail.push(palmN);
+    if (v.trail.length > 14) v.trail.shift();
+    const k = size / 172;
+    ctx.lineCap = 'round';
+    v.trail.forEach((pn, i) => {
+      const p = map(pn);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = (i / v.trail.length) * 0.4;
+      ctx.beginPath(); ctx.arc(p[0], p[1], (2 + i * 0.3) * k, 0, Math.PI * 2); ctx.fill();
     });
-    rows.forEach((r) => {
-      const li = document.createElement('li');
-      li.className = 'legend-item';
-      const gl = document.createElement('span');
-      gl.className = 'legend-glyph';
-      gl.innerHTML = ICON(r.icon);
-      const tx = document.createElement('span');
-      tx.className = 'legend-text';
-      const b = document.createElement('b');
-      b.textContent = r.title;
-      const sm = document.createElement('small');
-      sm.textContent = '→ ' + r.sub;
-      if (!r.gesture) sm.textContent = r.sub;
-      tx.append(b, sm);
-      li.append(gl, tx);
-      if (r.gesture) {
-        const t = document.createElement('button');
-        t.type = 'button';
-        t.className = 'try';
-        t.textContent = '試試';
-        t.title = '不開鏡頭也能試這個手勢的綁定';
-        t.addEventListener('click', () => api('/api/gestures/' + r.gesture + '/simulate', {}).catch((e) => toast('err', e.message)));
-        li.append(t);
-      } else {
-        li.append(document.createElement('span'));
-      }
-      list.append(li);
+    ctx.globalAlpha = 1;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12 * k;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.2, 2.4 * k);
+    ctx.beginPath();
+    CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); });
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff';
+    P.forEach(([x, y], i) => {
+      ctx.beginPath(); ctx.arc(x, y, ([4, 8, 12, 16, 20].includes(i) ? 3 : 2) * Math.max(0.6, k), 0, Math.PI * 2); ctx.fill();
     });
-    const keys = $('#legend-keys');
-    keys.textContent = '';
-    if (cfg.summon_hotkey && cfg.summon_hotkey.length) {
-      cfg.summon_hotkey.forEach((k, i) => {
-        if (i) keys.append('+');
-        const kb = document.createElement('kbd');
-        kb.textContent = k;
-        keys.append(kb);
-      });
-      keys.append(' 隨時叫出／收起');
-    }
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.9;
+    ctx.beginPath(); ctx.arc(palm[0], palm[1], 3.5 * Math.max(0.6, k), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
   }
 
-  // ---------------------------------------------------------------- 動態（右邊卡片）
+  // ---------------------------------------------------------------- 動態紀錄
   function pushFeed(kind, icon, text, sub, extra) {
     S.feed.unshift(Object.assign({ kind, icon, text, sub: sub || '', t: Date.now() }, extra || {}));
-    S.feed = S.feed.slice(0, 5);
-    renderFeed();
+    S.feed = S.feed.slice(0, 6);
+    if (layout) layout.feed();
   }
   function ago(t) {
     const s = Math.round((Date.now() - t) / 1000);
@@ -330,37 +249,27 @@
     if (s < 3600) return Math.floor(s / 60) + ' 分前';
     return Math.floor(s / 3600) + ' 小時前';
   }
-  function renderFeed() {
-    const ol = $('#feed-list');
-    ol.textContent = '';
-    if (!S.feed.length) {
-      const li = document.createElement('li');
-      li.className = 'feed-empty';
-      li.textContent = '還沒有動作。點一個方塊、按數字鍵，或比個手勢。';
-      ol.append(li);
-      return;
+  // prefix 'feed' → li.feed-item > .feed-icon、.feed-text、.feed-time
+  function feedItem(f, prefix) {
+    const li = document.createElement('li');
+    li.className = prefix + '-item';
+    li.dataset.kind = f.kind;
+    const ic = document.createElement('span');
+    ic.className = prefix + '-icon';
+    ic.innerHTML = ICON(f.icon);
+    const tx = document.createElement('span');
+    tx.className = prefix + '-text';
+    tx.textContent = f.text;
+    if (f.sub) {
+      const sm = document.createElement('small');
+      sm.textContent = f.sub;
+      tx.append(sm);
     }
-    S.feed.forEach((f) => {
-      const li = document.createElement('li');
-      li.className = 'feed-item';
-      li.dataset.kind = f.kind;
-      const ic = document.createElement('span');
-      ic.className = 'feed-icon';
-      ic.innerHTML = ICON(f.icon);
-      const tx = document.createElement('span');
-      tx.className = 'feed-text';
-      tx.textContent = f.text;
-      if (f.sub) {
-        const sm = document.createElement('small');
-        sm.textContent = f.sub;
-        tx.append(sm);
-      }
-      const tm = document.createElement('span');
-      tm.className = 'feed-time';
-      tm.textContent = ago(f.t);
-      li.append(ic, tx, tm);
-      ol.append(li);
-    });
+    const tm = document.createElement('span');
+    tm.className = prefix + '-time';
+    tm.textContent = ago(f.t);
+    li.append(ic, tx, tm);
+    return li;
   }
 
   // ---------------------------------------------------------------- toast／抽屜
@@ -368,11 +277,15 @@
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
     el.innerHTML = ICON(kind === 'err' ? 'x' : kind === 'ok' ? 'check' : 'spark');
-    el.append(text);
+    const span = document.createElement('span');
+    span.textContent = text;
+    el.append(span);
     $('#toasts').append(el);
+    while ($('#toasts').children.length > 3) $('#toasts').firstElementChild.remove();
     setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 400); }, kind === 'err' ? 4200 : 2200);
   }
   function openDrawer(title, code, output) {
+    S.lastOutput = { title, code, output };
     $('#drawer-title').textContent = title;
     const chip = $('#drawer-code');
     chip.textContent = code === null || code === undefined ? '—' : 'exit ' + code;
@@ -380,159 +293,104 @@
     $('#drawer-output').textContent = output || '（沒有輸出）';
     $('#drawer').classList.add('open');
     $('#drawer').setAttribute('aria-hidden', 'false');
+    if (layout && layout.drawer) layout.drawer(true);
   }
   function closeDrawer() {
     $('#drawer').classList.remove('open');
     $('#drawer').setAttribute('aria-hidden', 'true');
+    if (layout && layout.drawer) layout.drawer(false);
+  }
+  function reopenDrawer() {
+    if (S.lastOutput) openDrawer(S.lastOutput.title, S.lastOutput.code, S.lastOutput.output);
   }
   const drawerOpen = () => $('#drawer').classList.contains('open');
 
-  // ---------------------------------------------------------------- 鏡頭／狀態球
-  function camOn() { return !['off', 'error', 'unavailable'].includes(S.camera.state); }
-
-  function setCamera(c) {
-    S.camera = c;
-    const sw = $('#cam-toggle');
-    sw.setAttribute('aria-checked', camOn() ? 'true' : 'false');
-    const st = S.state || {};
-    sw.disabled = !st.camera_supported && !st.fake_camera;
-    sw.title = sw.disabled ? (st.camera_unsupported_reason || '鏡頭套件未安裝') : '開／關鏡頭（C）';
-    if (!camOn()) { S.points = null; S.trail = []; }
-    if (c.state === 'error' && c.message) toast('err', '鏡頭：' + c.message);
-    renderStatus();
-  }
-
-  function visualState() {
-    const c = S.camera.state;
-    if (!camOn()) return c === 'off' && !(S.state || {}).camera_supported && !(S.state || {}).fake_camera ? 'unavailable' : c;
-    if (c === 'starting') return 'starting';
-    if (performance.now() < S.flashUntil) return 'fired';
-    return S.det.state === 'idle' ? 'watching' : S.det.state;
-  }
-
-  function renderStatus() {
-    const vs = visualState();
-    const pill = $('#cam-pill');
-    pill.dataset.state = vs;
-    let label = CAM_LABEL[vs] || vs;
-    if (vs === 'armed' && S.det.remaining !== undefined) {
-      const left = Math.max(0, S.det.remaining - (performance.now() - S.detAt) / 1000);
-      label = '已武裝 ' + left.toFixed(1) + 's';
+  // ---------------------------------------------------------------- 執行
+  async function run(id) {
+    const a = S.config.actions[id];
+    if (!a) return null;
+    if (layout && layout.actionStart) layout.actionStart(id);
+    try {
+      const res = await api('/api/actions/' + encodeURIComponent(id), {});
+      if (layout && layout.actionDone) layout.actionDone(id, !!res.ok);
+      if (!S.connected) onAction(res); // SSE 斷了才自己顯示，不然等 SSE 的 action 事件
+      return res;
+    } catch (e) {
+      if (layout && layout.actionDone) layout.actionDone(id, false);
+      toast('err', a.label + '：' + e.message);
+      return null;
     }
-    $('#cam-label').textContent = label;
-
-    const orb = $('#orb');
-    orb.dataset.state = vs;
-    orb.classList.toggle('has-hand', !!S.points && vs !== 'fired');
-    $('#orb-privacy').hidden = !camOn() || (S.state || {}).fake_camera;
-    $('#orb-state').textContent = label;
-    let sub = '';
-    if (vs === 'off') sub = '滑鼠鍵盤照樣能用';
-    else if (vs === 'unavailable') sub = 'pip install -r requirements-camera.txt';
-    else if (vs === 'watching') sub = S.points ? '張開手掌停住' : '把手舉到鏡頭前';
-    else if (vs === 'arming') sub = '別動…';
-    else if (vs === 'armed') sub = '現在滑！';
-    else if (vs === 'starting') sub = S.camera.message || '';
-    else if (vs === 'error') sub = '看右上角訊息';
-    if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
-    $('#orb-sub').textContent = sub;
+  }
+  function simulate(gesture) {
+    api('/api/gestures/' + gesture + '/simulate', {}).catch((e) => toast('err', e.message));
   }
 
-  function renderArc() {
-    const arc = $('#orb-arc');
-    const C = 628.3;
-    let p = 0;
-    const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
-    const dt = (performance.now() - S.detAt) / 1000;
-    const vs = visualState();
-    if (vs === 'arming') p = Math.min(1, (S.det.progress || 0) + dt / g.arm_hold);
-    else if (vs === 'armed') p = Math.max(0, ((S.det.remaining || 0) - dt) / (S.det.window || g.arm_window));
-    else if (vs === 'fired') p = 1;
-    arc.style.strokeDashoffset = String(C * (1 - p));
+  // ---------------------------------------------------------------- 顯示／收起
+  // 視窗被縮小（或被別的視窗蓋住）時瀏覽器不畫畫面：等看得到了才播「升起來」，不然動畫在看不到的時候就播完了
+  let pendingShow = null;
+  function setVisible(v, opts) {
+    opts = opts || {};
+    const was = S.visible;
+    S.visible = v;
+    document.body.classList.toggle('is-shown', v);
+    document.body.classList.toggle('is-hidden', !v);
+    if (!layout) return;
+    if (v) {
+      if (document.hidden) { pendingShow = { menu: opts.menu, animate: true }; return; }
+      layout.show({ menu: opts.menu, animate: !was || !!opts.animate });
+    } else {
+      pendingShow = null;
+      layout.hide();
+    }
   }
-
-  function drawHand() {
-    const cv = $('#orb-canvas');
-    const dpr = window.devicePixelRatio || 1;
-    const size = 172;
-    if (cv.width !== size * dpr) { cv.width = size * dpr; cv.height = size * dpr; }
-    const ctx = cv.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, size, size);
-    const pts = S.points;
-    if (!pts || visualState() === 'fired') { S.view = null; return; }
-    const color = getComputedStyle($('#orb')).getPropertyValue('--state').trim() || '#22d3ee';
-    // 鏡頭慢慢跟著手走（放大 2.2 倍）：手看得清楚，快速滑動時又看得出它往哪邊衝
-    const palmN = [0, 5, 9, 13, 17].reduce((acc, i) => [acc[0] + pts[i][0] / 5, acc[1] + pts[i][1] / 5], [0, 0]);
-    if (!S.view) S.view = palmN.slice();
-    S.view[0] += (palmN[0] - S.view[0]) * 0.12;
-    S.view[1] += (palmN[1] - S.view[1]) * 0.12;
-    const W = size * 2.2, H = W / S.aspect;
-    const map = ([x, y]) => [size / 2 + (x - S.view[0]) * W, size * 0.42 + (y - S.view[1]) * H];
-    const P = pts.map(map);
-    const palm = map(palmN);
-    S.trail.push(palmN);
-    if (S.trail.length > 14) S.trail.shift();
-    ctx.lineCap = 'round';
-    S.trail.forEach((pn, i) => {
-      const p = map(pn);
-      ctx.fillStyle = color;
-      ctx.globalAlpha = (i / S.trail.length) * 0.4;
-      ctx.beginPath(); ctx.arc(p[0], p[1], 2 + i * 0.3, 0, Math.PI * 2); ctx.fill();
-    });
-    ctx.globalAlpha = 1;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 12;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); });
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#fff';
-    P.forEach(([x, y], i) => {
-      ctx.beginPath(); ctx.arc(x, y, [4, 8, 12, 16, 20].includes(i) ? 3 : 2, 0, Math.PI * 2); ctx.fill();
-    });
-    ctx.fillStyle = color;
-    ctx.globalAlpha = 0.9;
-    ctx.beginPath(); ctx.arc(palm[0], palm[1], 3.5, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1;
+  function hide() {
+    if (!S.visible) return;
+    setVisible(false);
+    // 先讓球沉下去，再請 server 把視窗縮小
+    setTimeout(() => api('/api/ui/hide', {}).catch(() => {}), reduceMotion.matches ? 0 : 320);
   }
-
-  function frame() {
-    renderArc();
-    if (S.camera.state !== 'off') renderStatus();
-    drawHand();
-    requestAnimationFrame(frame);
-  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !layout || !S.config) return;
+    if (pendingShow) { const o = pendingShow; pendingShow = null; layout.show(o); return; }
+    if (!S.visible) setVisible(true, { animate: true }); // 自己從工作列點回來：一樣叫出來
+  });
 
   // ---------------------------------------------------------------- 事件
+  // 剛連上時 server 會補送最後一次的手勢與動作（讓紀錄不是空的）：那些只進紀錄，不再跳一次
+  const replaying = () => performance.now() < S.replayUntil;
+
   function onGesture(ev) {
     const meta = GESTURE_META[ev.gesture] || { icon: 'spark', text: ev.gesture };
+    if (replaying()) {
+      if (!S.feed.length) pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'));
+      return;
+    }
     S.flashUntil = performance.now() + 1200;
-    $('#orb-glyph').innerHTML = ICON(meta.icon);
-    const orb = $('#orb');
-    orb.classList.remove('flash'); void orb.offsetWidth; orb.classList.add('flash');
-    setTimeout(() => orb.classList.remove('flash'), 1200);
     const src = ev.source === 'simulate' ? '（模擬）' : ev.blur ? '（模糊補判）' : '';
     pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'), src,
       { pendingAction: ev.action || null });
+    if (layout && layout.gesture) layout.gesture(ev, meta);
     renderStatus();
   }
 
   function onAction(ev) {
     if (ev.action_type === 'menu' || ev.action_type === 'ui') return; // 選單／顯示收起本身就看得到
     const ok = !!ev.ok;
+    if (replaying()) {
+      if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');
+      return;
+    }
     const src = { gesture: '手勢', hotkey: '快捷鍵', simulate: '模擬', ui: '' }[ev.source] || '';
     // 手勢觸發的：結果併進那一筆手勢紀錄，不另起一行
     const g = ok && S.feed.find((f) => f.pendingAction === ev.action_id);
     if (g) {
       g.pendingAction = null;
       g.sub = [g.sub, ev.message].filter(Boolean).join(' · ');
-      renderFeed();
+      if (layout) layout.feed();
     } else {
       pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, [src, ev.message].filter(Boolean).join(' · '));
     }
+    if (ev.source !== 'ui' && layout && layout.actionDone) layout.actionDone(ev.action_id, ok);
     if (ev.output !== null && ev.output !== undefined && ev.action_type === 'command') {
       openDrawer(ev.label, ev.exit_code, ev.output);
     } else {
@@ -540,26 +398,29 @@
     }
   }
 
+  function applyConfig(cfg) {
+    S.config = cfg;
+    if (S.state) S.state.config = cfg;
+    useLayout(cfg.layout || 'orbs');
+    layout.render(false);
+  }
+
   function applyState(st) {
     S.state = st;
-    S.config = st.config;
-    $('#badge-dry').hidden = !st.platform.dry_run;
-    // 選單 id 不見了（設定改過）就回首頁
-    S.stack = S.stack.filter((id) => S.config.actions[id] && S.config.actions[id].type === 'menu');
-    renderLegend();
-    renderTiles(false);
+    document.querySelectorAll('[data-dry]').forEach((el) => { el.hidden = !st.platform.dry_run; });
     S.det = st.detector || { state: 'idle' };
     S.detAt = performance.now();
+    applyConfig(st.config);
     setCamera(st.camera);
     if (st.hotkey_error) toast('err', st.hotkey_error);
   }
 
   function handle(ev) {
     switch (ev.type) {
-      case 'hello': applyState(ev.state); break;
+      case 'hello': S.replayUntil = performance.now() + 600; applyState(ev.state); break;
       case 'camera': setCamera({ state: ev.state, message: ev.message }); break;
       case 'detector': S.det = ev; S.detAt = performance.now(); break;
-      case 'landmarks': S.points = ev.points; if (ev.aspect) S.aspect = ev.aspect; if (!ev.points) S.trail = []; break;
+      case 'landmarks': S.points = ev.points; if (ev.aspect) S.aspect = ev.aspect; break;
       case 'gesture': onGesture(ev); break;
       case 'action': onAction(ev); break;
       case 'ui':
@@ -567,12 +428,8 @@
         else if (ev.op === 'hide') setVisible(false);
         break;
       case 'config':
-        S.config = ev.config;
-        if (S.state) S.state.config = ev.config;
-        S.stack = S.stack.filter((id) => S.config.actions[id]);
         $('#banner').hidden = true;
-        renderLegend();
-        renderTiles(true);
+        applyConfig(ev.config);
         pushFeed('info', 'spark', '設定已重新載入');
         break;
       case 'config_error': {
@@ -588,8 +445,11 @@
 
   function setConn(ok) {
     S.connected = ok;
-    $('#conn').dataset.ok = ok ? 'true' : 'false';
-    $('#conn-label').textContent = ok ? '已連線' : '重新連線中';
+    document.querySelectorAll('[data-conn]').forEach((el) => {
+      el.dataset.ok = ok ? 'true' : 'false';
+      const label = el.querySelector('[data-conn-label]');
+      if (label) label.textContent = ok ? '已連線' : '重新連線中';
+    });
   }
 
   function connect() {
@@ -608,65 +468,59 @@
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    if (!S.config) return;
+    if (!S.config || !layout) return;
     if (!S.visible) {
       if ([' ', 'Enter', 'ArrowUp'].includes(e.key)) { e.preventDefault(); setVisible(true); }
       return;
     }
-    const n = tiles().length;
-    const cols = columns();
-    switch (e.key) {
-      case 'ArrowRight': e.preventDefault(); setFocus((S.focus + 1) % n); break;
-      case 'ArrowLeft': e.preventDefault(); setFocus((S.focus - 1 + n) % n); break;
-      case 'ArrowDown': e.preventDefault(); setFocus(Math.min(n - 1, S.focus + cols)); break;
-      case 'ArrowUp': e.preventDefault(); setFocus(Math.max(0, S.focus - cols)); break;
-      case 'Enter':
-      case ' ': {
-        e.preventDefault();
-        const t = tiles()[S.focus];
-        if (t) activate(t.dataset.id, t);
-        break;
-      }
-      case 'Escape':
-        e.preventDefault();
-        if (drawerOpen()) closeDrawer();
-        else if (S.stack.length) { S.stack.pop(); S.focus = 0; renderTiles(true); setFocus(0); }
-        else hide();
-        break;
-      case 'Backspace':
-        if (S.stack.length) { e.preventDefault(); S.stack.pop(); S.focus = 0; renderTiles(true); setFocus(0); }
-        break;
-      case 'c':
-      case 'C':
-        if (!$('#cam-toggle').disabled) $('#cam-toggle').click();
-        break;
-      default:
-        if (/^[0-9]$/.test(e.key)) {
-          const idx = e.key === '0' ? 9 : Number(e.key) - 1;
-          const t = tiles()[idx];
-          if (t) { setFocus(idx); activate(t.dataset.id, t); }
-        }
-    }
+    if (e.key === 'Escape' && drawerOpen()) { e.preventDefault(); closeDrawer(); return; }
+    if (e.key === 'c' || e.key === 'C') { toggleCamera(); return; }
+    layout.onKey(e);
   }
+
+  // ---------------------------------------------------------------- layout
+  let layout = null;
+  let layoutName = '';
+  function useLayout(name) {
+    const make = (window.GTLayouts || {})[name] || (window.GTLayouts || {}).grid;
+    if (layoutName === name && layout) return;
+    if (layout && layout.unmount) layout.unmount();
+    layoutName = name;
+    document.body.dataset.layout = name;
+    layout = make(core);
+    layout.mount();
+    layout.feed();
+    renderStatus();
+  }
+
+  function frame(now) {
+    if (layout) {
+      if (S.camera.state !== 'off') renderStatus();
+      if (layout.frame) layout.frame(now);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  const core = {
+    S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
+    iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
+    openDrawer, closeDrawer, reopenDrawer, drawerOpen,
+    TYPE_LABEL, GESTURE_META, reduceMotion,
+  };
 
   // ---------------------------------------------------------------- 開始
   function boot() {
     tickClock();
     setInterval(tickClock, 1000);
-    setInterval(renderFeed, 5000);
-    renderFeed();
+    setInterval(() => { if (layout) layout.feed(); }, 5000);
     if (!token) { showLock(); return; }
-    $('#cam-toggle').addEventListener('click', () => {
-      const on = !camOn();
-      api('/api/camera', { on }).then((r) => setCamera(r.camera)).catch((e) => toast('err', e.message));
-    });
     $('#drawer-close').addEventListener('click', closeDrawer);
     $('#banner-close').addEventListener('click', () => { $('#banner').hidden = true; });
     document.addEventListener('keydown', onKey);
     api('/api/state').then((st) => {
       applyState(st);
       document.body.classList.remove('is-booting');
-      renderTiles(true);
+      layout.show({ animate: true });
       connect();
     }).catch((e) => { if (e.message !== 'forbidden') toast('err', '連不上 GestureToy：' + e.message); });
     requestAnimationFrame(frame);

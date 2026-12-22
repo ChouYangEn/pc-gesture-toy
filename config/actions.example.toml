@@ -36,15 +36,13 @@ swipe_time = 0.45           # 而且要在幾秒內滑完（慢慢飄不算）
 swipe_up = "ui.show"
 swipe_left = "desktop-prev"
 swipe_right = "desktop-next"
-# swipe_down = "ui.hide"    # 放下手的動作很像下滑，預設不綁
+# swipe_down = "media"      # 綁到 menu＝叫出啟動器並直接打開那一顆球（放下手也很像下滑，預設不綁）
 
 [launcher]
-# 選單首頁的順序（動作 id）。不寫的話＝所有「不在子選單裡」的動作，照下面的順序。
-items = [
-  "desktop-prev", "desktop-next", "task-view", "media",
-  "notepad", "explorer", "terminal", "repo-status",
-  "wiki", "lofi", "search-private", "youtube-main", "settings", "snip",
-]
+# 首頁的順序（動作 id）。layout = "orbs" 時每一個是右邊的一顆球：menu 的球點了往左展開選項，
+# 其他的球點了直接執行。球少一點比較好看（4～7 顆）；把相關的東西收進 menu。
+# 不寫的話＝所有「不在選單裡」的動作，照下面的順序。
+items = ["desktop", "media", "tools", "web", "settings", "snip"]
 
 # ---------------------------------------------------------------- 動作
 # 共通欄位：id（小寫英數）、type、label（UI 上的名字）、icon、color（#rrggbb）、category、hint
@@ -59,7 +57,49 @@ items = [
 #                   profile = "Profile 1"                    用那個瀏覽器的哪個帳號（--list-profiles 列得出來）
 #                   private = true                           無痕／InPrivate／私密視窗（不帶登入、不留紀錄）
 # type = "open"     path = "C:/work"                        開檔案／資料夾／程式（~ 與 %USERPROFILE% 會展開）
-# type = "menu"     items = ["id1", "id2"]                  子選單
+# type = "menu"     items = ["id1", "id2"]                  子選單（選單裡的選單會再往下展開一層）
+
+# ---- 首頁的球 ----
+
+[[actions]]
+id = "desktop"
+type = "menu"
+label = "桌面"
+icon = "desktop"
+color = "#7c5cff"
+category = "桌面"
+hint = "虛擬桌面與工作檢視"
+items = ["desktop-prev", "desktop-next", "task-view"]
+
+[[actions]]
+id = "tools"
+type = "menu"
+label = "工具"
+icon = "toolbox"
+color = "#34d399"
+category = "工具"
+items = ["notepad", "explorer", "terminal", "dev"]
+
+[[actions]]
+id = "dev"
+type = "menu"
+label = "開發"
+icon = "git"
+color = "#f97316"
+category = "開發"
+hint = "git 指令，輸出顯示在抽屜裡"
+items = ["repo-status", "repo-log"]
+
+[[actions]]
+id = "web"
+type = "menu"
+label = "網路"
+icon = "globe"
+color = "#60a5fa"
+category = "網路"
+items = ["wiki", "lofi", "search-private", "youtube-main"]
+
+# ---- 桌面 ----
 
 [[actions]]
 id = "desktop-prev"
@@ -182,6 +222,18 @@ color = "#f97316"
 category = "開發"
 hint = "改 cwd 成你自己的專案資料夾"
 argv = ["git", "status", "--short", "--branch"]
+cwd = "C:/work/sandbox-app"
+mode = "capture"
+timeout = 10
+
+[[actions]]
+id = "repo-log"
+type = "command"
+label = "最近的 commit"
+icon = "clock"
+color = "#f97316"
+category = "開發"
+argv = ["git", "log", "--oneline", "-15"]
 cwd = "C:/work/sandbox-app"
 mode = "capture"
 timeout = 10

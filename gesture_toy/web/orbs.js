@@ -1,0 +1,877 @@
+// 右邊一排球的版面（[app] layout = "orbs"，預設）。
+//
+//   球＝[launcher] items：menu 的球點了往左展開一疊選項（膠囊列），選項裡的 menu 再往下展開一層；
+//   一般動作的球點了直接執行。最上面的小球是鏡頭／手勢的狀態，點開是鏡頭開關、手勢試試、最近的動作。
+//
+// 跟 app.js 的約定（grid.js 也一樣）：window.GTLayouts.<名字> = function (core) { return layout }
+//   layout.mount() / unmount()       掛上／拿掉自己的事件
+//   layout.render(animate)           設定（重新）載入
+//   layout.show({menu, animate})     叫出來（animate＝播「升起來」）
+//   layout.hide()                    收起來（播「沉下去」）
+//   layout.onKey(e)                  鍵盤（Esc 關抽屜、C 開關鏡頭已經在 core 處理掉了）
+//   layout.status(st)                鏡頭狀態（core.status() 的形狀）
+//   layout.frame(now)                每一格（畫手、進度圈）
+//   layout.feed()                    動態紀錄變了
+//   layout.gesture(ev, meta)         手勢觸發了
+//   layout.actionStart(id) / actionDone(id, ok)
+//   layout.drawer(open)              輸出抽屜開關了
+//
+// 動畫：CSS transform ＋ 這裡算出來的彈簧曲線（CSS linear()，沒有函式庫）；prefers-reduced-motion 一律不播。
+// 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
+'use strict';
+(function () {
+  window.GTLayouts = window.GTLayouts || {};
+
+  // ---------------------------------------------------------------- 彈簧
+  // 有阻尼的彈簧（質量 1、從 0 到 1、初速 0）。response＝大約一個來回的秒數，damping＜1＝會稍微衝過頭。
+  // 取樣成 CSS 的 linear() 曲線：transition、animation、Web Animations 都能直接用。
+  function spring(response, damping, samples) {
+    const w0 = (2 * Math.PI) / response;
+    const z = damping;
+    const wd = w0 * Math.sqrt(1 - z * z);
+    const dur = Math.min(2.4, Math.log(1000) / (z * w0)); // 誤差小於 0.1% 就算停了
+    const pts = [];
+    for (let i = 0; i <= samples; i++) {
+      const t = (dur * i) / samples;
+      const x = 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + ((z * w0) / wd) * Math.sin(wd * t));
+      pts.push(Number(x.toFixed(4)));
+    }
+    pts[samples] = 1;
+    return { easing: 'linear(' + pts.join(', ') + ')', ms: Math.round(dur * 1000) };
+  }
+  const HAS_LINEAR = window.CSS && CSS.supports('animation-timing-function', 'linear(0, 0.5, 1)');
+  const RISE = HAS_LINEAR ? spring(0.62, 0.7, 64) : { easing: 'cubic-bezier(.2, 1.3, .3, 1)', ms: 900 };
+  const ROW = HAS_LINEAR ? spring(0.44, 0.74, 48) : { easing: 'cubic-bezier(.2, 1.2, .3, 1)', ms: 620 };
+  const SOFT = HAS_LINEAR ? spring(0.5, 0.86, 40) : { easing: 'cubic-bezier(.16, 1, .3, 1)', ms: 560 };
+  const root = document.documentElement.style;
+  root.setProperty('--spring-row', ROW.easing);
+  root.setProperty('--spring-row-ms', ROW.ms + 'ms');
+  root.setProperty('--spring-soft', SOFT.easing);
+  root.setProperty('--spring-soft-ms', SOFT.ms + 'ms');
+
+  const MAG = 0.26;     // 滑鼠靠近時最多放大多少（像 macOS 的 Dock，但收斂一點）
+  const MAG_SIGMA = 46; // 影響範圍（px）
+
+  window.GTLayouts.orbs = function (core) {
+    const { S, $, ICON } = core;
+    const el = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+
+    let orbs = [];          // [{a, slot, btn}]，順序＝[launcher] items
+    let sig = '';           // 設定的指紋：沒變就不重畫（重畫會打斷升起來的動畫）
+    let focusOrb = 0;       // 鍵盤停在哪一顆；-1＝最上面的狀態球
+    let open = null;        // {kind: 'menu'|'status', orb, page: [menu id…], expanded: id|null}
+    let zone = 'rail';      // 'rail'＝在球上移動；'stack'＝在選項裡移動
+    let rows = [];          // 看得到的選項（含展開的那一層），照畫面順序：{a, el, depth} 或狀態頁的 {el, action}
+    let sel = 0;
+    let anims = [];
+    let resizer = null;
+
+    let glyphName = '';
+    let kbd = false;        // 最近是用鍵盤（才畫焦點圈、移動時才跳名字）；一碰滑鼠就關掉
+    // 狀態球下面那兩三個字（欄很窄）
+    const RAIL_LABEL = {
+      off: '鏡頭關', starting: '啟動中', watching: '偵測中', idle: '偵測中', arming: '停住…',
+      armed: '已武裝', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝',
+    };
+
+    const reduce = () => core.reduceMotion.matches;
+    const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+    function setGlyph(name) {
+      if (name === glyphName) return;
+      glyphName = name;
+      $('#o-status-glyph').innerHTML = ICON(name);
+    }
+    const rootEl = () => $('#orbs-root');
+
+    // ---------------------------------------------------------------- 球
+    function buildRail() {
+      const box = $('#o-orbs');
+      box.textContent = '';
+      orbs = S.config.launcher.map((id) => S.config.actions[id]).filter(Boolean).map((a, i) => {
+        const slot = el('div', 'o-slot');
+        slot.dataset.id = a.id;
+        slot.dataset.type = a.type;
+        if (a.color) slot.style.setProperty('--c', a.color);
+        const btn = el('button', 'o-orb');
+        btn.type = 'button';
+        btn.setAttribute('aria-label', a.label + (a.type === 'menu' ? '（' + (a.items || []).length + ' 項）' : ''));
+        btn.append(core.iconNode(a, 'o-orb-icon'));
+        if (i < 9) {
+          const n = el('span', 'o-num');
+          n.textContent = String(i + 1);
+          btn.append(n);
+        }
+        if (a.type === 'menu') btn.append(el('span', 'o-orb-more'));
+        slot.append(btn);
+        btn.addEventListener('click', () => { setOrbFocus(i, false); activateOrb(i, 'mouse'); });
+        btn.addEventListener('mouseenter', () => { setOrbFocus(i, false); showTip(i); });
+        btn.addEventListener('mouseleave', () => showTip(zone === 'rail' && document.activeElement === btn ? i : null));
+        box.append(slot);
+        return { a, slot, btn };
+      });
+      focusOrb = Math.min(focusOrb, orbs.length - 1);
+      fitRail();
+    }
+
+    // 球的大小跟著數量與視窗高度走：少的時候大顆、多的時候縮小，再多就捲動
+    function fitRail() {
+      const box = $('#o-orbs');
+      const n = Math.max(1, orbs.length);
+      const avail = box.clientHeight || window.innerHeight * 0.7;
+      const slot = Math.max(58, Math.min(90, Math.floor(avail / n)));
+      const orb = Math.max(44, Math.min(66, slot - 20));
+      const rail = $('#o-rail');
+      rail.style.setProperty('--slot', slot + 'px');
+      rail.style.setProperty('--orb', orb + 'px');
+      rail.classList.toggle('is-crowded', slot * n > avail + 1);
+    }
+
+    // 只在垂直方向把 node 捲進 box 看得到的地方；不用 scrollIntoView（它也會橫著捲，
+    // 而且進場動畫時選項還在右邊 38px，會把整疊往左捲掉一截）
+    function reveal(box, node) {
+      box.scrollLeft = 0;
+      const top = node.offsetTop - box.offsetTop;
+      const bottom = top + node.offsetHeight;
+      if (top < box.scrollTop) box.scrollTop = Math.max(0, top - 8);
+      else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
+    }
+
+    function setOrbFocus(i, domFocus) {
+      focusOrb = Math.max(-1, Math.min(i, orbs.length - 1));
+      orbs.forEach((o, k) => o.slot.classList.toggle('is-focus', k === focusOrb && zone === 'rail'));
+      $('#o-status').classList.toggle('is-focus', focusOrb === -1 && zone === 'rail');
+      if (domFocus !== false) {
+        const target = focusOrb === -1 ? $('#o-status') : orbs[focusOrb] && orbs[focusOrb].btn;
+        if (target) target.focus({ preventScroll: true });
+        if (focusOrb >= 0 && orbs[focusOrb]) reveal($('#o-orbs'), orbs[focusOrb].slot);
+        showTip(kbd && focusOrb >= 0 && !open ? focusOrb : null);
+      }
+    }
+    function setKbd(v) {
+      if (kbd === v) return;
+      kbd = v;
+      rootEl().classList.toggle('is-kbd', v);
+      if (!v) showTip(null); // 換成滑鼠：鍵盤留下來的名字收掉（滑鼠停到球上會再跳出來）
+    }
+
+    // 球的名字：浮在球的左邊。放在那一排外面，才不會被可以捲動的那一排裁掉
+    function showTip(i) {
+      const tip = $('#o-tip');
+      const o = i === null || i === undefined || open ? null : orbs[i];
+      if (!o) { tip.classList.remove('is-on'); return; }
+      const r = o.btn.getBoundingClientRect();
+      tip.textContent = o.a.label;
+      tip.style.setProperty('--c', getComputedStyle(o.slot).getPropertyValue('--c'));
+      tip.style.setProperty('--ty', Math.round(r.top + r.height / 2) + 'px');
+      tip.style.setProperty('--tx', Math.round(window.innerWidth - r.left + 12) + 'px');
+      tip.classList.remove('is-on'); void tip.offsetWidth; tip.classList.add('is-on');
+    }
+
+    function activateOrb(i, how) {
+      const o = orbs[i];
+      if (!o) return;
+      if (o.a.type === 'menu') {
+        if (open && open.kind === 'menu' && open.orb === i && how === 'mouse') { close(); return; }
+        zone = 'rail';
+        openStack({ kind: 'menu', orb: i, page: [o.a.id], expanded: null });
+        if (how !== 'mouse') { zone = 'stack'; setSel(0); }
+      } else {
+        if (open) close();
+        core.run(o.a.id);
+      }
+    }
+
+    // ---------------------------------------------------------------- 選項（往左展開的那一疊）
+    function openStack(spec) {
+      const reopen = open && open.kind === spec.kind && open.orb === spec.orb;
+      showTip(null);
+      open = spec;
+      sel = 0;
+      renderStack(!reopen);
+      rootEl().classList.add('has-stack');
+      orbs.forEach((o, k) => o.slot.classList.toggle('is-open', open.kind === 'menu' && k === open.orb));
+      $('#o-status').classList.toggle('is-open', open.kind === 'status');
+      place(true);
+    }
+
+    function close() {
+      if (!open) return;
+      open = null;
+      zone = 'rail';
+      rows = [];
+      rootEl().classList.remove('has-stack');
+      orbs.forEach((o) => o.slot.classList.remove('is-open'));
+      $('#o-status').classList.remove('is-open');
+      setOrbFocus(focusOrb, false);
+    }
+
+    function currentMenu() {
+      return open && open.kind === 'menu' ? S.config.actions[open.page[open.page.length - 1]] : null;
+    }
+
+    function renderStack(animate) {
+      const st = $('#o-stack');
+      st.classList.toggle('is-status', open.kind === 'status');
+      st.classList.toggle('no-anim', !animate);
+      const head = $('#o-stack-head');
+      const list = $('#o-rows');
+      head.textContent = '';
+      list.textContent = '';
+      rows = [];
+      if (open.kind === 'status') renderStatusPage(head, list);
+      else renderMenuPage(head, list);
+      if (animate) { st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop'); }
+      setSel(Math.min(sel, rows.length - 1), false);
+    }
+
+    function renderMenuPage(head, list) {
+      const menu = currentMenu();
+      const anchor = S.config.actions[open.page[0]];
+      $('#o-stack').style.setProperty('--c', (anchor && anchor.color) || 'var(--violet)');
+      if (open.page.length > 1) {
+        const back = el('button', 'o-back');
+        back.type = 'button';
+        back.innerHTML = ICON('back');
+        const parent = S.config.actions[open.page[open.page.length - 2]];
+        back.append(parent ? parent.label : '');
+        back.addEventListener('click', () => popPage());
+        head.append(back);
+      }
+      const title = el('div', 'o-stack-title');
+      title.textContent = menu.label;
+      const sub = el('div', 'o-stack-sub');
+      const cat = menu.category && menu.category !== menu.label ? menu.category : '';
+      sub.textContent = [cat, menu.hint, (menu.items || []).length + ' 項'].filter(Boolean).join(' · ');
+      head.append(title, sub);
+
+      let n = 0;
+      (menu.items || []).forEach((id) => {
+        const a = S.config.actions[id];
+        if (!a) return;
+        const li = el('li', 'o-li');
+        li.append(makeRow(a, 0, n, n < 9 ? String(n + 1) : ''));
+        n += 1;
+        if (a.type === 'menu' && open.expanded === a.id) {
+          const sublist = el('ol', 'o-sub');
+          (a.items || []).forEach((cid, k) => {
+            const c = S.config.actions[cid];
+            if (!c) return;
+            const sli = el('li', 'o-li');
+            sli.append(makeRow(c, 1, k, '', a.id));
+            sublist.append(sli);
+          });
+          li.append(sublist);
+        }
+        list.append(li);
+      });
+    }
+
+    function rowShell(i, depth, color) {
+      const b = el('button', 'o-row');
+      b.type = 'button';
+      b.style.setProperty('--i', String(i));
+      if (color) b.style.setProperty('--c', color);
+      b.dataset.depth = String(depth);
+      return b;
+    }
+
+    function makeRow(a, depth, i, num, parentId) {
+      const b = rowShell(i, depth, a.color);
+      b.dataset.id = a.id;
+      b.dataset.type = a.type;
+      const orb = el('span', 'o-row-orb');
+      orb.append(core.iconNode(a, 'o-row-icon'));
+      if (num) {
+        const k = el('span', 'o-num');
+        k.textContent = num;
+        orb.append(k);
+      }
+      const text = el('span', 'o-row-text');
+      const label = el('b');
+      label.textContent = a.label;
+      text.append(label);
+      const meta = el('span', 'o-row-meta');
+      if (a.type === 'hotkey') {
+        if (a.hint) {
+          const small = el('small');
+          small.textContent = a.hint;
+          text.append(small);
+        }
+        meta.append(core.keycaps(a.keycaps, 'o-keys'));
+      } else if (a.type === 'menu') {
+        const small = el('small');
+        small.textContent = a.hint || (a.items || []).length + ' 項';
+        text.append(small);
+        const chev = el('span', 'o-chev');
+        chev.innerHTML = ICON('chevron');
+        meta.append(chev);
+        b.classList.toggle('is-expanded', open.expanded === a.id);
+        b.setAttribute('aria-expanded', open.expanded === a.id ? 'true' : 'false');
+      } else {
+        text.append(core.detailNode(a, 'o-row-detail'));
+        if (a.browser && a.browser.private) {
+          const tag = el('span', 'o-tag');
+          tag.textContent = '無痕';
+          meta.append(tag);
+        } else if (a.browser && a.browser.profile) {
+          const tag = el('span', 'o-tag');
+          tag.textContent = a.browser.profile;
+          meta.append(tag);
+        }
+      }
+      b.title = a.label + (a.detail ? '\n' + a.detail : '');
+      b.append(orb, text, meta);
+      const row = { a, el: b, depth, parent: parentId || null };
+      const index = rows.length;
+      rows.push(row);
+      b.addEventListener('click', () => { zone = 'stack'; setSel(index, false); activateRow(row, 'mouse'); });
+      b.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+      return b;
+    }
+
+    function activateRow(row, how) {
+      if (!row) return;
+      if (row.action) { row.action(); return; }
+      const a = row.a;
+      if (a.type === 'menu') {
+        if (row.depth === 0) {
+          const opening = open.expanded !== a.id;
+          open.expanded = opening ? a.id : null;
+          const idx = rows.indexOf(row);
+          renderStack(false);
+          setSel(opening && how !== 'mouse' ? idx + 1 : idx, how !== 'mouse');
+          animateSub();
+          place();
+        } else {
+          // 第三層：整疊換成那個選單（上面有「‹ 返回」）；記住現在在哪，退回來時還原
+          (open.trail = open.trail || []).push({ expanded: open.expanded, sel: rows.indexOf(row) });
+          open.page.push(a.id);
+          open.expanded = null;
+          sel = 0;
+          renderStack(true);
+          place();
+          setSel(0);
+        }
+        return;
+      }
+      core.run(a.id);
+    }
+
+    function animateSub() {
+      $('#o-rows').querySelectorAll('.o-sub .o-row').forEach((r) => r.classList.add('enter'));
+    }
+
+    function setSel(i, domFocus) {
+      if (!rows.length) { sel = 0; return; }
+      sel = Math.max(0, Math.min(i, rows.length - 1));
+      rows.forEach((r, k) => r.el.classList.toggle('is-sel', k === sel && zone === 'stack'));
+      orbs.forEach((o) => o.slot.classList.remove('is-focus'));
+      $('#o-status').classList.remove('is-focus');
+      if (zone === 'rail') setOrbFocus(focusOrb, false);
+      if (domFocus !== false && zone === 'stack') {
+        rows[sel].el.focus({ preventScroll: true });
+        reveal($('#o-rows'), rows[sel].el);
+      }
+    }
+
+    function back() {
+      const row = rows[sel];
+      if (row && row.depth === 1 && open.expanded) {
+        const parent = rows.findIndex((r) => r.a && r.a.id === open.expanded && r.depth === 0);
+        open.expanded = null;
+        renderStack(false);
+        setSel(parent);
+        place();
+      } else if (open && open.expanded) {
+        open.expanded = null;
+        renderStack(false);
+        setSel(sel);
+        place();
+      } else if (open && open.page && open.page.length > 1) {
+        popPage();
+      } else {
+        close();
+        setOrbFocus(focusOrb);
+      }
+    }
+
+    function popPage() {
+      open.page.pop();
+      const was = (open.trail || []).pop() || { expanded: null, sel: 0 };
+      open.expanded = was.expanded;
+      sel = was.sel;
+      renderStack(true);
+      place();
+      setSel(was.sel);
+    }
+
+    // 那一疊放在被點的球的左邊、垂直置中在那顆球上（碰到上下緣就夾住），再拉一條線連過去
+    function place(first) {
+      if (!open) return;
+      const st = $('#o-stack');
+      const anchor = open.kind === 'status' ? $('#o-status-orb') : orbs[open.orb] && orbs[open.orb].btn;
+      if (!anchor) return;
+      const vh = window.innerHeight;
+      const mTop = 48; // 左上角的 GestureToy 那一列
+      const mBottom = 12;
+      const ar = anchor.getBoundingClientRect();
+      const cy = ar.top + ar.height / 2;
+      const h = Math.min(st.scrollHeight, vh - mTop - mBottom);
+      const top = Math.max(mTop, Math.min(cy - h / 2, vh - h - mBottom));
+      if (first) st.classList.add('no-move');
+      st.style.setProperty('--y', Math.round(top) + 'px');
+      if (first) { void st.offsetWidth; st.classList.remove('no-move'); }
+      const sr = st.getBoundingClientRect();
+      const link = $('#o-link');
+      const x0 = sr.right;
+      const x1 = ar.left + ar.width * 0.12;
+      link.style.setProperty('--x', Math.round(x0) + 'px');
+      link.style.setProperty('--w', Math.max(0, Math.round(x1 - x0)) + 'px');
+      link.style.setProperty('--ly', Math.round(cy) + 'px');
+      link.style.setProperty('--c', getComputedStyle(open.kind === 'status' ? $('#o-status') : orbs[open.orb].slot).getPropertyValue('--c'));
+      if (first) { link.classList.remove('draw'); void link.offsetWidth; link.classList.add('draw'); }
+    }
+
+    // ---------------------------------------------------------------- 狀態球的那一疊
+    // 進度圈（武裝時跑滿、已武裝時倒數）：track ＋ arc 兩個圓，周長 2π·46
+    const RING_C = 2 * Math.PI * 46;
+    function ringSvg(cls) {
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 100 100');
+      svg.setAttribute('class', 'o-ring ' + cls);
+      svg.setAttribute('aria-hidden', 'true');
+      ['o-track', 'o-arc'].forEach((c) => {
+        const ci = document.createElementNS(NS, 'circle');
+        ci.setAttribute('class', c);
+        ci.setAttribute('cx', '50');
+        ci.setAttribute('cy', '50');
+        ci.setAttribute('r', '46');
+        svg.append(ci);
+      });
+      return svg;
+    }
+
+    function renderStatusPage(head, list) {
+      const st = core.status();
+      $('#o-stack').style.setProperty('--c', 'var(--state)');
+      const cam = el('div', 'o-cam');
+      cam.id = 'o-cam';
+      cam.dataset.state = st.vs;
+      cam.classList.toggle('has-hand', st.hand);
+      const lens = el('div', 'o-cam-lens');
+      const ring = ringSvg('o-cam-ring');
+      const cv = el('canvas', 'o-cam-canvas');
+      cv.id = 'o-cam-canvas';
+      const glyph = el('span', 'o-cam-glyph');
+      glyph.innerHTML = ICON(st.on ? 'hand' : 'camera');
+      lens.append(ring, cv, glyph);
+      const words = el('div', 'o-cam-words');
+      const b = el('b');
+      b.id = 'o-cam-label';
+      b.textContent = st.label;
+      const sm = el('small');
+      sm.id = 'o-cam-sub';
+      sm.textContent = st.sub;
+      const priv = el('span', 'o-privacy');
+      priv.id = 'o-cam-privacy';
+      priv.textContent = '● 鏡頭開啟中 · 影像不存檔、不上傳';
+      priv.hidden = !st.privacy;
+      words.append(b, sm, priv);
+      cam.append(lens, words);
+      head.append(cam);
+
+      let i = 0;
+      const add = (icon, label, sub, meta, action, color) => {
+        const r = rowShell(i++, 0, color);
+        const orb = el('span', 'o-row-orb');
+        orb.innerHTML = ICON(icon, 'ico o-row-icon');
+        const text = el('span', 'o-row-text');
+        const bb = el('b');
+        bb.textContent = label;
+        const s2 = el('small');
+        s2.textContent = sub;
+        text.append(bb, s2);
+        const mm = el('span', 'o-row-meta');
+        if (meta) mm.append(meta);
+        r.append(orb, text, mm);
+        const li = el('li', 'o-li');
+        li.append(r);
+        list.append(li);
+        const row = { el: r, depth: 0, action };
+        const index = rows.length;
+        rows.push(row);
+        r.addEventListener('click', () => { zone = 'stack'; setSel(index, false); action(); });
+        r.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+        return r;
+      };
+
+      const sw = el('span', 'o-switch');
+      sw.id = 'o-cam-switch';
+      sw.setAttribute('aria-hidden', 'true');
+      sw.dataset.on = st.on ? 'true' : 'false';
+      sw.append(el('span', 'o-switch-knob'));
+      const camRow = add('camera', '鏡頭', st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
+        : '套件未安裝：start-camera.bat', sw, () => core.toggleCamera(), '#22d3ee');
+      camRow.setAttribute('role', 'switch');
+      camRow.setAttribute('aria-checked', st.on ? 'true' : 'false');
+      if (!st.supported) camRow.classList.add('is-disabled');
+
+      const g = S.config.gestures;
+      const binding = {};
+      (S.config.bindings || []).forEach((bd) => { binding[bd.gesture] = bd; });
+      ['swipe_up', 'swipe_left', 'swipe_right', 'swipe_down'].forEach((name) => {
+        if (!binding[name]) return;
+        const meta = core.GESTURE_META[name];
+        const t = el('span', 'o-try');
+        t.textContent = '試試';
+        add(meta.icon, meta.text + ' → ' + binding[name].label, '張開手掌停 ' + g.arm_hold + ' 秒，' + g.arm_window + ' 秒內' + meta.text,
+          t, () => core.simulate(name), '#f472b6');
+      });
+      if (S.lastOutput) {
+        add('terminal', '上一次的指令輸出', S.lastOutput.title, null, () => core.reopenDrawer(), '#a3e635');
+      }
+      add('arrow-down', '收起', '收到背景；' + (S.config.summon_hotkey || []).join('+') + ' 或上滑叫回來',
+        core.keycaps(['Esc'], 'o-keys'), () => core.hide(), '#94a3b8');
+
+      const feedHead = el('li', 'o-section');
+      feedHead.textContent = '最近';
+      list.append(feedHead);
+      const feed = el('li', 'o-li');
+      const ol = el('ol', 'o-feed o-feed-panel');
+      ol.id = 'o-panel-feed';
+      feed.append(ol);
+      list.append(feed);
+      renderFeedInto(ol, 5);
+    }
+
+    function openStatus(how) {
+      if (open && open.kind === 'status' && how === 'mouse') { close(); return; }
+      focusOrb = -1;
+      zone = 'rail';
+      openStack({ kind: 'status', orb: -1, page: null, expanded: null });
+      if (how === 'key') { zone = 'stack'; setSel(0); }
+    }
+
+    function renderFeedInto(ol, n) {
+      ol.textContent = '';
+      if (!S.feed.length) {
+        const li = el('li', 'o-feed-empty');
+        li.textContent = '還沒有動作。點一顆球、按數字鍵，或比個手勢。';
+        ol.append(li);
+        return;
+      }
+      S.feed.slice(0, n).forEach((f) => ol.append(core.feedItem(f, 'o-feed')));
+    }
+
+    // ---------------------------------------------------------------- 升起來／沉下去
+    function cancelAnims() {
+      anims.forEach((a) => { try { a.cancel(); } catch (e) { /* 已經結束 */ } });
+      anims = [];
+    }
+
+    function riseTargets() {
+      return [$('#o-status'), ...orbs.map((o) => o.slot), $('#o-foot')].filter(Boolean);
+    }
+
+    function rise() {
+      cancelAnims();
+      rootEl().classList.remove('is-sunk');
+      if (reduce() || !Element.prototype.animate) return;
+      const vh = window.innerHeight;
+      riseTargets().forEach((t, i) => {
+        const r = t.getBoundingClientRect();
+        const dy = Math.min(560, vh - r.top + 40);
+        anims.push(t.animate([
+          { transform: 'translateY(' + dy + 'px) scale(.55)', opacity: 0 },
+          { transform: 'translateY(0) scale(1)', opacity: 1 },
+        ], { duration: RISE.ms, delay: 40 + i * 52, easing: RISE.easing, fill: 'backwards' }));
+      });
+      anims.push($('#o-spine').animate([
+        { transform: 'scaleY(0)', opacity: 0 }, { transform: 'scaleY(1)', opacity: 1 },
+      ], { duration: RISE.ms + 200, easing: SOFT.easing, fill: 'backwards' }));
+      anims.push($('#o-hero').animate([
+        { transform: 'translateY(26px)', opacity: 0 }, { transform: 'none', opacity: 1 },
+      ], { duration: SOFT.ms, delay: 160, easing: SOFT.easing, fill: 'backwards' }));
+    }
+
+    function sink() {
+      cancelAnims();
+      if (reduce() || !Element.prototype.animate) { rootEl().classList.add('is-sunk'); return; }
+      const vh = window.innerHeight;
+      const ts = riseTargets().reverse();
+      ts.forEach((t, i) => {
+        const r = t.getBoundingClientRect();
+        const dy = Math.min(420, vh - r.top + 40);
+        anims.push(t.animate([
+          { transform: 'none', opacity: 1 },
+          { transform: 'translateY(' + dy + 'px) scale(.7)', opacity: 0 },
+        ], { duration: 260, delay: i * 22, easing: 'cubic-bezier(.55, 0, .8, .15)', fill: 'forwards' }));
+      });
+      anims.push($('#o-spine').animate([{ transform: 'scaleY(1)', opacity: 1 }, { transform: 'scaleY(0)', opacity: 0 }],
+        { duration: 320, delay: 90, easing: 'cubic-bezier(.55, 0, .8, .15)', fill: 'forwards' }));
+      anims.push($('#o-hero').animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(16px)' }],
+        { duration: 220, easing: 'ease-in', fill: 'forwards' }));
+    }
+
+    // ---------------------------------------------------------------- 滑鼠靠近就放大（Dock）
+    function onRailMove(e) {
+      if (reduce()) return;
+      const y = e.clientY;
+      orbs.forEach((o) => {
+        const r = o.slot.getBoundingClientRect();
+        const d = y - (r.top + r.height / 2);
+        o.slot.style.setProperty('--mag', (1 + MAG * Math.exp(-(d * d) / (2 * MAG_SIGMA * MAG_SIGMA))).toFixed(3));
+      });
+    }
+    function onRailLeave() { orbs.forEach((o) => o.slot.style.setProperty('--mag', '1')); }
+
+    // ---------------------------------------------------------------- 找選單在哪顆球底下（手勢叫出某個選單）
+    // 球本身 → 打開；球的選項 → 打開並展開它；再下一層 → 換頁到它的上一層並展開它
+    function pathTo(menuId) {
+      for (let i = 0; i < orbs.length; i++) {
+        const a = orbs[i].a;
+        if (a.id === menuId) return { orb: i, page: [a.id], expanded: null };
+        if (a.type !== 'menu') continue;
+        for (const id of a.items || []) {
+          if (id === menuId) return { orb: i, page: [a.id], expanded: id };
+          const b = S.config.actions[id];
+          if (b && b.type === 'menu' && (b.items || []).includes(menuId)) {
+            return { orb: i, page: [a.id, b.id], expanded: menuId };
+          }
+        }
+      }
+      return null;
+    }
+
+    function openMenuById(menuId) {
+      const p = pathTo(menuId);
+      if (!p) return;
+      focusOrb = p.orb;
+      openStack({ kind: 'menu', orb: p.orb, page: p.page, expanded: p.expanded });
+      zone = 'stack';
+      const idx = p.expanded ? rows.findIndex((r) => r.a && r.a.id === p.expanded) + 1 : 0;
+      setSel(Math.max(0, idx));
+    }
+
+    // ---------------------------------------------------------------- 事件
+    function onPointer(e) { if (e.movementX || e.movementY || e.type === 'pointerdown') setKbd(false); }
+    function onResize() { fitRail(); place(); showTip(null); }
+    function onVeil() { close(); }
+    function onStatusClick() { openStatus('mouse'); }
+    function onOut() { core.reopenDrawer(); }
+    function onHideBtn() { core.hide(); }
+
+    function slotOf(id) { const o = orbs.find((x) => x.a.id === id); return o && o.slot; }
+    function rowOf(id) { const r = rows.find((x) => x.a && x.a.id === id); return r && r.el; }
+
+    function pulse(node, ok) {
+      if (!node) return;
+      node.classList.remove('is-running', 'ok', 'bad', 'pulse');
+      void node.offsetWidth;
+      node.classList.add('pulse', ok ? 'ok' : 'bad');
+      setTimeout(() => node.classList.remove('pulse'), 900);
+    }
+
+    return {
+      mount() {
+        window.addEventListener('resize', onResize);
+        $('#o-veil').addEventListener('click', onVeil);
+        $('#o-status').addEventListener('click', onStatusClick);
+        $('#o-status').addEventListener('mouseenter', () => setOrbFocus(-1, false));
+        $('#o-out').addEventListener('click', onOut);
+        $('#o-hide').addEventListener('click', onHideBtn);
+        $('#o-rail').addEventListener('mousemove', onRailMove);
+        $('#o-rail').addEventListener('mouseleave', onRailLeave);
+        if (window.ResizeObserver) { resizer = new ResizeObserver(() => { fitRail(); place(); }); resizer.observe($('#o-orbs')); }
+        rootEl().addEventListener('pointerdown', onPointer);
+        rootEl().addEventListener('pointermove', onPointer);
+      },
+      unmount() {
+        window.removeEventListener('resize', onResize);
+        $('#o-veil').removeEventListener('click', onVeil);
+        $('#o-status').removeEventListener('click', onStatusClick);
+        $('#o-out').removeEventListener('click', onOut);
+        $('#o-hide').removeEventListener('click', onHideBtn);
+        $('#o-rail').removeEventListener('mousemove', onRailMove);
+        $('#o-rail').removeEventListener('mouseleave', onRailLeave);
+        rootEl().removeEventListener('pointerdown', onPointer);
+        rootEl().removeEventListener('pointermove', onPointer);
+        if (resizer) resizer.disconnect();
+        cancelAnims();
+      },
+
+      render() {
+        const next = JSON.stringify([S.config.launcher, S.config.actions, S.config.bindings, S.config.gestures]);
+        if (next === sig) return;
+        sig = next;
+        buildRail();
+        if (open && open.kind === 'menu') {
+          const still = open.page.every((id) => S.config.actions[id] && S.config.actions[id].type === 'menu')
+            && orbs[open.orb] && orbs[open.orb].a.id === open.page[0];
+          if (still) { if (open.expanded && !S.config.actions[open.expanded]) open.expanded = null; openStack(open); } else close();
+        } else if (open) {
+          openStack(open);
+        }
+        setOrbFocus(focusOrb, false);
+      },
+
+      show(opts) {
+        if (opts.menu && S.config.actions[opts.menu]) openMenuById(opts.menu);
+        if (opts.animate) rise(); else { cancelAnims(); rootEl().classList.remove('is-sunk'); }
+        setTimeout(() => {
+          if (zone === 'stack' && rows[sel]) rows[sel].el.focus({ preventScroll: true });
+          else setOrbFocus(focusOrb);
+        }, 80);
+      },
+      hide() {
+        close();
+        showTip(null);
+        sink();
+      },
+
+      onKey(e) {
+        const k = e.key;
+        setKbd(true);
+        if (zone === 'stack' && open) {
+          switch (k) {
+            case 'ArrowDown': e.preventDefault(); setSel(sel + 1); return;
+            case 'ArrowUp': e.preventDefault(); setSel(sel - 1); return;
+            case 'Home': e.preventDefault(); setSel(0); return;
+            case 'End': e.preventDefault(); setSel(rows.length - 1); return;
+            case 'Enter':
+            case ' ': e.preventDefault(); activateRow(rows[sel]); return;
+            case 'ArrowLeft': {
+              e.preventDefault();
+              const r = rows[sel];
+              if (r && r.a && r.a.type === 'menu' && !(r.depth === 0 && open.expanded === r.a.id)) activateRow(r);
+              else if (r && r.depth === 0 && r.a && open.expanded === r.a.id) setSel(sel + 1);
+              return;
+            }
+            case 'ArrowRight':
+            case 'Escape':
+            case 'Backspace': e.preventDefault(); back(); return;
+            default:
+              if (/^[1-9]$/.test(k)) {
+                const tops = rows.filter((r) => r.depth === 0);
+                const r = tops[Number(k) - 1];
+                if (r) { setSel(rows.indexOf(r)); activateRow(r); }
+              }
+              return;
+          }
+        }
+        switch (k) {
+          case 'ArrowDown':
+          case 'ArrowUp': {
+            e.preventDefault();
+            const next = k === 'ArrowDown' ? Math.min(orbs.length - 1, focusOrb + 1) : Math.max(-1, focusOrb - 1);
+            const was = !!open;
+            setOrbFocus(next, !was);
+            // 已經有一疊開著（像選單列）：移到別顆球就換成那顆的；不是選單的球就收起來
+            if (was) {
+              if (next === -1) openStatus('preview');
+              else if (orbs[next].a.type === 'menu') openStack({ kind: 'menu', orb: next, page: [orbs[next].a.id], expanded: null });
+              else { close(); }
+              setOrbFocus(next);
+            }
+            break;
+          }
+          case 'Home': e.preventDefault(); setOrbFocus(0); break;
+          case 'End': e.preventDefault(); setOrbFocus(orbs.length - 1); break;
+          case 'ArrowLeft':
+          case 'Enter':
+          case ' ': {
+            e.preventDefault();
+            if (focusOrb === -1) { openStatus('key'); break; }
+            const o = orbs[focusOrb];
+            if (o && (k !== 'ArrowLeft' || o.a.type === 'menu')) activateOrb(focusOrb, 'key');
+            break;
+          }
+          case 'ArrowRight':
+          case 'Backspace':
+            if (open) { e.preventDefault(); close(); }
+            break;
+          case 'Escape':
+            e.preventDefault();
+            if (open) close(); else core.hide();
+            break;
+          default:
+            if (/^[1-9]$/.test(k) && orbs[Number(k) - 1]) {
+              setOrbFocus(Number(k) - 1);
+              activateOrb(Number(k) - 1, 'key');
+            }
+        }
+      },
+
+      status(st) {
+        const s = $('#o-status');
+        s.dataset.state = st.vs;
+        s.classList.toggle('has-hand', st.hand);
+        s.classList.toggle('is-on', st.on);
+        setText($('#o-status-label'), RAIL_LABEL[st.vs] || st.vs);
+        s.setAttribute('aria-label', '鏡頭與手勢：' + st.label);
+        if (!s.classList.contains('flash')) setGlyph(st.on ? 'hand' : 'camera');
+        $('#o-hero-cam').dataset.state = st.vs;
+        setText($('#o-hero-cam-label'), st.label);
+        setText($('#o-hero-cam-sub'), st.sub);
+        if (open && open.kind === 'status') {
+          const lbl = $('#o-cam-label');
+          if (lbl) {
+            $('#o-cam').dataset.state = st.vs;
+            $('#o-cam').classList.toggle('has-hand', st.hand);
+            setText(lbl, st.label);
+            setText($('#o-cam-sub'), st.sub);
+            $('#o-cam-privacy').hidden = !st.privacy;
+            const sw = $('#o-cam-switch');
+            if (sw.dataset.on !== String(st.on)) renderStack(false);
+          }
+        }
+      },
+
+      frame() {
+        const st = core.status();
+        const off = String(RING_C * (1 - st.progress));
+        const vis = st.progress > 0.002 ? '1' : '0';
+        const railArc = $('#o-status-ring .o-arc');
+        railArc.style.strokeDashoffset = off;
+        railArc.style.opacity = vis;
+        const color = getComputedStyle($('#o-status')).getPropertyValue('--state').trim() || '#22d3ee';
+        if (st.on) core.drawHand($('#o-status-canvas'), 58, color, 2.6);
+        const big = open && open.kind === 'status' && $('#o-cam-canvas');
+        if (big) {
+          core.drawHand(big, 112, color, 2.4);
+          const arc = $('#o-stack-head .o-cam-ring .o-arc');
+          if (arc) { arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
+        }
+      },
+
+      feed() {
+        renderFeedInto($('#o-feed'), 3);
+        const panel = $('#o-panel-feed');
+        if (panel) renderFeedInto(panel, 5);
+      },
+
+      gesture(ev, meta) {
+        const s = $('#o-status');
+        setGlyph(meta.icon);
+        s.classList.remove('flash'); void s.offsetWidth; s.classList.add('flash');
+        setTimeout(() => s.classList.remove('flash'), 1200);
+        const slot = ev.action && slotOf(ev.action);
+        if (slot) pulse(slot, true);
+      },
+
+      actionStart(id) {
+        const n = rowOf(id) || slotOf(id);
+        if (n) n.classList.add('is-running');
+      },
+      actionDone(id, ok) {
+        [rowOf(id), slotOf(id)].forEach((n) => { if (n) { n.classList.remove('is-running'); pulse(n, ok); } });
+      },
+
+      drawer(isOpen) {
+        $('#o-out').hidden = !S.lastOutput;
+        $('#o-out').classList.toggle('is-active', isOpen);
+      },
+    };
+  };
+})();

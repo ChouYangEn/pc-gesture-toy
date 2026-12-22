@@ -8,10 +8,14 @@
   <title>GestureToy ✦ Launcher</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/orbs.css">
+  <!-- 順序有意義：layout 先登記，app.js 最後跑（defer 會照順序） -->
   <script src="/static/icons.js" defer></script>
+  <script src="/static/grid.js" defer></script>
+  <script src="/static/orbs.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
-<body class="is-shown is-booting">
+<body class="is-shown is-booting" data-layout="orbs">
   <div class="bg" aria-hidden="true">
     <div class="orb-bg orb-a"></div>
     <div class="orb-bg orb-b"></div>
@@ -19,77 +23,146 @@
     <div class="floor"></div>
     <div class="vignette"></div>
   </div>
-  <div class="shock" id="shock" aria-hidden="true"></div>
 
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">✦</span>
-      <span class="brand-name">GestureToy</span>
-      <span class="brand-sub">生活啟動器</span>
-    </div>
-    <div class="topbar-right">
-      <span class="badge badge-dry" id="badge-dry" hidden title="只記錄、不真的執行">DRY-RUN</span>
-      <span class="conn" id="conn" data-ok="false" title="跟 GestureToy 的連線"><span class="conn-dot"></span><span id="conn-label">連線中</span></span>
-      <div class="cam-pill" id="cam-pill" data-state="off">
-        <span class="cam-dot" aria-hidden="true"></span>
-        <span class="cam-label" id="cam-label">鏡頭關閉</span>
+  <!-- ============================================================ layout = "orbs"（預設） -->
+  <div class="orbs-root" id="orbs-root">
+    <header class="o-top">
+      <span class="o-brand"><span class="brand-mark" aria-hidden="true">✦</span> GestureToy</span>
+      <span class="badge badge-dry" data-dry hidden title="只記錄、不真的執行">DRY-RUN</span>
+      <span class="conn" data-conn data-ok="false" title="跟 GestureToy 的連線"><span class="conn-dot"></span><span data-conn-label>連線中</span></span>
+    </header>
+
+    <section class="o-hero" id="o-hero" aria-label="現在">
+      <div class="o-hero-time" data-clock>--:--</div>
+      <div class="o-hero-date" data-date></div>
+      <div class="o-hero-cam" id="o-hero-cam" data-state="off">
+        <span class="o-dot" aria-hidden="true"></span>
+        <span class="o-hero-cam-text"><b id="o-hero-cam-label">鏡頭關閉</b><small id="o-hero-cam-sub">滑鼠鍵盤照樣能用</small></span>
       </div>
-      <button class="switch" id="cam-toggle" type="button" role="switch" aria-checked="false" title="開／關鏡頭（C）">
-        <span class="switch-track"><span class="switch-knob"></span></span>
-        <span class="switch-text">CAM</span>
-      </button>
-    </div>
-  </header>
+      <div class="o-hero-title">最近</div>
+      <ol class="o-feed" id="o-feed"></ol>
+      <div class="o-hero-keys">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 選</span>
+        <span><kbd>←</kbd> 打開</span>
+        <span><kbd>Enter</kbd> 執行</span>
+        <span><kbd>Esc</kbd> 退回／收起</span>
+      </div>
+    </section>
 
+    <div class="o-veil" id="o-veil" aria-hidden="true"></div>
+    <div class="o-link" id="o-link" aria-hidden="true"></div>
+    <div class="o-tip" id="o-tip" aria-hidden="true"></div>
+
+    <section class="o-stack" id="o-stack" aria-label="選項">
+      <header class="o-stack-head" id="o-stack-head"></header>
+      <ol class="o-rows" id="o-rows"></ol>
+    </section>
+
+    <nav class="o-rail" id="o-rail" aria-label="啟動器">
+      <div class="o-spine" id="o-spine" aria-hidden="true"></div>
+      <button class="o-status" id="o-status" type="button" data-state="off" aria-label="鏡頭與手勢">
+        <span class="o-status-orb" id="o-status-orb">
+          <svg class="o-ring" id="o-status-ring" viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="o-track" cx="50" cy="50" r="46"></circle>
+            <circle class="o-arc" cx="50" cy="50" r="46"></circle>
+          </svg>
+          <canvas class="o-status-canvas" id="o-status-canvas" width="58" height="58"></canvas>
+          <span class="o-status-glyph" id="o-status-glyph"></span>
+          <span class="o-status-dot" aria-hidden="true"></span>
+        </span>
+        <span class="o-status-label" id="o-status-label">鏡頭關</span>
+      </button>
+      <div class="o-orbs" id="o-orbs"></div>
+      <div class="o-foot" id="o-foot">
+        <button class="o-mini" id="o-out" type="button" hidden title="上一次的指令輸出" aria-label="上一次的指令輸出">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>
+        </button>
+        <button class="o-mini" id="o-hide" type="button" title="收起（Esc）" aria-label="收起">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+      </div>
+    </nav>
+
+    <div class="o-standby" aria-hidden="true">
+      <kbd>Space</kbd> 或 <span class="o-standby-gesture">✋ 停住 → 往上滑</span>
+    </div>
+  </div>
+
+  <!-- ============================================================ layout = "grid"（舊的方塊格） -->
+  <div class="grid-root" id="grid-root">
+    <div class="shock" id="shock" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span class="brand-name">GestureToy</span>
+        <span class="brand-sub">生活啟動器</span>
+      </div>
+      <div class="topbar-right">
+        <span class="badge badge-dry" data-dry hidden title="只記錄、不真的執行">DRY-RUN</span>
+        <span class="conn" data-conn data-ok="false" title="跟 GestureToy 的連線"><span class="conn-dot"></span><span data-conn-label>連線中</span></span>
+        <div class="cam-pill" id="cam-pill" data-state="off">
+          <span class="cam-dot" aria-hidden="true"></span>
+          <span class="cam-label" id="cam-label">鏡頭關閉</span>
+        </div>
+        <button class="switch" id="cam-toggle" type="button" role="switch" aria-checked="false" title="開／關鏡頭（C）">
+          <span class="switch-track"><span class="switch-knob"></span></span>
+          <span class="switch-text">CAM</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="hud" aria-label="狀態">
+      <div class="card legend" id="legend">
+        <div class="card-title">手勢 <span class="card-sub">Gestures</span></div>
+        <ol class="legend-list" id="legend-list"></ol>
+        <div class="legend-keys" id="legend-keys"></div>
+      </div>
+
+      <div class="orb" id="orb" data-state="off">
+        <div class="orb-halo"></div>
+        <div class="orb-ring orb-ring-1"></div>
+        <div class="orb-ring orb-ring-2"></div>
+        <svg class="orb-progress" viewBox="0 0 220 220" aria-hidden="true">
+          <circle class="orb-track" cx="110" cy="110" r="100"></circle>
+          <circle class="orb-arc" id="orb-arc" cx="110" cy="110" r="100"></circle>
+        </svg>
+        <canvas class="orb-canvas" id="orb-canvas" width="200" height="200"></canvas>
+        <div class="orb-center">
+          <div class="orb-glyph" id="orb-glyph"></div>
+          <div class="orb-time" id="orb-time" data-clock>--:--</div>
+          <div class="orb-state" id="orb-state">鏡頭關閉</div>
+          <div class="orb-sub" id="orb-sub"></div>
+        </div>
+        <div class="orb-privacy" id="orb-privacy" hidden>● 鏡頭開啟中 · 影像不存檔、不上傳</div>
+      </div>
+
+      <div class="card feed">
+        <div class="card-title">動態 <span class="card-sub">Activity</span></div>
+        <ol class="feed-list" id="feed-list"></ol>
+      </div>
+    </section>
+
+    <main class="dock" id="dock" aria-label="啟動器">
+      <div class="dock-head">
+        <nav class="crumbs" id="crumbs" aria-label="位置"></nav>
+        <div class="dock-hint"><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> 移動 · <kbd>Enter</kbd> 執行 · <kbd>1</kbd>–<kbd>9</kbd> 直接按 · <kbd>Esc</kbd> 收起</div>
+      </div>
+      <div class="tiles" id="tiles" role="group"></div>
+    </main>
+
+    <div class="standby" id="standby" aria-hidden="true">
+      <span>選單收起來了 ·</span> <kbd>Space</kbd> <span>或</span> <span class="standby-gesture">✋ 停住 → 往上滑</span> <span>叫出來</span>
+    </div>
+  </div>
+
+  <!-- ============================================================ 兩種版面共用 -->
   <div class="banner" id="banner" hidden>
     <div class="banner-body">
       <strong>設定檔有錯，先繼續用舊的：</strong>
       <ul id="banner-list"></ul>
     </div>
     <button type="button" class="icon-btn" id="banner-close" aria-label="關閉">✕</button>
-  </div>
-
-  <section class="hud" aria-label="狀態">
-    <div class="card legend" id="legend">
-      <div class="card-title">手勢 <span class="card-sub">Gestures</span></div>
-      <ol class="legend-list" id="legend-list"></ol>
-      <div class="legend-keys" id="legend-keys"></div>
-    </div>
-
-    <div class="orb" id="orb" data-state="off">
-      <div class="orb-halo"></div>
-      <div class="orb-ring orb-ring-1"></div>
-      <div class="orb-ring orb-ring-2"></div>
-      <svg class="orb-progress" viewBox="0 0 220 220" aria-hidden="true">
-        <circle class="orb-track" cx="110" cy="110" r="100"></circle>
-        <circle class="orb-arc" id="orb-arc" cx="110" cy="110" r="100"></circle>
-      </svg>
-      <canvas class="orb-canvas" id="orb-canvas" width="200" height="200"></canvas>
-      <div class="orb-center">
-        <div class="orb-glyph" id="orb-glyph"></div>
-        <div class="orb-time" id="orb-time">--:--</div>
-        <div class="orb-state" id="orb-state">鏡頭關閉</div>
-        <div class="orb-sub" id="orb-sub"></div>
-      </div>
-      <div class="orb-privacy" id="orb-privacy" hidden>● 鏡頭開啟中 · 影像不存檔、不上傳</div>
-    </div>
-
-    <div class="card feed">
-      <div class="card-title">動態 <span class="card-sub">Activity</span></div>
-      <ol class="feed-list" id="feed-list"></ol>
-    </div>
-  </section>
-
-  <main class="dock" id="dock" aria-label="啟動器">
-    <div class="dock-head">
-      <nav class="crumbs" id="crumbs" aria-label="位置"></nav>
-      <div class="dock-hint"><kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> 移動 · <kbd>Enter</kbd> 執行 · <kbd>1</kbd>–<kbd>9</kbd> 直接按 · <kbd>Esc</kbd> 收起</div>
-    </div>
-    <div class="tiles" id="tiles" role="group"></div>
-  </main>
-
-  <div class="standby" id="standby" aria-hidden="true">
-    <span>選單收起來了 ·</span> <kbd>Space</kbd> <span>或</span> <span class="standby-gesture">✋ 停住 → 往上滑</span> <span>叫出來</span>
   </div>
 
   <aside class="drawer" id="drawer" aria-hidden="true" aria-label="指令輸出">
@@ -108,7 +181,7 @@
       <div class="lock-mark">✦</div>
       <h1>請從 GestureToy 開啟這個頁面</h1>
       <p id="lock-reason">這個網址少了這次啟動的 token，所以不能操作。</p>
-      <p class="lock-help">回到執行 <code>python -m gesture_toy</code> 的視窗，複製它印出來的網址；<br>或按全域快捷鍵／上滑手勢，讓 GestureToy 自己開一個新視窗。</p>
+      <p class="lock-help">回到執行 GestureToy 的那個視窗，複製它印出來的網址；或按全域快捷鍵、上滑手勢，讓 GestureToy 自己開一個新視窗。</p>
     </div>
   </div>
 </body>

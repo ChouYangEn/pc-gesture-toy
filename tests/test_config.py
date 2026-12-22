@@ -30,7 +30,10 @@ def test_example_config_loads(example_config):
     assert cfg.actions["desktop-next"].keys == ("ctrl", "win", "right")
     assert cfg.actions["repo-status"].argv == ("git", "status", "--short", "--branch")
     assert cfg.camera.enabled is False  # 預設不開鏡頭
-    assert cfg.launcher[0] == "desktop-prev"
+    # 首頁＝右邊那一排球：幾個分類選單＋兩個直接執行的
+    assert cfg.launcher == ("desktop", "media", "tools", "web", "settings", "snip")
+    assert cfg.actions["tools"].items[-1] == "dev" and cfg.actions["dev"].type == "menu"  # 示範第二層
+    assert (cfg.app.window, cfg.app.layout) == ("sidebar", "orbs")
     for aid in cfg.launcher:
         assert aid in cfg.actions
     assert set(BUILTIN_ACTIONS) <= set(cfg.actions)

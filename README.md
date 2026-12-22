@@ -1,19 +1,27 @@
 # GestureToy ✦ 生活啟動器
 
-Windows 上的一個「生活啟動器」：一個好看的本機網頁 UI（可以是小視窗，也可以全螢幕沉浸），
-裡面的每一個方塊都是你在設定檔裡綁好的東西——快捷鍵、CLI 工具、網址（影片連結也是）、資料夾、程式。
+Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光的球**（側邊欄），叫出來的時候球會從下面彈上來；
+點一顆球，它的選項就往左展開成一疊膠囊。每一顆球、每一個選項都是你在設定檔裡綁好的東西——
+快捷鍵、CLI 工具、網址（影片連結、指定瀏覽器帳號、無痕視窗也可以）、資料夾、程式。
 
 - **滑鼠鍵盤就能完整使用**，鏡頭是選配，關掉一樣好用。
-- **鏡頭手勢**（選配）：張開手掌停 0.5 秒＝武裝，之後 2 秒內往上滑叫出選單、左右快揮切換虛擬桌面。
+- **鏡頭手勢**（選配）：張開手掌停 0.5 秒＝武裝，之後 2 秒內往上滑叫出啟動器、左右快揮切換虛擬桌面。
 - **全部是資料**：動作、選單、手勢綁定都寫在 `config/actions.toml`，改完存檔幾秒內自動套用，不用改程式。
+- **雙擊 `start.bat` 就能開始**：它會先檢查環境、缺什麼就說怎麼補。
 
 這是一個實驗：「這東西用起來到底爽不爽？」成功的定義是——一週後它還開著。
 
-![鏡頭開著、已武裝](docs/screenshots/launcher-camera-armed.jpg)
+| 收著 | 打開一顆球 | 再展開一層 | 鏡頭與手勢 |
+|---|---|---|---|
+| ![收著](docs/screenshots/sidebar.jpg) | ![打開「工具」](docs/screenshots/sidebar-open.jpg) | ![展開「開發」](docs/screenshots/sidebar-submenu.jpg) | ![已武裝](docs/screenshots/sidebar-camera.jpg) |
 
-| 鏡頭關著（純滑鼠鍵盤） | 子選單 | 指令輸出 |
+| 叫出來的那一下（球彈上來的途中） | 指令輸出 | 寬視窗：球還是在右邊 |
 |---|---|---|
-| ![](docs/screenshots/launcher-camera-off.jpg) | ![](docs/screenshots/submenu.jpg) | ![](docs/screenshots/command-output.jpg) |
+| ![升起來](docs/screenshots/sidebar-rise.jpg) | ![指令輸出](docs/screenshots/sidebar-output.jpg) | ![寬視窗](docs/screenshots/sidebar-wide.jpg) |
+
+舊的方塊格版面還在（`[app] layout = "grid"`）：
+
+![方塊格](docs/screenshots/grid.jpg)
 
 > 截圖是在 Linux 上用 dry-run＋模擬鏡頭（合成的手）拍的：`node tools/screenshots.cjs`。
 
@@ -52,8 +60,10 @@ Windows 上的一個「生活啟動器」：一個好看的本機網頁 UI（可
 
 起來之後：
 
-- **全域快捷鍵 `Ctrl + Alt + Space`**：隨時叫出／收起選單。
-- 方塊用滑鼠點，或 `← ↑ → ↓` 移動、`Enter` 執行、`1`–`9`／`0` 直接按、`Esc` 收起（退回上一層）、`C` 開關鏡頭。
+- **全域快捷鍵 `Ctrl + Alt + Space`**：隨時叫出／收起啟動器。
+- 滑鼠：點球＝打開它的選項（一般動作的球＝直接執行）、點選項＝執行、點外面＝收回去。
+- 鍵盤：`↑ ↓` 在球之間移動、`←`／`Enter` 打開選項並走進去、`↑ ↓` 選、`Enter` 執行（選單就往下展開）、
+  `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起、`C` 開關鏡頭。
 - 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`）。
 
 ### 用 PowerShell 或手動
@@ -193,9 +203,36 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
   媒體鍵 `playpause nexttrack prevtrack mediastop mute volumeup volumedown`、標點 `comma period slash minus equal …`。
 - 內建圖示：`desktop-prev desktop-next desktop grid stack music play play-pause next volume-up volume-down mute
   note folder terminal git globe gear scissors camera hand arrow-up arrow-down arrow-left arrow-right bolt star
-  home search lock clock moon`。
+  home search lock clock moon toolbox code`。
 
 選單首頁的順序寫在 `[launcher] items = [...]`；不寫的話就是「不在子選單裡的動作」照檔案順序。
+
+### 右邊那一排球
+
+`[launcher] items` 的每一個就是右邊的一顆球，由上往下：
+
+- `type = "menu"` 的球：點了往左展開一疊選項（`items`）。選項裡又是 `menu` 的，會在原地**再往下展開一層**；
+  再更深的會整疊換頁（上面有「‹ 返回」）。
+- 其他動作的球：點了直接執行（例如範例的「Windows 設定」、「截圖」）。
+- 球太多會自動縮小，再多就可以捲動；**4～7 顆最好看**——把相關的東西收進 `menu`，像範例那樣分成桌面、媒體、工具、網路。
+- 球與選項的顏色是那個動作的 `color`，圖示是 `icon`。
+- 最上面那顆小球是**鏡頭／手勢的狀態**：顏色＝狀態（關閉、偵測中、停住…、已武裝、觸發！），開著的時候右上角有紅點、
+  看得到手的時候裡面畫骨架。點開是鏡頭開關、每個手勢的「試試」、最近的動作。
+- 最下面：「收起」，以及指令輸出的抽屜關掉後叫回來的按鈕。
+
+視窗與版面：
+
+```toml
+[app]
+window = "sidebar"     # sidebar＝貼在主螢幕右邊、整個高度（預設）| app＝一般小視窗 | fullscreen＝全螢幕
+sidebar_width = 440    # 側邊欄的寬度，單位是「100% 縮放時的像素」；Windows 縮放 150% 時實際是 660 個像素
+layout = "orbs"        # orbs＝右邊一排球（預設）| grid＝舊的方塊格（配 window = "app" 最好看）
+```
+
+- 側邊欄：開 Edge／Chrome 的 app 視窗時先用參數告訴它位置，視窗一出現再用 Win32 把它**精確貼齊**
+  主螢幕工作區（扣掉工作列）的右邊；每次叫出來都會重新貼齊（換過解析度、被拖走都會回去）。
+- 只會搬 GestureToy 自己開的那個視窗；找不到 Edge／Chrome、退回成預設瀏覽器的一般分頁時，**不會**去動你的瀏覽器。
+- `layout` 改了存檔馬上生效；`window` 要重新啟動。
 
 ### 手勢綁定也是資料
 
@@ -204,11 +241,11 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
 swipe_up = "ui.show"          # 內建：ui.show／ui.hide／ui.toggle
 swipe_left = "desktop-prev"
 swipe_right = "desktop-next"
-swipe_down = "media"          # 綁到一個 menu＝叫出選單並直接打開那個子選單
+swipe_down = "media"          # 綁到一個 menu＝叫出啟動器並直接打開那一顆球（第二層的選單會打開它的球並展開它）
 ```
 
-可用的手勢：`swipe_up`、`swipe_down`、`swipe_left`、`swipe_right`。網頁左邊每個手勢旁的「試試」按鈕
-可以不開鏡頭就試綁定。
+可用的手勢：`swipe_up`、`swipe_down`、`swipe_left`、`swipe_right`。狀態球點開後，每個手勢旁的「試試」
+可以不開鏡頭就試綁定（grid 版面在左邊的卡片上）。
 
 ### 其他設定
 
@@ -216,7 +253,9 @@ swipe_down = "media"          # 綁到一個 menu＝叫出選單並直接打開�
 [app]
 port = 8765
 browser = "auto"     # auto | edge | chrome | default（一般分頁）| none（不自動開視窗）
-window = "app"       # app＝獨立小視窗 | fullscreen＝全螢幕沉浸（F11 可切換）
+window = "sidebar"   # sidebar＝右邊側邊欄 | app＝獨立小視窗 | fullscreen＝全螢幕沉浸（F11 可切換）
+sidebar_width = 440
+layout = "orbs"      # orbs | grid
 open_on_start = true
 summon_hotkey = ["ctrl", "alt", "space"]   # [] 關掉
 
@@ -238,10 +277,10 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 
 ## 鏡頭：開、關、隱私
 
-- **開關**：右上角的 `CAM` 開關、鍵盤 `C`、啟動參數 `--camera on|off`，或設定檔 `[camera] enabled`。
-  關掉＝釋放鏡頭裝置（鏡頭燈會熄）。
-- **看得到它開著**：右上角的狀態膠囊（關閉／偵測中／停住…／已武裝 1.4s／觸發！）和中間的狀態球；
-  開著的時候狀態球下方有紅字「鏡頭開啟中」。
+- **開關**：點右邊最上面的狀態球 → 「鏡頭」那一列、鍵盤 `C`、`start-camera.bat`（或 `--camera on|off`），
+  或設定檔 `[camera] enabled`（grid 版面是右上角的 `CAM` 開關）。關掉＝釋放鏡頭裝置（鏡頭燈會熄）。
+- **看得到它開著**：狀態球的顏色與下面的字（鏡頭關／偵測中／停住…／已武裝／觸發！）、右上角的紅點；
+  時鐘下面那一列寫著現在的狀態；狀態球點開後有紅字「鏡頭開啟中 · 影像不存檔、不上傳」。
 - **影像不落地、不上網**：畫面只在記憶體裡交給 MediaPipe 算出 21 個點就丟掉，不存檔、不送到網路，
   連網頁都拿不到影像——狀態球裡的骨架是用那 21 個點畫的。整個程式唯一會連網的是第一次下載模型。
   細節：[docs/security.md](docs/security.md)。
@@ -272,6 +311,11 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   `Win + Tab` → 在 GestureToy 視窗上按右鍵 →「在所有桌面上顯示這個視窗」（視窗開著就一直有效）。
 - **送不到系統管理員權限的視窗**：前景是「以系統管理員身分執行」的程式時，Windows（UIPI）會擋掉模擬按鍵。
 - 全域快捷鍵如果被別的程式佔用，網頁會跳出提示；改 `[app] summon_hotkey`。
+- **側邊欄貼齊在開發環境沒辦法實測**：位置用 `SystemParametersInfo(SPI_GETWORKAREA)`（暫時切成 per-monitor DPI）
+  算、用 `SetWindowPos` 搬，並扣掉 Windows 10／11 視窗四周看不見的邊框；這些呼叫順序用假的 user32 測過，
+  但真的螢幕、真的縮放（125%、150%）、Edge／Chrome app 視窗能縮到多窄，要在 Windows 上看。
+  瀏覽器不肯縮到 `sidebar_width` 那麼窄的話，會保持它的寬度、往左挪到右邊貼齊。只用**主螢幕**。
+- 側邊欄是一般視窗，不會永遠在最上層：被蓋住了就用快捷鍵或上滑手勢叫回來。
 - 只追蹤一隻手。
 
 ## 專案結構
@@ -287,7 +331,7 @@ gesture_toy/
   events.py          事件匯流排（執行緒 → 網頁）
   platform/          Windows（SendInput、os.startfile、視窗）與 dry-run
   gestures/          landmarks（手的幾何）、detector（狀態機）、camera（鏡頭）、model（模型快取）、synthetic（合成的手）
-  web/               index.html、app.css、app.js、icons.js（原生，沒有 build）
+  web/               index.html、app.css＋orbs.css、app.js（核心）＋orbs.js（右邊一排球）＋grid.js（方塊格）、icons.js（原生，沒有 build）
 config/actions.example.toml
 tests/               pytest（不需要鏡頭、不送真的按鍵）
 tools/               start.ps1、autostart.ps1、screenshots.cjs

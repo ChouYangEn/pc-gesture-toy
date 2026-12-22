@@ -36,7 +36,10 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - 文件、註解、UI 文字用**繁體中文**（英文補在自然的地方）；識別字用英文。
 - **commit 訊息用英文**，標題寫「為什麼」不是「改了什麼」，內文補充細節。有 AI 參與的 commit 照實加署名。
 - 技術棧：Python 3.11+、FastAPI、Uvicorn、原生 JS／CSS。**沒有 SPA 框架、沒有 build step**、不從網路載字型或腳本（CSP 也不准）。
-- 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG。
+- 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG（`tests/test_web.py` 掃）。
+- 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、抽屜、顯示／收起），畫面是 layout 的事——
+  `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
+  動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
 - 一個概念一個地方：
   手勢的判斷只在 `gestures/detector.py`（純 Python，不碰鏡頭）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
@@ -56,7 +59,7 @@ gesture_toy/
   events.py     執行緒 → asyncio → SSE
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun
   gestures/     landmarks、detector、camera（選配）、model、synthetic
-  web/          index.html、app.css、app.js、icons.js、favicon.svg
+  web/          index.html、app.css＋orbs.css、app.js（核心）＋orbs.js／grid.js（兩種版面）、icons.js、favicon.svg
 config/actions.example.toml   範例設定（真的設定 config/actions.toml 不進版控）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF）

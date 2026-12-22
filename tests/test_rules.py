@@ -114,5 +114,6 @@ def test_web_ui_has_no_inline_scripts_or_external_assets():
     assert not re.search(r"<script(?![^>]*\bsrc=)", html), "CSP 不准 inline script"
     assert not re.search(r"\son[a-z]+\s*=", html), "CSP 不准 inline 事件（onclick=…）"
     assert "http://" not in html and "https://" not in html  # 不從外面載東西
-    css = (PKG / "web" / "app.css").read_text(encoding="utf-8")
-    assert "@import" not in css and "url(http" not in css
+    for name in ("app.css", "orbs.css"):
+        css = (PKG / "web" / name).read_text(encoding="utf-8")
+        assert "@import" not in css and "url(http" not in css

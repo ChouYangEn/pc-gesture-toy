@@ -86,6 +86,15 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - 頁面的 `Permissions-Policy` 是 `camera=()`：網頁本身不能開鏡頭（鏡頭只在 Python 這邊）。
 - MediaPipe 在本機跑，不需要任何雲端服務。
 
+## 啟動器視窗（側邊欄）
+
+- 啟動器視窗的 argv 一樣是固定的 list（`browsers.launcher_argv`）：`--app=<本機網址含 token>`、自己的 `--user-data-dir`，
+  側邊欄多兩個由螢幕工作區算出來的數字 `--window-position`、`--window-size`；沒有任何一格來自 HTTP 請求。
+- 貼齊用 `SetWindowPos`，**只對 GestureToy 自己開的 app 視窗**（找視窗靠標題，跟叫出來是同一條路）。
+  退回成預設瀏覽器的一般分頁時不搬任何視窗（`test_a_normal_browser_tab_is_never_moved`）。
+- 網頁兩種版面（`orbs.js`、`grid.js`）一樣只用 `textContent` 放設定檔的字，`innerHTML` 只放 `icons.js` 的 SVG
+  （`tests/test_web.py::test_innerhtml_only_gets_our_own_svg` 掃每一支 JS）。動畫的彈簧曲線是自己算的，不載任何函式庫。
+
 ## 啟動前的環境檢查（`start.bat`、`gesture_toy/doctor.py`）
 
 - `start.bat` 只做三件事：找 Python（`py -3`／`python`，3.11 以上）、建或修 `.venv`、呼叫
