@@ -86,6 +86,18 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - 頁面的 `Permissions-Policy` 是 `camera=()`：網頁本身不能開鏡頭（鏡頭只在 Python 這邊）。
 - MediaPipe 在本機跑，不需要任何雲端服務。
 
+## 啟動前的環境檢查（`start.bat`、`gesture_toy/doctor.py`）
+
+- `start.bat` 只做三件事：找 Python（`py -3`／`python`，3.11 以上）、建或修 `.venv`、呼叫
+  `python -m gesture_toy --doctor --fix`。**不裝任何東西到系統、不需要系統管理員**；沒有 Python 時只印出
+  `winget install Python.Python.3.12`，不替你執行。
+- `--fix` 只在 `.venv` 裡（`sys.prefix != sys.base_prefix`）才 `pip install -r requirements*.txt`，而且只在需要時
+  （requirements 的雜湊對不上、或套件不見了）；argv list、`shell=False`。從 PyPI 下載套件是 pip 的事，
+  第一次安裝與 requirements 改過時才會連網。
+- 「port 上是不是 GestureToy」：連到 `127.0.0.1:<port>` 讀首頁（不帶 token、首頁沒有秘密），看 `<title>`。
+  已經在跑就不開第二個，只用 Win32 把它的視窗叫到前面（找視窗靠標題，跟快捷鍵叫出來是同一條路）。
+- 檢查**不開鏡頭**。
+
 ## 唯一的對外連線：模型下載
 
 - 第一次開鏡頭時下載 `hand_landmarker.task`（約 7.8 MB）：

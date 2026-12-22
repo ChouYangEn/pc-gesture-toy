@@ -25,7 +25,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   唯一的對外連線是第一次下載模型（固定版本＋SHA-256）。
 - **不准放個人資料**：範例一律虛構（`C:/work/sandbox-app`、`C:/Users/me/…`、公開網站、example.com）；
   不放擁有者的名字、信箱、真的路徑。`config/actions.toml`（擁有者真正的設定）不進版控。
-- **.ps1 只能 ASCII**（Windows PowerShell 5.1 用 cp950 讀沒有 BOM 的檔）。
+- **.ps1、.bat 只能 ASCII**（Windows PowerShell 5.1 與 cmd.exe 都用 cp950 讀）；**.bat 一定 CRLF**（`.gitattributes` 守著，
+  LF 結尾的 .bat 會被 cmd.exe 解析錯）、只用 `goto` 不用多行 `( )` 區塊（路徑裡有 `)` 就壞）。`tests/test_doctor.py` 掃這些。
 - **鏡頭是選配**：沒裝 OpenCV／MediaPipe 時其他功能一定要照常；`import cv2`／`mediapipe` 只能出現在真的開鏡頭的那條路上。
 - **平台相關的東西只在 `gesture_toy/platform/`**：Windows 的 Win32（ctypes）在 `win32.py`，其他系統與測試用 `dryrun.py`。
   `win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
@@ -47,6 +48,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 ```
 gesture_toy/
   __main__.py   CLI 入口（python -m gesture_toy）
+  doctor.py     環境檢查（start.bat 呼叫；只用標準庫，還沒裝套件時也要能跑）
   config.py     設定檔讀取與驗證
   actions.py    動作分派（只認 id）
   runtime.py    設定＋平台＋鏡頭＋偵測器＋事件
@@ -57,6 +59,7 @@ gesture_toy/
   web/          index.html、app.css、app.js、icons.js、favicon.svg
 config/actions.example.toml   範例設定（真的設定 config/actions.toml 不進版控）
 tests/                        pytest
+start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）
 docs/                         research.md、security.md、screenshots/
 var/                          本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
@@ -66,6 +69,7 @@ var/                          本機狀態（模型、瀏覽器設定檔、log�
 
 ```powershell
 python -m gesture_toy                  # 起來（Windows 以外自動 dry-run）
+python -m gesture_toy --doctor         # 檢查環境（start.bat 先跑它；--fix＝需要時在 .venv 裡 pip install）
 python -m gesture_toy --check          # 只檢查設定檔
 python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
 python -m pytest                       # 全部測試（不需要鏡頭、不送真的按鍵、幾秒內跑完）

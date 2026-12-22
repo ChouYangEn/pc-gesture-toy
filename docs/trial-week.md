@@ -7,13 +7,11 @@
 
 ### 1. 不開鏡頭先跑（5 分鐘）
 
-```powershell
-git clone https://github.com/ChouYangEn/pc-gesture-toy.git
-cd pc-gesture-toy
-.\tools\start.ps1
-```
+在 GitHub 上 **Code → Download ZIP** 解壓縮（或 `git clone https://github.com/ChouYangEn/pc-gesture-toy.git`），
+然後**雙擊 `start.bat`**。
 
-`start.ps1` 會自己建 `.venv`、裝套件、啟動，並開一個小視窗。
+它會先一行一行檢查（`[OK]`／`[!!]`／`[XX]`），第一次會自己建 `.venv`、裝套件，然後開一個小視窗。
+有 `[XX]` 的話照它下面那行做（最常見的是還沒裝 Python：`winget install Python.Python.3.12`，裝完重開視窗再雙擊一次）。
 
 | 試 | 看 |
 |---|---|
@@ -36,9 +34,7 @@ notepad config\actions.toml
 
 ### 3. 開鏡頭（10 分鐘）
 
-```powershell
-.\tools\start.ps1 -Camera
-```
+先關掉第 1 步的那個黑色視窗，再**雙擊 `start-camera.bat`**。
 
 第一次會下載手部模型（只有這一次連網）。
 

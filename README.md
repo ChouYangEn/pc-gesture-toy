@@ -23,46 +23,61 @@ Windows 上的一個「生活啟動器」：一個好看的本機網頁 UI（可
 
 > 第一次試、以及一週的試用紀錄：照 [docs/trial-week.md](docs/trial-week.md) 的順序做。
 
-需要 Python 3.11 以上（`py --version` 看一下）。在 PowerShell 裡：
+1. 下載：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`，或在 GitHub 上 **Code → Download ZIP** 解壓縮。
+2. **雙擊 `start.bat`**。要鏡頭手勢的話雙擊 **`start-camera.bat`**。
 
-```powershell
-git clone <這個 repo 的網址> pc-gesture-toy   # 或在 GitHub 上 Download ZIP 解壓縮
-cd pc-gesture-toy
+就這樣。它每次都會先檢查環境，一行一個結果，全部過了才啟動：
 
-py -3 -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt   # 只要滑鼠鍵盤
-.\.venv\Scripts\python -m gesture_toy
-```
+| 開頭 | 意思 |
+|---|---|
+| `[OK]` | 沒問題 |
+| `[!!]` | 可以用，但你該知道（例如找不到 Edge／Chrome，就改用預設瀏覽器的一般分頁） |
+| `[XX]` | 不修不能用：下面一行寫怎麼修，視窗會停住等你看完（不會一閃就不見） |
+| `[--]` | 資訊 |
 
-會自動開一個 Edge（沒有就 Chrome）的 app 模式視窗。之後：
+| 檢查 | 不過的時候 |
+|---|---|
+| Windows 版本 | Windows 10／11 以外只是提醒 |
+| Python 3.11 以上（先找 `py -3`，再找 `python`） | 印出 `winget install Python.Python.3.12`，裝完**重開視窗**再雙擊一次。打 `python` 跳出 Microsoft Store 的那個只是捷徑，不算 |
+| `.venv`（start.bat 旁邊的專用 Python 環境） | 第一次自動建；Python 升級後壞掉會自動重建 |
+| 套件 | **只有第一次、`requirements*.txt` 改過、或套件不見了**才 `pip install`（記在 `.venv\gesture-toy-installed.json`），平常啟動不重裝 |
+| 鏡頭模式：鏡頭套件、手部模型 | 第一次自動裝；模型第一次開鏡頭時下載 |
+| 設定檔 | 跟 `--check` 一樣，列出哪一個動作、哪一個欄位錯了 |
+| 瀏覽器 | 有沒有 Edge／Chrome；網址動作指定的瀏覽器、帳號在不在 |
+| port | 沒人用 → 啟動。**GestureToy 已經在跑** → 不開第二個，直接把在跑的那個叫到前面。被別的程式佔用 → 告訴你改哪裡 |
+
+- 全部裝在 `.venv` 裡：**不需要系統管理員權限、不動系統的 Python**。
+- `start.bat check`：只檢查、不啟動。
+- 結束：關掉那個黑色視窗，或在裡面按 `Ctrl + C`（cmd 會問「終止批次工作嗎」，按 `Y`）。
+
+起來之後：
 
 - **全域快捷鍵 `Ctrl + Alt + Space`**：隨時叫出／收起選單。
 - 方塊用滑鼠點，或 `← ↑ → ↓` 移動、`Enter` 執行、`1`–`9`／`0` 直接按、`Esc` 收起（退回上一層）、`C` 開關鏡頭。
-- 結束：在跑它的 PowerShell 按 `Ctrl + C`。
+- 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`）。
 
-要鏡頭手勢的話，多裝一包（會連 OpenCV 一起裝）：
-
-```powershell
-.\.venv\Scripts\python -m pip install -r requirements-camera.txt
-.\.venv\Scripts\python -m gesture_toy --camera on
-```
-
-第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`）。
-
-懶得打指令也可以用小幫手（第一次會自己建 `.venv`、裝套件）：
+### 用 PowerShell 或手動
 
 ```powershell
-.\tools\start.ps1            # 只要滑鼠鍵盤
-.\tools\start.ps1 -Camera    # 連鏡頭一起
-.\tools\start.ps1 -Check     # 只檢查設定檔
+.\tools\start.ps1            # 等於 start.bat
+.\tools\start.ps1 -Camera    # 等於 start-camera.bat
+.\tools\start.ps1 -Check     # 等於 start.bat check
 .\tools\autostart.ps1        # 開機登入時自動啟動（沒有主控台視窗；-Remove 取消）
 ```
 
-如果 PowerShell 說不能執行指令碼：`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。
+如果 PowerShell 說不能執行指令碼：`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。完全手動：
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt          # 只要滑鼠鍵盤
+.\.venv\Scripts\python -m pip install -r requirements-camera.txt   # 要鏡頭手勢的話
+.\.venv\Scripts\python -m gesture_toy                              # --camera on 開鏡頭
+```
 
 ### 其他參數
 
 ```powershell
+python -m gesture_toy --doctor         # 檢查環境（start.bat 每次先跑這個；--fix 需要時才在 .venv 裡 pip install）
 python -m gesture_toy --check          # 只檢查設定檔（列出所有錯誤）
 python -m gesture_toy --list-profiles  # 列出 Chrome／Edge／Firefox 的帳號（網址動作的 profile 要寫的名字）
 python -m gesture_toy --port 8800      # 換 port
@@ -264,6 +279,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 ```
 gesture_toy/
   __main__.py        python -m gesture_toy：讀設定、起 server、開視窗
+  doctor.py          環境檢查（start.bat 呼叫；只用標準庫）
   config.py          設定檔讀取與驗證（一次列出所有錯誤）
   actions.py         動作分派：只認 id（HTTP、手勢、快捷鍵共用）
   runtime.py         把設定、平台、鏡頭、偵測器、事件綁在一起
@@ -275,6 +291,7 @@ gesture_toy/
 config/actions.example.toml
 tests/               pytest（不需要鏡頭、不送真的按鍵）
 tools/               start.ps1、autostart.ps1、screenshots.cjs
+start.bat            雙擊啟動（先檢查環境）；start-camera.bat 連鏡頭一起
 docs/                research.md（參考了誰）、security.md、screenshots/
 ```
 

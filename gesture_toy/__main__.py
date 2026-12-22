@@ -14,7 +14,6 @@ import logging
 import logging.handlers
 import os
 import secrets
-import socket
 import sys
 import threading
 import time
@@ -66,11 +65,7 @@ def _say(text: str) -> None:
         print(text, flush=True)
 
 
-def _port_in_use(port: int) -> bool:
-    """有人在聽這個 port 嗎？（用 connect 判斷：bind 測試會被 TIME_WAIT 誤判）"""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.3)
-        return s.connect_ex(("127.0.0.1", port)) == 0
+EXIT_ALREADY_RUNNING = 4  # start.bat 看這個碼：已經在跑、叫到前面了，不是錯誤
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -82,6 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fake-camera", action="store_true", help="用合成的手示範手勢（隱含 --dry-run）")
     p.add_argument("--no-browser", action="store_true", help="啟動時不開視窗")
     p.add_argument("--check", action="store_true", help="只檢查設定檔就結束")
+    p.add_argument("--doctor", action="store_true",
+                   help="檢查環境（Python、套件、設定檔、瀏覽器、port）就結束；start.bat 每次都先跑它")
+    p.add_argument("--fix", action="store_true",
+                   help="跟 --doctor 一起用：需要的時候在 .venv 裡 pip install（requirements 變了或套件不見了）")
     p.add_argument("--list-profiles", action="store_true",
                    help="列出 Chrome／Edge／Firefox 的帳號（網址動作的 profile 要寫的名字）就結束")
     p.add_argument("--verbose", action="store_true")
@@ -121,6 +120,11 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.list_profiles:
         return list_profiles()  # 在開 log 檔之前：信箱一個字都不會進 log
+    if args.doctor:
+        from . import doctor  # 只用標準庫：還沒裝 fastapi 時也跑得起來
+
+        return doctor.run(config_path=args.config, camera=args.camera == "on", fix=args.fix, port=args.port,
+                          say=_say)
     home = home_dir()
     _setup_logging(home, args.verbose)
 
@@ -146,11 +150,24 @@ def main(argv: list[str] | None = None) -> int:
     from .server import create_app
     import uvicorn
 
+    from .doctor import probe_port
+    from .runtime import WINDOW_TITLE
+
     dry = args.dry_run or args.fake_camera or os.name != "nt"
     platform = get_platform(dry_run=dry)
     port = args.port or cfg.app.port
-    if _port_in_use(port):
-        _say(f"127.0.0.1:{port} 已經被用了——GestureToy 是不是已經在跑？要換 port 用 --port。")
+    taken = probe_port(port)
+    if taken == "gesturetoy":
+        # 已經在跑了：不要開第二個（第二個也綁不到 port），把在跑的那個叫到前面就好
+        if platform.supports_windows and platform.focus_window(WINDOW_TITLE):
+            _say(f"GestureToy 已經在跑了（port {port}），把它的視窗叫到前面了。")
+        else:
+            keys = " + ".join(cfg.app.summon_hotkey) or "（沒有設定快捷鍵）"
+            _say(f"GestureToy 已經在跑了（port {port}），但找不到它的視窗：按 {keys} 叫出來，"
+                 "或關掉原本那個主控台再重開。")
+        return EXIT_ALREADY_RUNNING
+    if taken == "other":
+        _say(f"127.0.0.1:{port} 被別的程式用了。換一個 port：設定檔 [app] port，或 --port {port + 1}。")
         return 3
 
     token = secrets.token_urlsafe(24)

@@ -1,0 +1,3 @@
+# Windows 的 cmd.exe 讀 LF 結尾的 .bat 會出錯：checkout 一律 CRLF（GitHub 的 Download ZIP 也照這個）。
+*.bat text eol=crlf
+*.cmd text eol=crlf

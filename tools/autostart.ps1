@@ -3,7 +3,7 @@
 #   .\tools\autostart.ps1           # add (or update) the shortcut
 #   .\tools\autostart.ps1 -Remove   # remove it
 #
-# Run .\tools\start.ps1 once first so that .venv exists.
+# Run start.bat (or .\tools\start.ps1) once first so that .venv exists.
 # This file must stay ASCII: Windows PowerShell 5.1 reads BOM-less scripts as cp950.
 param([switch]$Remove)
 $ErrorActionPreference = "Stop"
@@ -17,7 +17,7 @@ if ($Remove) {
 }
 
 $pyw = Join-Path $root ".venv\Scripts\pythonw.exe"
-if (-not (Test-Path $pyw)) { throw "No .venv yet. Run .\tools\start.ps1 first." }
+if (-not (Test-Path $pyw)) { throw "No .venv yet. Double-click start.bat (or run .\tools\start.ps1) first." }
 
 $shell = New-Object -ComObject WScript.Shell
 $s = $shell.CreateShortcut($lnk)
