@@ -41,7 +41,7 @@ swipe_right = "desktop-next"
 items = [
   "desktop-prev", "desktop-next", "task-view", "media",
   "notepad", "explorer", "terminal", "repo-status",
-  "wiki", "lofi", "settings", "snip",
+  "wiki", "lofi", "search-private", "youtube-main", "settings", "snip",
 ]
 
 # ---------------------------------------------------------------- 動作
@@ -53,6 +53,9 @@ items = [
 #                   mode = "capture"（輸出顯示在網頁）| "detach"（開了就不管）| "console"（新主控台視窗）
 #                   timeout = 15、encoding = "utf-8"（有些舊工具輸出 cp950，可以改這裡）
 # type = "url"      url = "https://…"                       用預設瀏覽器開
+#                   browser = "chrome" | "edge" | "firefox"  指定瀏覽器（不寫＝系統預設）
+#                   profile = "Profile 1"                    用那個瀏覽器的哪個帳號（--list-profiles 列得出來）
+#                   private = true                           無痕／InPrivate／私密視窗（不帶登入、不留紀錄）
 # type = "open"     path = "C:/work"                        開檔案／資料夾／程式（~ 與 %USERPROFILE% 會展開）
 # type = "menu"     items = ["id1", "id2"]                  子選單
 
@@ -199,6 +202,30 @@ color = "#e879f9"
 category = "網路"
 hint = "影片連結也是一個 url 動作"
 url = "https://www.youtube.com/results?search_query=lofi+hip+hop"
+
+[[actions]]
+id = "search-private"
+type = "url"
+label = "無痕查資料"
+icon = "search"
+color = "#94a3b8"
+category = "網路"
+hint = "Edge InPrivate：不帶登入、不留紀錄"
+url = "https://duckduckgo.com/"
+browser = "edge"
+private = true
+
+[[actions]]
+id = "youtube-main"
+type = "url"
+label = "YouTube（主帳號）"
+icon = "play"
+color = "#ef4444"
+category = "網路"
+hint = "用 Edge 的 Default 帳號開（登入狀態）"
+url = "https://www.youtube.com/"
+browser = "edge"
+profile = "Default"
 
 [[actions]]
 id = "settings"

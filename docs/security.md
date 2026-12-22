@@ -63,6 +63,18 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - 子行程的輸出一律明寫編碼解碼（預設 UTF-8、`errors="replace"`，可以每個動作改），不靠系統的 cp950。
 - `capture` 有逾時（預設 15 秒），輸出最多回 2 萬字。同一個動作還在跑時不會再開第二個。
 - 網址動作不接受 `javascript:`、`data:`、`vbscript:`、`file:`（檔案請用 `type = "open"`）。
+- 網址動作指定了 `browser`（chrome／edge／firefox）時，argv 是固定的形狀，每一格都來自設定檔或這台機器上找到的瀏覽器路徑
+  （`gesture_toy/platform/browsers.py::url_argv`，`shell=False`、`detach`）：
+  `[chrome.exe, --profile-directory=<profile>, --incognito, <url>]`、`[msedge.exe, …, --inprivate, <url>]`、
+  `[firefox.exe, -P, <profile>, -private-window, <url>]`。
+  - 網址只能是 `http(s)://`（所以不可能以 `-` 開頭、被當成旗標）；`profile` 只收英數、中文、空白與 `. ( ) + - _`，
+    不能用 `-` 或 `.` 開頭、最多 64 字（擋 `--user-data-dir=…` 這種注入、擋 `..`）。`url_argv` 自己也再擋一次。
+  - HTTP 請求內容裡的 `browser`／`profile`／`private` 一律不看（`test_no_http_request_can_choose_the_browser`）。
+  - Chrome／Edge 開之前先確認 `User Data\<profile>` 這個資料夾存在：不存在的話 Chrome 會默默建一個新的空白帳號，
+    所以直接回錯誤、不開。
+- `python -m gesture_toy --list-profiles` 只**讀** Chrome／Edge 的 `Local State`（JSON 的 `profile.info_cache`）與 Firefox 的
+  `profiles.ini`，用明寫的 UTF-8。登入的信箱**只印在螢幕上**：這個指令在開 log 檔之前就結束，不寫任何檔案
+  （`test_list_profiles_cli_shows_emails_on_screen_but_writes_nothing`）；位置用 `%LOCALAPPDATA%` 表示、不印出真的使用者路徑。
 
 ## 隱私：鏡頭
 

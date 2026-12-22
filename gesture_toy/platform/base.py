@@ -46,7 +46,9 @@ class Platform(ABC):
 
     # ---- 開東西 ----
     @abstractmethod
-    def open_url(self, url: str) -> None: ...
+    def open_url(self, url: str, *, browser: str = "default", profile: str = "", private: bool = False) -> None:
+        """開網址。``browser`` 是 default（系統預設）｜chrome｜edge｜firefox；
+        ``profile``＝那個瀏覽器的帳號、``private``＝無痕。只會收到設定檔裡驗證過的值。"""
 
     @abstractmethod
     def open_path(self, path: str) -> None: ...

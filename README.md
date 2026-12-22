@@ -64,6 +64,7 @@ py -3 -m venv .venv
 
 ```powershell
 python -m gesture_toy --check          # 只檢查設定檔（列出所有錯誤）
+python -m gesture_toy --list-profiles  # 列出 Chrome／Edge／Firefox 的帳號（網址動作的 profile 要寫的名字）
 python -m gesture_toy --port 8800      # 換 port
 python -m gesture_toy --no-browser     # 不自動開視窗（網址會印在主控台，含這次的 token）
 python -m gesture_toy --dry-run        # 什麼都不真的做，只記錄（試設定用）
@@ -101,7 +102,7 @@ keys = ["ctrl", "win", "right"]
 |---|---|---|
 | `hotkey` | `keys = ["ctrl","win","right"]`、`hide_first = true`（先把選單收起來，快捷鍵才會送到原本的視窗） | 用 Win32 SendInput 送出快捷鍵 |
 | `command` | `argv = ["git","status"]`、`cwd = "C:/work/sandbox-app"`、`mode = "capture" \| "detach" \| "console"`、`timeout = 15`、`encoding = "utf-8"` | 執行 CLI。`capture` 的輸出會顯示在網頁右邊；`detach` 開了就不管（GUI 程式）；`console` 開一個新主控台視窗 |
-| `url` | `url = "https://…"` | 用預設瀏覽器開（影片連結、`ms-settings:` 也可以） |
+| `url` | `url = "https://…"`；選填 `browser`、`profile`、`private`（見下面） | 用預設瀏覽器開（影片連結、`ms-settings:` 也可以）；也可以指定瀏覽器、帳號、無痕 |
 | `open` | `path = "C:/work"`、`"~"`、`"%USERPROFILE%/Downloads"` | 開檔案、資料夾或程式 |
 | `menu` | `items = ["play-pause","vol-up"]` | 子選單 |
 
@@ -129,6 +130,45 @@ label = "最近的 commit"
 argv = ["git", "log", "--oneline", "-15"]
 cwd = "C:/work/sandbox-app"
 ```
+
+### 用哪個瀏覽器、哪個帳號、要不要無痕
+
+網址動作可以多寫三個欄位（不寫＝跟以前一樣，用系統預設的瀏覽器開）：
+
+```toml
+[[actions]]
+id = "mail-work"
+type = "url"
+label = "工作信箱"
+url = "https://mail.example.com/"
+browser = "chrome"        # default（不寫）| chrome | edge | firefox
+profile = "Profile 1"     # 那個瀏覽器的哪個帳號
+private = false           # true＝無痕（Chrome）／InPrivate（Edge）／私密視窗（Firefox）
+```
+
+| 你想要 | 這樣寫 | 實際上 |
+|---|---|---|
+| 用平常的瀏覽器開 | 只寫 `url` | 系統預設的瀏覽器、上次用的帳號 |
+| 用某個**已登入的帳號**開（例如工作的 Google 帳號） | `browser = "chrome"`、`profile = "Profile 1"` | 那個帳號的視窗，**帶著它的登入**、書籤、歷史 |
+| 一個**乾淨的視窗**：不登入、不留紀錄 | `browser = "edge"`、`private = true` | InPrivate 視窗：沒有任何登入，關掉就什麼都不留 |
+| 某個帳號的無痕視窗 | `browser = "chrome"`、`profile = "Profile 1"`、`private = true` | 用那個帳號的設定（書籤、擴充功能）開無痕視窗，但**不會帶著那個帳號的登入**——無痕本來就不帶 cookie，這是瀏覽器的規則，不是 GestureToy 做不到 |
+
+**`profile` 要寫什麼**：跑一次
+
+```powershell
+.\.venv\Scripts\python -m gesture_toy --list-profiles
+```
+
+它會列出這台電腦上 Chrome、Edge 的帳號（資料夾名、顯示名稱、登入的信箱）與 Firefox 的設定檔名稱，左邊那一欄就是要寫的值。
+
+- **Chrome／Edge 寫的是資料夾名**（`Default`、`Profile 1`、`Profile 2`…），不是你取的顯示名稱、也不是信箱。
+  寫錯的話 GestureToy 會直接說找不到、不會開——因為 Chrome 遇到不存在的資料夾名會**默默建一個新的空白帳號**。
+- **Firefox 寫的是設定檔名稱**（`default-release`、或你自己取的名字，可以是中文）。GestureToy 用 `-P <名稱>` 開；
+  那個設定檔已經開著的話，新版 Firefox 會把網址送進那個視窗，沒開著就另開一個 Firefox。
+  我們**不加** `-no-remote`：加了的話，那個設定檔已經開著時 Firefox 會跳「已在執行」的錯誤。
+- 信箱只會顯示在 `--list-profiles` 的那個視窗裡，GestureToy 不會把它寫進 log 或任何檔案。
+- 指定了 `browser` 就只能開 `http://`／`https://` 網址（`ms-settings:` 這種請不要寫 `browser`）。
+- `profile`／`private` 一定要配 `browser = "chrome" | "edge" | "firefox"`：系統預設的瀏覽器沒有共通的方法指定帳號或無痕。
 
 - **`argv` 一定是 list**，每個參數一格；程式不會把它拼成一串交給 shell（所以 `&&`、`|`、重新導向都不會作用）。
   真的需要 shell 功能，就自己寫明 `argv = ["cmd", "/c", "…"]` 或 `["pwsh", "-File", "C:/work/my-script.ps1"]`。

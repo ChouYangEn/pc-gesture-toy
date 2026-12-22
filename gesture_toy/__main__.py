@@ -82,14 +82,45 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fake-camera", action="store_true", help="用合成的手示範手勢（隱含 --dry-run）")
     p.add_argument("--no-browser", action="store_true", help="啟動時不開視窗")
     p.add_argument("--check", action="store_true", help="只檢查設定檔就結束")
+    p.add_argument("--list-profiles", action="store_true",
+                   help="列出 Chrome／Edge／Firefox 的帳號（網址動作的 profile 要寫的名字）就結束")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"GestureToy {__version__}")
     return p
 
 
+def list_profiles() -> int:
+    """印出這台機器上的瀏覽器帳號。信箱只印在螢幕上：不 log、不寫檔（這個指令根本不開 log 檔）。"""
+    from .platform import browsers
+
+    _say("網址動作的 profile 要寫的名字（左邊那一欄）：")
+    for listing in browsers.list_profiles():
+        name = browsers.DISPLAY[listing.browser]
+        _say("")
+        _say(f"{name}  {listing.source}")
+        if listing.problem:
+            _say(f"  {listing.problem}")
+            continue
+        if not listing.profiles:
+            _say("  （沒有帳號）")
+        width = max((len(pr.profile) for pr in listing.profiles), default=0) + 2
+        for pr in listing.profiles:
+            quoted = f'"{pr.profile}"'
+            shown = pr.name if pr.name != pr.profile else ""
+            note = f"（{pr.note}）" if pr.note else ""
+            extra = "  ".join(x for x in (shown, pr.account, note) if x)
+            _say(f"  profile = {quoted:<{width}}  {extra}".rstrip())
+    _say("")
+    _say('例：browser = "chrome"、profile = "Profile 1"；加 private = true 會開那個帳號的無痕視窗（不會帶著登入）。')
+    _say("信箱只顯示在這個視窗，GestureToy 不會把它寫進任何檔案；貼到網路上之前記得遮掉。")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
     args = build_parser().parse_args(argv)
+    if args.list_profiles:
+        return list_profiles()  # 在開 log 檔之前：信箱一個字都不會進 log
     home = home_dir()
     _setup_logging(home, args.verbose)
 

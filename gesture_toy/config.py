@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .gestures.detector import GESTURES, DetectorConfig
+from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
 
@@ -38,7 +39,7 @@ COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
 TYPE_FIELDS = {
     "hotkey": ("keys", "hide_first"),
     "command": ("argv", "cwd", "mode", "timeout", "encoding"),
-    "url": ("url",),
+    "url": ("url", "browser", "profile", "private"),
     "open": ("path",),
     "menu": ("items",),
 }
@@ -69,6 +70,9 @@ class Action:
     timeout: float = 15.0
     encoding: str = "utf-8"
     url: str = ""
+    browser: str = "default"  # 網址用哪個瀏覽器：default｜chrome｜edge｜firefox
+    profile: str = ""         # 那個瀏覽器的帳號（Chrome／Edge 的資料夾名、Firefox 的設定檔名稱）
+    private: bool = False     # 無痕／InPrivate／私密視窗
     path: str = ""
     items: tuple[str, ...] = ()
     op: str = ""  # 只有內建的 ui.* 用
@@ -108,6 +112,9 @@ class Action:
             d["items"] = list(self.items)
         if self.type == "command":
             d["mode"] = self.mode
+        if self.type == "url" and self.browser != "default":
+            d["browser"] = {"name": self.browser, "profile": self.profile, "private": self.private,
+                            "text": browsermod.describe(self.browser, self.profile, self.private)}
         return d
 
 
@@ -231,7 +238,9 @@ def _get(tbl: dict, key: str, kind: type, default: Any, where: str, p: _P, *,
         p.add(f"{where}.{key}", f"要是{_KIND.get(kind, kind.__name__)}，現在是 {v!r}")
         return default
     if choices is not None and v not in choices:
-        p.add(f"{where}.{key}", f"只能是 {' | '.join(map(str, choices))}，現在是 {v!r}")
+        hint = difflib.get_close_matches(v, [str(c) for c in choices], n=1) if isinstance(v, str) else []
+        p.add(f"{where}.{key}", f"只能是 {' | '.join(map(str, choices))}，現在是 {v!r}"
+              + (f"（是不是 {hint[0]!r}？）" if hint else ""))
         return default
     if lo is not None and v < lo or hi is not None and v > hi:
         p.add(f"{where}.{key}", f"要在 {lo}～{hi} 之間，現在是 {v!r}")
@@ -380,7 +389,21 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
             p.add(f"{where}.url", f"要是完整網址（https://…），現在是 {url!r}")
         elif m.group(1).lower() in BLOCKED_SCHEMES:
             p.add(f"{where}.url", f"不接受 {m.group(1)}: 網址（檔案請用 type = \"open\"）")
-        return Action(**common, url=url)
+        browser = _get(tbl, "browser", str, "default", where, p, choices=browsermod.URL_BROWSERS)
+        profile = _get(tbl, "profile", str, "", where, p)
+        private = _get(tbl, "private", bool, False, where, p)
+        if browser == "default" and (profile or private):
+            what = " 和 ".join(k for k, v in (("profile", profile), ("private", private)) if v)
+            p.add(f"{where}.browser", f"用了 {what} 就要寫明 browser = \"chrome\" | \"edge\" | \"firefox\""
+                  "（系統預設的瀏覽器沒辦法指定帳號或無痕）")
+        if profile and not browsermod.valid_profile(profile):
+            p.add(f"{where}.profile", f"不合格的名字 {profile!r}：英數、中文、空白與 . ( ) + - _，最多 64 字，"
+                  "不能用 - 或 . 開頭（Chrome／Edge 寫資料夾名，例如 \"Profile 1\"；"
+                  "python -m gesture_toy --list-profiles 會列出來）")
+            profile = ""
+        if browser != "default" and m and m.group(1).lower() not in ("http", "https"):
+            p.add(f"{where}.url", f"指定了 browser 就只能開 http:// 或 https:// 網址，現在是 {url!r}")
+        return Action(**common, url=url, browser=browser, profile=profile, private=private)
     if atype == "open":
         path = _get(tbl, "path", str, "", where, p)
         if not path.strip():

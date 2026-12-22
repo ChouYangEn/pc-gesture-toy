@@ -9,8 +9,12 @@ import logging
 import os
 from typing import Callable, Sequence
 
-from .base import COMMAND_MODES, CommandResult, Platform
+from . import browsers
 from . import keys as keymod
+from .base import COMMAND_MODES, CommandResult, Platform
+
+# dry-run 不去找真的執行檔：argv 的第一格放這個名字，其他格跟 Windows 上一模一樣
+FAKE_EXE = {"chrome": "chrome.exe", "edge": "msedge.exe", "firefox": "firefox.exe"}
 
 log = logging.getLogger(__name__)
 
@@ -34,8 +38,12 @@ class DryRunPlatform(Platform):
                 raise ValueError(f"不認得的按鍵：{k}")
         self._record("hotkey", tuple(keymod.canonical(k) for k in keys))
 
-    def open_url(self, url: str) -> None:
-        self._record("url", url)
+    def open_url(self, url: str, *, browser: str = "default", profile: str = "", private: bool = False) -> None:
+        if browser == "default":
+            self._record("url", url)
+            return
+        argv = browsers.url_argv(FAKE_EXE[browser], browser, url, profile=profile, private=private)
+        self._record("browser", tuple(argv))
 
     def open_path(self, path: str) -> None:
         self._record("open", path)

@@ -12,15 +12,16 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
-import shutil
 import subprocess
 import threading
 import time
 from ctypes import POINTER, Structure, Union, c_int32, c_size_t, c_uint16, c_uint32, sizeof
 from typing import Callable, Sequence
 
+from . import browsers
 from . import keys as keymod
-from .base import Platform, PlatformError
+from .base import Platform, PlatformError, run_subprocess
+from .browsers import find_browser  # noqa: F401 — 舊的匯入位置（tests、其他模組）
 
 log = logging.getLogger(__name__)
 
@@ -199,11 +200,27 @@ class WindowsPlatform(Platform):
         self._send(key_events(keys))
 
     # ---- 開東西 ----
-    def open_url(self, url: str) -> None:
-        try:
-            os.startfile(url)  # type: ignore[attr-defined]  # 交給預設瀏覽器／協定處理程式
-        except OSError as exc:
-            raise PlatformError(f"開不了網址：{exc}") from exc
+    def open_url(self, url: str, *, browser: str = "default", profile: str = "", private: bool = False) -> None:
+        if browser == "default":
+            try:
+                os.startfile(url)  # type: ignore[attr-defined]  # 交給預設瀏覽器／協定處理程式
+            except OSError as exc:
+                raise PlatformError(f"開不了網址：{exc}") from exc
+            return
+        name = browsers.DISPLAY.get(browser, browser)
+        exe = browsers.find_browser(browser)
+        if exe is None:
+            raise PlatformError(f"找不到 {name}（沒有安裝？）。改這個動作的 browser，或拿掉它改用預設瀏覽器")
+        if profile and browsers.profile_exists(browser, profile) is False:
+            # Chrome／Edge 對不存在的資料夾名會默默建一個新的空白帳號，所以這裡先擋
+            raise PlatformError(
+                f"{name} 沒有叫 {profile!r} 的帳號。執行 python -m gesture_toy --list-profiles 看正確的名字"
+                "（Chrome／Edge 要寫資料夾名，例如 \"Profile 1\"，不是顯示名稱或信箱）"
+            )
+        argv = browsers.url_argv(exe, browser, url, profile=profile, private=private)
+        r = run_subprocess(argv, cwd=None, mode="detach", timeout=15.0, encoding="utf-8")
+        if not r.ok:
+            raise PlatformError(f"開不了 {name}：{r.message}")
 
     def open_path(self, path: str) -> None:
         if not os.path.exists(path):
@@ -286,22 +303,12 @@ class WindowsPlatform(Platform):
         return hwnd is not None and self.api.user32.GetForegroundWindow() == hwnd
 
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str) -> str:
-        exe = find_browser(browser)
+        exe = browsers.find_browser(browser)
         if exe is None:
             os.startfile(url)  # type: ignore[attr-defined]  # 沒有 Edge／Chrome：用預設瀏覽器開一般分頁
             return "default"
         os.makedirs(profile_dir, exist_ok=True)
-        argv = [
-            exe,
-            f"--app={url}",
-            # 自己一個設定檔＝自己一個瀏覽器行程，--app 等參數才會生效、也不會混進你平常的分頁
-            f"--user-data-dir={profile_dir}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--window-size=1280,820",
-        ]
-        if window == "fullscreen":
-            argv.append("--start-fullscreen")
+        argv = browsers.launcher_argv(exe, url, profile_dir=profile_dir, window=window)
         subprocess.Popen(
             argv,
             shell=False,
@@ -352,28 +359,3 @@ class WindowsPlatform(Platform):
             u.PostThreadMessageW(state["tid"], WM_QUIT, 0, 0)
 
         return stop
-
-
-def find_browser(browser: str) -> str | None:
-    """找 Edge／Chrome 的執行檔。``browser``：auto｜edge｜chrome｜default。"""
-    if browser == "default":
-        return None
-    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
-    local = os.environ.get("LOCALAPPDATA", "")
-    edge = [
-        os.path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
-        os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
-        shutil.which("msedge"),
-    ]
-    chrome = [
-        os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(local, "Google", "Chrome", "Application", "chrome.exe") if local else None,
-        shutil.which("chrome"),
-    ]
-    order = {"edge": edge, "chrome": chrome}.get(browser, edge + chrome)
-    for c in order:
-        if c and os.path.isfile(c):
-            return c
-    return None

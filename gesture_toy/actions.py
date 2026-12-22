@@ -14,6 +14,7 @@ from typing import Any, Callable, Protocol
 
 from .config import Action, Config, expand_path
 from .platform import Platform, PlatformError
+from .platform import browsers as browsermod
 from .platform import keys as keymod
 
 log = logging.getLogger(__name__)
@@ -101,8 +102,10 @@ class Dispatcher:
                                 exit_code=r.exit_code)
 
         if a.type == "url":
-            self.platform.open_url(a.url)
-            return self._result(a, source, True, "已開啟")
+            self.platform.open_url(a.url, browser=a.browser, profile=a.profile, private=a.private)
+            if a.browser == "default":
+                return self._result(a, source, True, "已開啟")
+            return self._result(a, source, True, "已用 " + browsermod.describe(a.browser, a.profile, a.private) + " 開啟")
 
         if a.type == "open":
             self.platform.open_path(expand_path(a.path))
