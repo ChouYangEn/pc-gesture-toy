@@ -3123,6 +3123,137 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 S-A 執行完讓開、手繼續控制（那一包的；P0 先留位置，只改這一段）
   if (want('sa')) {
+    // 0.3.0 的設定檔＋打開「瀏覽器」那一組（dry-run 的最前面是記事本：瀏覽器的鍵＝沒送出、黃色）。
+    // 手的交接（選球 ↔ 游標）的邏輯在 tests/test_handoff.py（合成的手）；這裡看網頁：那一列的原因、留著的鍵不收、橫幅的說法
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    const dry = (since) => app.log().slice(since).split('\n').filter((l) => l.includes('[dry-run]')).map((l) => l.slice(l.indexOf('[dry-run]')));
+    const shown = () => page.evaluate(() => document.body.classList.contains('is-shown'));
+    const unnamed = (page, root) => page.evaluate((root) => [...document.querySelectorAll(root + ' button')]
+      .filter((n) => !((n.textContent || '').trim() || n.getAttribute('aria-label') || n.title))
+      .map((n) => n.outerHTML.slice(0, 90)), root);
+    const reshow = async () => {
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 });
+      await settled(page, 350);
+      await clearToasts(page);
+    };
+    const openOrb = async (id) => {
+      await page.click('.o-slot[data-id="' + id + '"] .o-orb');
+      await page.waitForSelector('.o-row[data-id^="' + id + '."]', { timeout: 5000 });
+      await settled(page, 300);
+    };
+
+    await step('sa: a key that was not sent keeps the launcher open and says why under that row', async () => {
+      await page.waitForSelector('.o-slot');
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'kits_enable', kit: 'browser' }] });
+      ok(r.status === 200, 'browser kit on (' + r.status + ')');
+      await page.waitForSelector('.o-slot[data-id="kit.browser"]', { timeout: 5000 });
+      await settled(page, 300);
+      await openOrb('kit.browser');
+      await page.click('.o-row[data-id="kit.browser.refresh"]');
+      await page.waitForSelector('.o-row[data-id="kit.browser.refresh"][data-state="skipped"]', { timeout: 5000 });
+      ok(await shown(), 'not sent: the launcher did not collapse');
+      const why = await page.textContent('.o-why[data-state="skipped"] .o-why-text');
+      ok(/^沒送出：/.test(why) && /不是瀏覽器/.test(why) && /notepad/.test(why), 'the reason is under the row (' + why + ')');
+      const btns = await page.$$eval('.o-why .o-why-btn', (bs) => bs.map((b) => b.textContent));
+      ok(JSON.stringify(btns) === '["改這個工具","再試一次"]', 'next steps (' + btns + ')');
+      ok(!(await unnamed(page, '.o-why')).length, 'every button under the row has a name');
+      const since = app.log().length;
+      await page.click('.o-why .o-why-btn >> text=再試一次');
+      await waitToast(page, /不是瀏覽器/);
+      ok(!dry(since).some((l) => l.includes("'hotkey'")), 'trying again still does not send it to notepad');
+      ok(await page.$('.o-row[data-id="kit.browser.refresh"][data-state="skipped"]'), 'the row stays yellow');
+      // 這一疊關掉再打開（叫出、換頁時重畫）：原因還在
+      await page.keyboard.press('Escape');
+      await settled(page, 200);
+      await openOrb('kit.browser');
+      ok(await page.$('.o-row[data-id="kit.browser.refresh"][data-state="skipped"] ~ .o-why, li:has(> .o-row[data-id="kit.browser.refresh"]) > .o-why'),
+        'redrawn with the reason');
+      await page.click('.o-why .o-why-btn >> text=改這個工具');
+      await page.waitForSelector('#settings:not([hidden])', { timeout: 5000 });
+      ok(true, 'edit opens the settings for it');
+      await page.click('#set-close');
+      await settled(page, 300);
+      await reshow();
+    });
+
+    await step('sa: a tool that failed (gesture-run) turns its row red with the reason', async () => {
+      await openOrb('kit.browser');
+      await inject(page, { type: 'action', ok: false, skipped: false, action_id: 'kit.browser.new_tab', label: '新分頁',
+        action_type: 'hotkey', source: 'gesture', message: '送不出去：鍵盤被別的程式佔住', output: null });
+      await page.waitForSelector('.o-row[data-id="kit.browser.new_tab"][data-state="error"]', { timeout: 5000 });
+      const why = await page.textContent('li:has(> .o-row[data-id="kit.browser.new_tab"]) > .o-why');
+      ok(/沒做成：送不出去/.test(why), 'red row, reason under it (' + why + ')');
+      ok(await shown(), 'the launcher stays');
+      await page.keyboard.press('Escape');
+      await settled(page, 200);
+      await clearToasts(page);
+    });
+
+    await step('sa: switching tabs and scrolling keep the launcher open; refresh gets out of the way', async () => {
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev,
+        ops: [{ op: 'kits_options', kit: 'browser', values: { any_app: true } }] }); // 這台的最前面是記事本：不檢查
+      ok(r.status === 200, 'any_app (' + r.status + ')');
+      await settled(page, 400);
+      await openOrb('kit.browser');
+      for (const [id, keys] of [['kit.browser.next_tab', "('ctrl', 'tab')"], ['kit.browser.page_down', "('pagedown',)"]]) {
+        const since = app.log().length;
+        await page.click('.o-row[data-id="' + id + '"]');
+        await waitToast(page, /已送出/);
+        await settled(page, 500);
+        ok(await shown(), id + ': stays (press it again and again)');
+        ok(dry(since).some((l) => l.includes(keys)) && !dry(since).some((l) => l.includes("'minimize'")),
+          id + ': sent without collapsing (' + dry(since).join(' | ') + ')');
+        ok(!(await page.$('.o-row[data-id="' + id + '"][data-state]')), id + ': no error mark');
+        await clearToasts(page);
+      }
+      const since = app.log().length;
+      await page.click('.o-row[data-id="kit.browser.refresh"]');
+      await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 });
+      for (let i = 0; i < 30 && !dry(since).some((l) => l.includes("('f5',)")); i++) await settled(page, 100);
+      const seen = dry(since);
+      const at = (what) => seen.findIndex((l) => l.includes(what));
+      ok(at("'minimize'") >= 0 && at("'minimize'") < at("('f5',)"), 'refresh: collapse first, then F5 (' + seen.join(' | ') + ')');
+      await waitToast(page, /已送出 F5/);
+      await reshow();
+      await openOrb('kit.browser');
+      ok(!(await page.$('.o-row[data-id="kit.browser.refresh"][data-state]')), 'a success clears the old yellow mark');
+      await page.keyboard.press('Escape');
+      await settled(page, 200);
+    });
+
+    await step('sa: while the launcher is open the hand selects and the cursor is parked (one indicator)', async () => {
+      await inject(page, { type: 'air_mouse', op: 'start', active: true, source: 'hotkey',
+        state: { active: true, paused: true, status: 'paused', hint: '', yielded: false, hotkey: 'ctrl + alt + m', dry_run: true } });
+      await inject(page, { type: 'presence', state: 'engaged', mode: 'nav', hand: 'right', occupied: false, edge: '', reason: '',
+        phase: 'engaged', hold: false, keep_open: false });
+      await inject(page, { type: 'air_mouse', op: 'yield', active: true, paused: false, hint: '', yielded: true, role: 'nav' });
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'lost', active: true, paused: true, hint: '', yielded: true });
+      await page.waitForSelector('#air-banner:not([hidden])', { timeout: 5000 });
+      const title = await page.textContent('#air-banner .air-banner-title');
+      ok(title === '手在選球：游標先停在這裡', 'the banner says the cursor is parked, not "paused" (' + title + ')');
+      ok(/不用重新比/.test(await page.textContent('#air-banner .air-banner-how')), 'and how the hand gets the cursor back');
+      ok(!(await page.$('#air-banner.is-paused')) && await page.$('#air-banner.is-yielded'), 'not drawn as paused');
+      const ind = await page.evaluate(() => [document.querySelector('#air-banner').dataset.presence, document.querySelector('#air-banner').dataset.mode,
+        document.querySelector('#o-status').dataset.presence].join());
+      ok(ind === 'engaged,nav,engaged', 'one indicator: engaged · select (' + ind + ')');
+      await inject(page, { type: 'presence', state: 'engaged', mode: 'mouse', hand: 'right', occupied: false, edge: '', reason: '',
+        phase: 'engaged', hold: false, keep_open: false });
+      await inject(page, { type: 'air_mouse', op: 'back', active: true, paused: true, hint: '', yielded: false, role: 'guard' });
+      await inject(page, { type: 'air_mouse', op: 'resume', active: true, paused: false, hint: '', yielded: false });
+      await page.waitForFunction(() => document.querySelector('#air-banner .air-banner-title').textContent === '空中滑鼠開啟中', null, { timeout: 5000 });
+      ok(await page.evaluate(() => document.querySelector('#air-banner').dataset.mode) === 'mouse', 'collapsed: the hand is the cursor');
+      await inject(page, { type: 'air_mouse', op: 'stop', active: false, reason: 'hotkey', state: { active: false, paused: false, status: 'off', yielded: false } });
+      await inject(page, { type: 'presence', state: 'off', mode: '', hand: null, occupied: false, edge: '', reason: '', phase: 'off', hold: false, keep_open: false });
+      await settled(page, 300);
+      await clearToasts(page);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 S-B 「更多」環、中鍵、黏鍵、兩手縮放（那一包的；P0 先留位置，只改這一段）
