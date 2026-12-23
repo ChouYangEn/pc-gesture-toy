@@ -66,7 +66,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：70 個內建（含手指組合 `fingers.*`，`finger_swipes.py`）＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
   鏡頭的手怎麼接進去、引擎的參數、評估哪些（有綁的；練習場全部）只在 `gestures/link.py`；
   `gestures/detector.py`（一隻手的武裝動畫、沒滑成的原因）與 `gestures/hands.py`（兩隻手、捏、指標）只給畫面用，**不執行動作**
-  （一個動作只會觸發一次：`tests/test_gesture_link.py`）；
+  （一個動作只會觸發一次：`tests/test_gesture_link.py`）；武裝後「算不算滑動」只在 `gestures/strokes.py`
+  （`SwipeJudge`：手勢庫與偵測器共用，練習場說的原因跟真的觸發一致）；
   能綁的名字、舊名字（`swipe_up` → `motion.swipe_up`、`both_palms` → `two.both_open`）只在 `gestures/registry.py`
   （設定畫面、驗證器、模擬都讀它）；手勢庫不是執行緒安全的：鏡頭執行緒與 server 執行緒共用 `runtime._det_lock`；
   查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
@@ -75,7 +76,9 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
 - 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫（武裝、四個滑動、`both_hold`）；
-  逐個手勢的在 `[gestures.params]`（手勢庫的 `validate_overrides` 檢查）。改預設值要跑 `test_detector.py` 與 `test_library_*.py`。
+  滑動那幾個數字的起點是 `[gestures] sensitivity`（easy｜normal｜strict，`detector.PRESETS`；預設 easy）。
+  逐個手勢的在 `[gestures.params]`（手勢庫的 `validate_overrides` 檢查）。改預設值要跑 `test_detector.py`、`test_library_*.py`
+  與 `test_swipe_realism.py`（比較像真人的滑動的成功率下限、日常動作的誤觸上限；數字用 `python -m gesture_toy.gestures.swipelab` 量）。
 - 錄自訂手勢的端點（`/api/gestures/record/*`、`/api/gestures/custom/{id}/*`）只動 `gestures/` 裡的數字檔：id 過 `custom.ID_RE`、
   沒開鏡頭不能錄、錄的時候什麼都不觸發（docs/security.md「自訂手勢」）。
 
@@ -99,7 +102,8 @@ gesture_toy/
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
-                landmarks、detector（武裝動畫）、hands（兩隻手、捏、指標）、camera（選配）、model、synthetic
+                landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、camera（選配）、model、
+                synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
@@ -149,6 +153,8 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 - 偵測器：`tests/test_detector.py` 用 `gestures/synthetic.py` 產生的關鍵點序列（武裝、逾時、四個方向、慢慢飄、抖動、
   掉格、模糊消失、跳動、冷卻）；`tests/test_hands.py` 用 `frames2` 測兩隻手、捏的 hysteresis、指標、雙手張開、左右手、
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
+- 滑動好不好滑：`tests/test_swipe_realism.py`（`library/realistic.py` 的真人滑動＋鏡頭模型，`swipelab` 走鏡頭的路）；
+  鏡頭偵測範圍與左右手：`tests/test_camera_coverage.py`（兩隻手、整個畫面、mirror 開關的左右手綁定）。
 - 外殼：`tests/test_shell.py` 用假的時鐘、假的游標測滑鼠碰邊的狀態機，用 dry-run 平台測展開／收起的順序。
 - 設定：`tests/test_settings.py`（保留註解、同一個驗證器、版本衝突、備份、匯入匯出、圖示路徑、端點都要 token）。
 - 平台：測試一律 `DryRunPlatform`；`win32.py` 只驗結構大小與按鍵序列。真的 SendInput、視窗聚焦、鏡頭只能在 Windows 上手動驗。

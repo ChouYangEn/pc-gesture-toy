@@ -2,7 +2,7 @@
 //
 //   node tools/screenshots.cjs [python 執行檔] [檔名 …]
 //
-// 給了檔名（例如 settings-gestures.jpg practice.jpg）就只重拍那幾張、其他的不動（git 裡的圖不會每次全部換掉）；
+// 給了檔名（例如 settings-gestures.jpg practice-swipe-miss.jpg）就只重拍那幾張、其他的不動（git 裡的圖不會每次全部換掉）；
 // 沒給就全部重拍。
 // 需要 Node 與 playwright（npm i -g playwright && npx playwright install chromium）。
 // 只是開發用的工具，GestureToy 本身不需要 Node。不連網：鏡頭安裝的對話框用攔截 API 的方式拍（假的進度），
@@ -471,6 +471,51 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.waitForTimeout(150);
   await shot(page, 'practice-fingers.jpg');
   await page.context().close();
+  app.child.kill();
+  }
+
+  // 10) 滑動（模擬鏡頭）：練習場「上滑」那一步——沒滑成的原因與量表（模擬的手每一輪有一次太短的上滑）；
+  //    狀態球點開——鏡頭的整個畫面（小地圖）、兩隻手都看得到
+  if (anyOf('practice-swipe-miss.jpg', 'sidebar-coverage.jpg')) {
+  app = await startApp(8793, ['--fake-camera']);
+  if (wanted('practice-swipe-miss.jpg')) {
+    page = await open(browser, app.url, PRACTICE);
+    await page.waitForSelector('.o-slot');
+    await page.waitForTimeout(600);
+    await post(page, '/api/actions/ui.practice');
+    await page.waitForSelector('#practice:not([hidden])');
+    await page.click('.pr-step >> text=上滑');
+    await page.waitForSelector('.pr-meter');
+    await page.waitForFunction(() => {
+      const m = document.querySelector('.pr-meter');
+      const tip = document.querySelector('#pr-tip');
+      return m && m.dataset.state === 'miss' && tip && /距離不夠/.test(tip.textContent);
+    }, null, { timeout: 60000, polling: 50 });
+    await page.waitForTimeout(500);  // 提示的抖動播完
+    // 示範動畫停在「手正往上滑、圈是綠的」那一刻（一輪 2.8 秒的 44%）
+    await page.evaluate(() => document.querySelectorAll('.pr-demo *').forEach((n) => n.getAnimations().forEach((a) => {
+      a.pause(); a.currentTime = 1230;
+    })));
+    await shot(page, 'practice-swipe-miss.jpg');
+    await page.context().close();
+  }
+  if (wanted('sidebar-coverage.jpg')) {
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.waitForTimeout(800);
+    await page.click('#o-status');
+    await page.waitForSelector('.o-cover');
+    // 模擬的手每一輪有一段兩隻手（左手握拳、右手捏）：等兩個點都在、而且右手不是剛好在觸發
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.o-cover');
+      const cam = document.querySelector('#o-cam');
+      return c && c.dataset.n === '2' && cam && cam.dataset.state !== 'fired';
+    }, null, { timeout: 60000, polling: 50 });
+    await page.waitForTimeout(150);
+    await shot(page, 'sidebar-coverage.jpg');
+    await page.context().close();
+  }
   app.child.kill();
   }
 

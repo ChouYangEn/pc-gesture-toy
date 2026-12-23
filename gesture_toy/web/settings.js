@@ -1027,7 +1027,7 @@
       rec.disabled = readonly();
       acts.append(rec, btn('練習場', 'btn-small', () => practiceThis(null), 'target'));
       intro.append(acts);
-      body.append(intro);
+      body.append(intro, sensitivityCard());
       (gestures.custom_errors || []).forEach((e) => body.append(note('讀不了的自訂手勢（跳過了）：' + e, 'warn')));
       const dangling = Object.keys(snap.bindings || {}).filter((k) => /(^|\.)custom\./.test(k) && !gestureById(k.replace(/^(left|right)\./, '')));
       if (dangling.length) {
@@ -1096,6 +1096,46 @@
       card.append(F.matrix(el, idx, b, fpick, (p) => { fpick = p; open(); }));
       const r = el('div', 'set-row');
       r.append(btn('選一個手指組合來綁', 'btn-small btn-primary', open, 'hand'));
+      card.append(r);
+      return card;
+    }
+
+    // 滑動的靈敏度（[gestures] sensitivity）：三組數字。選一組時，設定檔裡另外寫的滑動數字一起拿掉（不然選了也沒用）。
+    // 「約幾成」是比較像真人的滑動量出來的（python -m gesture_toy.gestures.swipelab；docs/gestures.md「滑動為什麼難」）。
+    const LEVELS = [['easy', '容易', '真人的滑動約 9 成滑得成（預設）'], ['normal', '一般', '約 7 成滑得成'],
+      ['strict', '嚴格', '舊版的規則：約 4 成，最不會誤觸']];
+    function sensitivityCard() {
+      const g = (S().config || {}).gestures || {};
+      const presets = g.presets || {};
+      const file = ((snap.sections || {}).gestures) || {};
+      const cur = file.sensitivity || g.sensitivity || 'easy';
+      const card = el('div', 'set-card set-sens');
+      card.append(el('b', '', '滑動的靈敏度'));
+      const desc = el('small', 'set-help', '');
+      const describe = (k) => {
+        const p = presets[k] || {};
+        const lv = LEVELS.find((x) => x[0] === k) || LEVELS[0];
+        desc.textContent = lv[2] + '。一筆滑 ' + p.stroke_distance + ' 個手掌（約 ' + Math.round(p.stroke_distance * 9) + ' 公分）、'
+          + p.stroke_time + ' 秒內滑完就算' + (p.up_scale < 1 ? '；往上的距離打 ' + Math.round(p.up_scale * 100) + ' 折' : '')
+          + (p.exit_ratio < 1 ? '；滑出畫面邊緣也算' : '') + '。解鎖後 ' + p.arm_window + ' 秒內滑。';
+      };
+      const seg = segmented(LEVELS.map(([k, label]) => [k, label]), cur, (k) => {
+        const values = { sensitivity: k };
+        Object.keys(presets[k] || {}).forEach((key) => { if (key in file) values[key] = null; });
+        describe(k);
+        save([{ op: 'set_section', section: 'gestures', values }], '滑動的靈敏度：' + (LEVELS.find((x) => x[0] === k) || [])[1])
+          .then((ok) => { if (ok) render(); });
+      }, '滑動的靈敏度');
+      seg.classList.add('set-sens-seg');
+      if (readonly()) seg.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      describe(cur);
+      card.append(seg, desc);
+      const own = Object.keys(presets[cur] || {}).filter((key) => key in file);
+      if (own.length) {
+        card.append(note('你的設定檔另外寫了 ' + own.join('、') + '（蓋過這一組）。重新選一次就會拿掉、改用這一組的數字。', 'warn'));
+      }
+      const r = el('div', 'set-row');
+      r.append(btn('到練習場試滑', 'btn-small', () => practiceThis('motion.swipe_up'), 'target'));
       card.append(r);
       return card;
     }

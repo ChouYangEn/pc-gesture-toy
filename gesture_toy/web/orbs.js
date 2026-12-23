@@ -501,7 +501,7 @@
       priv.hidden = !st.privacy;
       words.append(b, sm, priv);
       cam.append(lens, words);
-      head.append(cam);
+      head.append(cam, coverageBox());
 
       let i = 0;
       const add = (icon, label, sub, meta, action, color) => {
@@ -584,6 +584,56 @@
       feed.append(ol);
       list.append(feed);
       renderFeedInto(ol, 5);
+    }
+
+    // 鏡頭的整個畫面（小地圖）：每隻手一個點（左／右）。上面那顆圓是放大、跟著手走的畫面，偵測本身是整個畫面、兩隻手：
+    // 這裡讓人一眼看到。只有座標（手掌中心），沒有影像。
+    function coverageBox() {
+      const box = el('div', 'o-cover');
+      const map = el('div', 'o-cover-map');
+      map.id = 'o-cover-map';
+      map.setAttribute('aria-hidden', 'true');
+      ['left', 'right'].forEach((h) => {
+        const dot = el('span', 'o-cover-dot');
+        dot.dataset.hand = h;
+        dot.textContent = h === 'left' ? '左' : '右';
+        dot.hidden = true;
+        map.append(dot);
+      });
+      const text = el('div', 'o-cover-text');
+      const b = el('b');
+      b.id = 'o-cover-count';
+      const sm = el('small');
+      sm.id = 'o-cover-note';
+      text.append(b, sm);
+      box.append(map, text);
+      return box;
+    }
+    function updateCoverage() {
+      const map = $('#o-cover-map');
+      if (!map) return;
+      const on = core.camOn();
+      const hands = on ? (S.hands || []).filter((h) => h.points && h.points.length === 21) : [];
+      const ar = String(S.aspect || 4 / 3);
+      if (map.dataset.ar !== ar) { map.dataset.ar = ar; map.style.aspectRatio = ar; }
+      ['left', 'right'].forEach((h) => {
+        const dot = map.querySelector('.o-cover-dot[data-hand="' + h + '"]');
+        const hd = hands.find((x) => x.hand === h);
+        dot.hidden = !hd;
+        if (!hd) return;
+        const c = [0, 5, 9, 13, 17].reduce((a, i) => [a[0] + hd.points[i][0] / 5, a[1] + hd.points[i][1] / 5], [0, 0]);
+        dot.style.left = (Math.min(1, Math.max(0, c[0])) * 100).toFixed(1) + '%';
+        dot.style.top = (Math.min(1, Math.max(0, c[1])) * 100).toFixed(1) + '%';
+      });
+      const preview = ((S.config || {}).camera || {}).preview !== false;
+      let count = '鏡頭關著';
+      if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
+      const size = /(\d+×\d+)/.exec(S.camera.message || '');
+      const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
+        : '偵測整個畫面、兩隻手' + (size ? '（' + size[1] + '）' : '') + '；上面的圓只是放大跟著手';
+      setText($('#o-cover-count'), count);
+      setText($('#o-cover-note'), note);
+      map.parentNode.dataset.n = String(hands.length);
     }
 
     function openStatus(how) {
@@ -884,6 +934,7 @@
         const big = open && open.kind === 'status' && $('#o-cam-canvas');
         if (big) {
           core.drawHand(big, 112, color, 2.4);
+          updateCoverage();
           const arc = $('#o-stack-head .o-cam-ring .o-arc');
           if (arc) { arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
         }

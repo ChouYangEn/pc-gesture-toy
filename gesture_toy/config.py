@@ -20,7 +20,7 @@ from typing import Any
 
 from . import paths
 from .gestures import registry
-from .gestures.detector import DetectorConfig
+from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
@@ -237,6 +237,14 @@ class Config:
                 "arm_hold": self.detector.arm_hold,
                 "arm_window": self.detector.arm_window,
                 "both_hold": self.detector.both_hold,
+                "sensitivity": self.detector.sensitivity,
+                # 這一組靈敏度的數字（練習場、設定畫面說明用）；跟預設不一樣的是設定檔裡逐個寫的
+                "swipe": {d: {"stroke_distance": round(sp.stroke_distance, 2), "stroke_time": sp.stroke_time,
+                              "distance": round(sp.distance, 2), "time": sp.time}
+                          for d, sp in ((d, self.detector.swipe_params(d)) for d in ("up", "down", "left", "right"))},
+                "custom": sorted(k for k, v in PRESETS[self.detector.sensitivity].items()
+                                 if getattr(self.detector, k) != v),
+                "presets": {k: dict(v) for k, v in PRESETS.items()},
             },
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
             "gesture_box": {"menu": self.box_menu()},
@@ -397,11 +405,15 @@ GESTURE_SUBTABLES = ("bindings", "params")  # [gestures] 底下的兩張表：�
 
 
 def _detector(tbl: dict, p: _P) -> DetectorConfig:
+    """[gestures] 的數字。``sensitivity``（easy｜normal｜strict）先決定滑動那幾個數字的預設，逐個寫的再蓋過去。"""
     known = [f.name for f in fields(DetectorConfig)]
     _unknown({k: v for k, v in tbl.items() if k not in GESTURE_SUBTABLES}, known, "[gestures]", p)
-    d = DetectorConfig()
-    kwargs: dict[str, Any] = {}
+    level = _get(tbl, "sensitivity", str, DEFAULT_SENSITIVITY, "[gestures]", p, choices=SENSITIVITIES)
+    d = DetectorConfig.preset(level)
+    kwargs: dict[str, Any] = {"sensitivity": level}
     for f in fields(DetectorConfig):
+        if f.name == "sensitivity":
+            continue
         default = getattr(d, f.name)
         kind = bool if isinstance(default, bool) else float
         lo, hi = DetectorConfig.LIMITS.get(f.name, (None, None))

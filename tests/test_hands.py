@@ -145,7 +145,9 @@ def test_pointer_follows_the_index_tip_smoothly_and_freezes_while_pinching():
 # ---------------------------------------------------------------- 沒滑成的原因（練習場的提示）
 
 def _armed_then(moves):
-    seq = frames([(1.0, (0.5, 0.5), None, "open")] + moves + [(2.4, None, None, "open")])
+    # 滑完停一下再離開：這一筆照「完整的一筆」判（手在半路就消失的是模糊／滑出畫面，另外測）
+    end = moves[-1][2] or moves[-1][1]
+    seq = frames([(1.0, (0.5, 0.5), None, "open")] + moves + [(0.3, end, None, "open"), (3.0, None, None, "open")])
     d = GestureDetector()
     evs = []
     for t, h in seq:
@@ -154,13 +156,15 @@ def _armed_then(moves):
 
 
 def test_slow_swipe_is_reported_as_too_slow():
-    got = _armed_then([(1.2, (0.5, 0.5), (0.5, 0.1), "open")])  # 距離夠，但慢慢地
+    got = _armed_then([(1.4, (0.5, 0.5), (0.5, 0.15), "open")])  # 距離夠，但慢慢地
     assert [(e.kind, e.reason) for e in got] == [("miss", "too_slow")]
-    assert got[0].data["distance"] >= 1.0
+    assert got[0].data["distance"] >= 1.0 and got[0].data["seconds"] > got[0].data["limit"]
 
 
 def test_short_and_diagonal_swipes_are_reported():
-    assert [(e.kind, e.reason) for e in _armed_then([(0.2, (0.5, 0.5), (0.5, 0.36), "open")])] == [("miss", "too_short")]
+    short = _armed_then([(0.2, (0.5, 0.5), (0.5 + 0.13 / (4 / 3), 0.5), "open")])  # 往右 0.87 個手掌
+    assert [(e.kind, e.reason) for e in short] == [("miss", "too_short")]
+    assert short[0].data["short_cm"] > 0 and short[0].data["direction"] == "right"
     assert [(e.kind, e.reason) for e in _armed_then([(0.2, (0.5, 0.5), (0.72, 0.28), "open")])] == [("miss", "diagonal")]
 
 

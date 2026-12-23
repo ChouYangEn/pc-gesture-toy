@@ -153,7 +153,8 @@ def _library_poses(t0: float, fps: float) -> list[tuple[float, list[HandFrame]]]
 
 
 def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, list[HandFrame]]]:
-    """``--fake-camera`` 用的無限迴圈：停住→上滑、停住→右滑、停住→左滑、隨手晃（不該觸發），
+    """``--fake-camera`` 用的無限迴圈：停住→上滑、停住→太短的上滑（沒滑成，練習場說原因）、停住→右滑、停住→左滑、
+    隨手晃（不該觸發），
     右手比讚、比 V、OK（手勢庫的姿勢：練習場看得到名字），
     再來是兩隻手：右手捏兩下、雙手張開停住（手勢鎖）、放下、再一次（解開）。每一格是一串手（0～2 隻）。"""
     script = [
@@ -163,6 +164,10 @@ def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, list[HandFrame]]]:
         (1.2, (0.5, 0.62), None, "open"),            # 停住 → 武裝（停滿 1.5 秒就變成「張開手掌」那個手勢了）
         (0.22, (0.5, 0.62), (0.5, 0.22), "open"),    # 上滑
         (0.5, (0.5, 0.22), None, "open"),
+        (0.6, None, None, "open"),
+        (1.1, (0.5, 0.62), None, "open"),            # 停住 → 武裝
+        (0.35, (0.5, 0.62), (0.5, 0.51), "open"),    # 太短的上滑（不到一個手掌）：練習場會說差幾公分
+        (0.6, (0.5, 0.51), None, "open"),
         (0.6, None, None, "open"),
         (1.1, (0.38, 0.5), None, "open"),            # 停住 → 武裝
         (0.2, (0.38, 0.5), (0.8, 0.52), "open"),     # 右滑
