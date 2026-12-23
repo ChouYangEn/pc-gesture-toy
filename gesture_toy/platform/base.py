@@ -76,6 +76,11 @@ class Platform(ABC):
     def is_window_foreground(self, title: str) -> bool:
         return False
 
+    # ---- 別的程式開著嗎（擴充組的偵測，gesture_toy/packs.py）----
+    def has_window(self, titles: Sequence[str]) -> bool | None:
+        """有沒有一個最上層視窗，標題**完全是** ``titles`` 其中一個。只看標題，不碰那個程式。不支援回 None（不知道）。"""
+        return None
+
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
                        sidebar_width: int = 440) -> str:
         """開一個瀏覽器視窗到 ``url``；回傳用了哪一個（給 log 看）。``default``＝退回成一般分頁。

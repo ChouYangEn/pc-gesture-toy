@@ -881,6 +881,7 @@ window.GTNum = function (v) {
         if (practice && practice.isOpen()) practice.refresh();
         pushFeed('info', 'spark', '設定已重新載入');
         break;
+      case 'packs': applyConfig(ev.config); break; // 擴充組的程式開了／關了：球的說明、「開它」標亮（不是設定改了）
       case 'config_error': {
         const ul = $('#banner-list');
         ul.textContent = '';

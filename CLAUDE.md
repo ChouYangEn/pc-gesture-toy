@@ -25,6 +25,12 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   （`tests/test_rules.py` 掃整個 repo）。
 - **文字 I/O 一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式的 `subprocess` 都帶 `encoding=`；
   讀設定檔用 `utf-8-sig`（吃 BOM）。擁有者的 Windows 系統編碼是 cp950，靠預設一定出事。`test_rules.py` 守著。
+- **擴充組只開程式、送按鍵**（`gesture_toy/packs.py`、`config/packs/`、匯入的在你的設定旁邊的 `packs/`，docs/packs.md）：
+  GestureToy 不准有操作別人網頁內容的程式（注入腳本、遠端除錯、讀寫網頁播放器的元素）；整合別的程式＝開它＋送使用者設定的快速鍵。
+  唯一「替人按」網頁裡東西的是媒體控制按 YouTube 自己的「略過」（UI Automation，只在 `platform/uia.py`；`test_gesturetoy_never_scripts_web_pages` 釘住）。
+  「加入這組」只寫設定檔（`settings.Store.add_pack`：只加沒有的 id、使用者改過的不蓋、不綁手勢）；匯入只收檔案**內容**、過同一個驗證器、
+  先預覽；讀按鍵檔只讀那一組 `[pack.env_map]` 裡的 key、只存按鍵；偵測只問視窗標題、只給畫面（`tests/test_packs.py`）。
+  **repo 是公開的：內建的擴充組不准寫私人的產品**（名字、執行檔、視窗標題、設定的 key）；私人的那一組留在使用者自己手上、用匯入的。
 - **鏡頭隱私**：影像只在記憶體裡，不寫檔、不編碼、不上網、不送給網頁（網頁只拿 21 個點）。
   不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭啟動就開（擁有者決定的預設），但**只在套件與模型都已經在本機時**
   （`runtime.camera_ready`；啟動時不為它連網，`[camera] enabled = false` 照樣不開、`--camera on` 才會順便下載）；UI 一定看得到開關狀態
@@ -49,7 +55,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   `place_window`、`set_tool_window`）。實驗室的空中滑鼠動游標、按鍵只在 `platform/mouse.py`（Windows `SendInput`、其他 dry-run、
   macOS 是丟 `NotImplementedError` 的 stub）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
   之後要支援 macOS：加一個 `platform/macos.py`，不要把 Windows 的假設寫進別的地方。
-- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
+- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()`、匯入的擴充組 `user_packs_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
   測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
 - **原生視窗（`shell/`）**：GUI 迴圈佔主執行緒，server 與鏡頭在背景執行緒（macOS 也要這樣）。展開／收起的規則只在
   `shell/edge.py`（純 Python），視窗擺在哪只用平台層的實體像素。沒有 pywebview／WebView2 一定要能退回瀏覽器視窗。
@@ -110,6 +116,7 @@ gesture_toy/
   instance.py   一份在跑的 GestureToy：「請結束」訊號、run 檔、--stop（安裝程式升級與解除安裝前用）
   config.py     設定檔讀取與驗證（讀寫共用）；resolve_binding
   settings.py   設定畫面的寫入（tomlkit、保留註解、版本、備份、匯入匯出）
+  packs.py      擴充組（內建 config/packs、匯入的 packs/<id>.toml）：讀、存、按鍵檔（只讀對照表的 key）、偵測（只給畫面）、清單
   icons.py      自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
   camera_install.py  一鍵安裝鏡頭套件（固定 argv）
   actions.py    動作分派（只認 id）
@@ -132,8 +139,9 @@ gesture_toy/
                 runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）＋
-                media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg
+                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
+config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）、
@@ -142,7 +150,8 @@ packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.p
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
 .github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
-docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、screenshots/
+docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、
+                              packs.md（擴充組）、plans/（v0.4.0 的計畫）、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
 

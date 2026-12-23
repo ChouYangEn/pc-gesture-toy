@@ -87,6 +87,9 @@ def test_the_seed_and_the_model_sit_where_the_spec_puts_them(frozen):
     assert selftest.bundled_model_path(modelmod.MODEL_NAME) == frozen / "models" / modelmod.MODEL_NAME
     spec = SPEC.read_text(encoding="utf-8")
     assert '"actions.example.toml"), "config")' in spec and '(str(model), "models")' in spec
+    # 擴充組（config/packs/*.toml）整個資料夾帶進去，放在 paths.packs_dir() 找得到的地方
+    assert paths.packs_dir() == frozen / "config" / "packs"
+    assert '(str(ROOT / "config" / "packs"), "config/packs")' in spec
 
 
 # ---------------------------------------------------------------- --selftest
@@ -780,7 +783,7 @@ def test_iss_deletes_only_what_gesturetoy_writes():
     got_settings = set(re.findall(r"D \+ '\\([^']+)'", settings))
     got_local = set(re.findall(r"D \+ '\\([^']+)'", local))
     assert got_settings == {paths.CONFIG_NAME, paths.CONFIG_NAME + ".tmp", "actions.tmp", "backups", "icons",
-                            paths.GESTURES_NAME}
+                            paths.GESTURES_NAME, paths.PACKS_NAME}
     assert got_local == {"logs", "browser-profile", "models", instance.RUN_DIR}
     assert "IsOurFolder(D)" in settings and "IsOurFolder(D)" in local  # 只刪叫 GestureToy 的資料夾
     assert "'GestureToy'" in code[code.index("function IsOurFolder"):]

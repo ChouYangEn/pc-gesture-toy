@@ -206,6 +206,19 @@ async function saveFoot(page, label) {
   await settled(page, 400);
 }
 
+// ---------------------------------------------------------------- 一個虛構的擴充組（匯入用；不是任何真的程式）
+const DEMO_PACK = [
+  '[pack]', 'id = "demo"', 'name = "示範播放器"', 'menu = "demo"', 'launch = "demo.open"', 'keys_file = "settings.ini"',
+  '[pack.env_map]', 'PLAY_KEY = "demo.play"',
+  '[pack.detect]', 'window_titles = ["示範播放器"]',
+  '[pack.suggested_bindings]', '"pose.thumbs_up" = "demo.play"',
+  '[launcher]', 'items = ["demo"]',
+  '[[actions]]', 'id = "demo"', 'type = "menu"', 'label = "示範播放器"', 'items = ["demo.open", "demo.play", "demo.next"]',
+  '[[actions]]', 'id = "demo.open"', 'type = "open"', 'label = "開示範播放器"', 'path = "C:/Tools/Demo/demo.exe"',
+  '[[actions]]', 'id = "demo.play"', 'type = "hotkey"', 'label = "播放／暫停"', 'keys = ["ctrl", "alt", "p"]',
+  '[[actions]]', 'id = "demo.next"', 'type = "hotkey"', 'label = "下一首"', 'keys = ["ctrl", "alt", "right"]',
+].join('\n') + '\n';
+
 // ---------------------------------------------------------------- 一個 1×1 的 PNG（上傳圖示）
 const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
@@ -1004,6 +1017,60 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForSelector('#air-banner', { state: 'hidden' });
       ok(/很久沒看到手/.test(await toastText(page)), 'idle stop says why');
       await clearToasts(page);
+    });
+
+    await step('settings: packs: add a built-in one, import one from a file (preview first), read its keys file, bind, detect, forget', async () => {
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '擴充組');
+      await page.waitForSelector('#set-body button:has-text("加入這組")');
+      await page.click('#set-body button:has-text("加入這組")'); // 內建的只有「簡報遙控（範例）」
+      await waitToast(page, /簡報遙控（範例）：加了 6 項/);
+      let s = await settingsOf(page);
+      ok(s.launcher.includes('slides') && s.actions.some((a) => a.id === 'slides.next'), 'the built-in orb is in the file');
+      ok(!Object.values(s.bindings).some((v) => String(v).startsWith('slides')), 'adding binds no gesture');
+      // 匯入：人選一個 .toml（網頁送內容、server 驗過先預覽），按了才加
+      const [c1] = await Promise.all([page.waitForEvent('filechooser'), page.click('#set-body button:has-text("匯入擴充組")')]);
+      await c1.setFiles({ name: 'demo.toml', mimeType: 'text/plain', buffer: Buffer.from(DEMO_PACK, 'utf8') });
+      await page.waitForSelector('#set-foot button:has-text("加入這組")');
+      ok(/會新增 4/.test(await page.textContent('#set-body')), 'the preview says what it adds');
+      ok(!(await settingsOf(page)).actions.some((a) => a.id === 'demo'), 'the preview writes nothing');
+      await page.click('#set-foot button:has-text("加入這組")');
+      await waitToast(page, /示範播放器：加了 4 項/);
+      // 讀按鍵檔：網頁只送對照表裡的 key，server 只存按鍵
+      const keysBtn = '#set-body button:has-text("讀它的按鍵檔")';
+      await page.waitForSelector(keysBtn);
+      const [c2] = await Promise.all([page.waitForEvent('filechooser'), page.click(keysBtn)]);
+      await c2.setFiles({ name: 'settings.ini', mimeType: 'text/plain',
+        buffer: Buffer.from('TOKEN=not-for-gesturetoy\nPLAY_KEY=Ctrl+Shift+F1\n', 'utf8') });
+      await waitToast(page, /示範播放器：更新了 1 個快速鍵/);
+      s = await settingsOf(page);
+      const play = s.actions.find((a) => a.id === 'demo.play');
+      ok(JSON.stringify(play.keys) === '["ctrl","shift","f1"]', 'keys come from the file (' + JSON.stringify(play.keys) + ')');
+      ok(!JSON.stringify(s).includes('not-for-gesturetoy'), 'nothing but the keys was stored');
+      await page.click('#set-body button:has-text("綁上")');
+      await settled(page, 600);
+      s = await settingsOf(page);
+      ok(Object.values(s.bindings).includes('slides.next'), 'a suggested gesture got bound (' + JSON.stringify(s.bindings) + ')');
+      await page.click('#set-close');
+      await settled(page, 400);
+      // 偵測（dry-run 沒有那個視窗）：球的說明寫沒看到，「開它」那一項亮一點
+      await page.click('.o-slot[data-id="demo"] .o-orb');
+      await page.waitForSelector('.o-row.is-attention[data-id="demo.open"]', { timeout: 8000 });
+      ok(/沒看到 示範播放器 的視窗/.test(await page.textContent('.o-stack-sub')), 'the stack says the program is not running');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      // 從清單拿掉匯入的那一組：設定裡的球留著
+      await openSettings(page);
+      await link(page, '擴充組');
+      await page.waitForSelector('#set-body button:has-text("從清單拿掉")');
+      await page.click('#set-body button:has-text("從清單拿掉")');
+      await page.click('.modal button:has-text("拿掉")');
+      await waitToast(page, /拿掉了：示範播放器/);
+      ok(!(await api(page, '/api/settings/packs')).packs.some((p) => p.id === 'demo'), 'the imported pack is off the list');
+      ok((await settingsOf(page)).actions.some((a) => a.id === 'demo.play'), 'its items stay in your config');
+      await page.click('#set-close');
+      await settled(page, 300);
     });
 
     await step('camera install dialog (simulated: no camera packages)', async () => {

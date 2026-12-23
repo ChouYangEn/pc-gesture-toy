@@ -218,6 +218,7 @@ python run.py                          # 等於 python -m gesture_toy
 | 錄一個自己的手勢 | 「手勢」→「錄一個自己的手勢」：靜態姿勢或動作、取名、比 5 次（要開鏡頭）；完成後就跟內建的一樣能綁 |
 | 分享一整組、搬到另一台 | 「匯入／匯出、備份」：匯出全部（原樣，含註解）或一顆球（連同它裡面所有東西）；匯入 TOML 或 JSON，**先看差異**（新增、取代、首頁多了什麼、手勢、設定）再套用 |
 | 改壞了 | 同一頁的「備份」：每次存檔前自動備份，留最近 10 份，一鍵還原（還原前也會先備份） |
+| 一組現成的球（選配） | 「擴充組」：內建的（例如簡報遙控）或**匯入一個 .toml**（別人給的、自己寫的），先看預覽、按「加入這組」才加（你改過的不蓋）；寫法在 [docs/packs.md](docs/packs.md) |
 
 - **你的設定檔在 `%APPDATA%\GestureToy\actions.toml`**（macOS `~/Library/Application Support/GestureToy/`、Linux `~/.config/gesture-toy/`；
   `GESTURE_TOY_HOME` 或 `--config` 可以改）。旁邊是 `backups\`（備份）與 `icons\`（你上傳的圖）。
@@ -226,6 +227,10 @@ python run.py                          # 等於 python -m gesture_toy
 - 設定畫面寫回檔案時**保留你的註解與排版**（只改那一張表、那一個欄位），先寫暫存檔再換掉（不會留下半個檔案）。
   每次寫之前都用**跟讀檔同一個驗證器**檢查，有任何問題就整批不寫、把問題列給你。
 - 你同時用記事本改了檔案的話，設定畫面會說「在別的地方被改過了」並重新讀，不會蓋掉你手改的內容。
+
+### 整合別的程式（擴充組）
+
+- 另一個程式有自己的全域快速鍵？寫一個擴充組（開它＋送它的快速鍵，選配：讀它的按鍵檔、偵測它開著沒）匯入就好：[docs/packs.md](docs/packs.md)。
 
 ## 手改設定檔（進階）
 
@@ -626,6 +631,7 @@ gesture_toy/
   selftest.py        --selftest：檢查這一份程式本身（打包好的 exe 建完就跑它）
   config.py          設定檔讀取與驗證（一次列出所有錯誤）；手勢綁定只在 Config.resolve_binding 查
   settings.py        設定畫面的寫入：tomlkit 保留註解、同一個驗證器、樂觀鎖、備份、匯入匯出
+  packs.py           擴充組（內建的 config/packs、你匯入的 packs/）：讀、存、按鍵檔只讀對照表裡的 key、偵測只給畫面；「加入這組」寫檔在 settings.add_pack
   icons.py           自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
   camera_install.py  一鍵安裝鏡頭套件（固定的 pip argv、進度事件）
   actions.py         動作分派：只認 id（HTTP、手勢、快捷鍵共用）
@@ -645,14 +651,17 @@ gesture_toy/
   web/               index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                      settings.js（設定）＋practice.js（練習場、手勢盒）＋fingers.js（手指組合的選擇器，兩邊共用）＋
                      nav.js（用手操作的焦點圈、空中滑鼠的橫幅）＋lab.js（設定裡的「用手操作工具列」「實驗室」）＋
-                     perf.js（設定裡的「效能」）、icons.js（原生，沒有 build）
+                     perf.js（設定裡的「效能」）＋packs.js（設定裡的「擴充組」）＋media.js（媒體球的「正在播放」與卡片）、
+                     icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）
+config/packs/                 內建的擴充組（選配的一顆球，例如 slides.toml；設定 →「擴充組」→「加入這組」）
 tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
 tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）、perf_report.py（量哪裡花時間）
 start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
 packaging/           PyInstaller spec、瘦身規則、入口、圖示、授權清單；Inno Setup 安裝程式（gesture_toy.iss、build.ps1、smoke_test.ps1）（docs/build.md）
 .github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、包安裝程式並實際裝／升級／解除安裝、發 prerelease
-docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（安裝程式與 CI）、gestures.md（手勢目錄）、screenshots/
+docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（安裝程式與 CI）、gestures.md（手勢目錄）、
+                     packs.md（擴充組的寫法與匯入）、screenshots/
 ```
 
 ## 開發

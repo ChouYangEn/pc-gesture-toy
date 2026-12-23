@@ -50,6 +50,7 @@ python3 -m venv .venv
 | 指令一律 **argv list、`shell=False`**；不准 `os.system`／`os.popen`、不准把指令 join 成字串 | 設定檔裡的字永遠不經過 shell | `test_rules.py` |
 | **`.bat`、`.ps1` 只能 ASCII**；`.bat` 一定 CRLF、只用 `goto`（不要多行 `( )` 區塊） | cmd.exe 與 Windows PowerShell 5.1 用系統編碼讀檔 | `test_doctor.py`、`test_rules.py`、`.gitattributes` |
 | HTTP API **只能用設定檔裡的 id 執行動作**；永遠不加「執行請求內容（指令、網址、路徑）」的端點。加端點要更新 `tests/test_server.py` 的白名單並在 `docs/security.md` 寫一行 | 你正在瀏覽的網頁不能叫你的電腦做事 | `test_server.py` |
+| **擴充組只開程式、送按鍵**（`config/packs/`、docs/packs.md）：不准有操作別人網頁內容的程式（注入腳本、遠端除錯、碰網頁播放器的元素；唯一的例外是媒體控制用無障礙 API 按 YouTube 自己的「略過」）；「加入這組」只加沒有的 id、不蓋使用者改過的；內建的擴充組不寫私人產品 | 整合別的程式＝開它＋送使用者設定的快速鍵；那個程式做什麼是它的事。repo 是公開的 | `test_packs.py` |
 | 鏡頭影像只在記憶體裡：套件裡不准出現 `imwrite`／`imencode`／`VideoWriter`／`imshow` | 影像不落地、不上網、不送給網頁（網頁只拿 21 個點） | `test_rules.py` |
 | 鏡頭是選配：`import cv2`／`mediapipe` 只能在真的開鏡頭的那條路上 | 沒裝鏡頭套件其他功能照常 | `test_library_catalog.py`、`test_runtime.py` |
 | 平台相關的東西只在 `gesture_toy/platform/`；使用者資料放哪只在 `gesture_toy/paths.py` | 之後才加得了 macOS；exe 不准寫東西在自己旁邊 | `test_settings.py::test_config_dir_per_system`、`test_packaging.py::test_frozen_app_keeps_user_data_out_of_its_folder`（平台層的界線靠 review） |
@@ -115,6 +116,8 @@ issues and PRs in English are welcome.
   tokens; screenshots from dry runs); explicit UTF-8 for every text read/write; argv lists with `shell=False`, never
   `os.system`; ASCII-only `.bat`/`.ps1`, CRLF `.bat`; the HTTP API runs actions **by config id only**; camera frames never
   leave memory; `cv2`/`mediapipe` imported only on the camera path; OS code only in `gesture_toy/platform/`;
+  packs (`config/packs/`, `docs/packs.md`) only launch a program and send the user's hotkeys, never script web pages,
+  and built-in packs never name private products;
   `textContent` for anything from the config, no SPA framework, no build step.
 - **New action type**: validator in `config.py` (shared by reading and the settings UI), dispatch in `actions.py`, OS work
   behind `platform/base.py` (+ `win32.py`, `dryrun.py`), a form in `web/settings.js`, tests in `test_config.py`,

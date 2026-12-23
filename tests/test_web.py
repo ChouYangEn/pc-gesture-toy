@@ -24,9 +24,9 @@ def test_index_has_both_layouts_and_loads_layouts_before_the_core():
     assert 'id="orbs-root"' in HTML and 'id="grid-root"' in HTML
     scripts = re.findall(r'<script src="/static/([\w.]+)"', HTML)
     # defer 照順序：layout 先登記；fingers.js（手指組合的選擇器）給 settings.js、practice.js 用，要在它們前面
-    # perf.js（設定的「效能」頁）把 lab.js 的設定頁包起來：要在 lab.js 後面
+    # lab.js 用 window.GTSettingsExtra 掛設定頁；perf.js（「效能」）與 packs.js（「擴充組」）各自把前一份包起來：要在 lab.js 後面
     assert scripts == ["icons.js", "grid.js", "orbs.js", "fingers.js", "settings.js", "practice.js", "nav.js", "lab.js",
-                       "perf.js", "media.js", "app.js"]
+                       "perf.js", "packs.js", "media.js", "app.js"]
     assert all(re.search(r"<script [^>]*\bdefer\b", tag) for tag in re.findall(r"<script [^>]*>", HTML))
     assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css",
                                                                 "nav.css", "media.css"]

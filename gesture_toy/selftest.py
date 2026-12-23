@@ -195,6 +195,7 @@ def check_config(r: Report):
         r.add(FAIL, f"The bundled example config has {len(exc.problems)} problem(s):",
               *[f"  - {p}" for p in exc.problems[:12]])
         return None
+    check_packs(r)
     try:
         cfg = configmod.load(None)
     except configmod.ConfigError as exc:
@@ -206,6 +207,24 @@ def check_config(r: Report):
     where = paths.display(cfg.source) if cfg.source else "?"
     r.add(OK, f"Config loads: {where} ({n} actions, {len(cfg.bindings)} gestures bound)")
     return cfg
+
+
+def check_packs(r: Report) -> None:
+    """擴充組（config/packs/*.toml，spec 帶進 exe）：每一個都要讀得起來（設定那一段過同一個驗證器）。"""
+    from . import packs as packmod
+
+    folder = paths.packs_dir()
+    files = sorted(folder.glob("*.toml")) if folder.is_dir() else []
+    bad = []
+    for f in files:
+        try:
+            packmod.parse(f.read_text(encoding="utf-8-sig"), source=f, expect_id=f.stem)
+        except (OSError, UnicodeDecodeError, packmod.PackError) as exc:
+            bad.append(f"  - {f.name}: {exc}")
+    if bad:
+        r.add(FAIL, f"{len(bad)} bundled pack(s) do not load:", *bad)
+    else:
+        r.add(INFO, f"Packs: {len(files)} ({', '.join(f.stem for f in files) or 'none'})")
 
 
 def _free_port() -> int:
