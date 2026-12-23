@@ -52,7 +52,7 @@ label = "複製"
 icon = "copy"
 color = "#a3e635"
 category = "編輯"
-hint = "Ctrl+C：複製選取的東西"
+hint = "複製選取的東西"
 keys = ["ctrl", "c"]
 
 [[actions]]
@@ -62,7 +62,7 @@ label = "貼上"
 icon = "paste"
 color = "#a3e635"
 category = "編輯"
-hint = "Ctrl+V：貼上剪貼簿裡的東西（貼錯了用「復原」）"
+hint = "貼上剪貼簿裡的東西（貼錯了用「復原」）"
 keys = ["ctrl", "v"]
 
 [[actions]]
@@ -72,7 +72,7 @@ label = "復原"
 icon = "undo"
 color = "#a3e635"
 category = "編輯"
-hint = "Ctrl+Z：回到上一步"
+hint = "回到上一步"
 keys = ["ctrl", "z"]
 
 [[actions]]
@@ -82,7 +82,7 @@ label = "重做"
 icon = "redo"
 color = "#a3e635"
 category = "編輯"
-hint = "Ctrl+Y：把剛剛復原的做回來（有些程式是 Ctrl+Shift+Z）"
+hint = "把剛剛復原的做回來（有些程式是 Ctrl+Shift+Z）"
 keys = ["ctrl", "y"]
 
 [[actions]]
@@ -92,7 +92,7 @@ label = "全選"
 icon = "select-all"
 color = "#a3e635"
 category = "編輯"
-hint = "Ctrl+A：選取全部"
+hint = "選取全部"
 keys = ["ctrl", "a"]
 
 [[actions]]
@@ -102,7 +102,7 @@ label = "剪下"
 icon = "scissors"
 color = "#f87171"
 category = "編輯"
-hint = "Ctrl+X：剪下選取的東西（沒貼上之前，用「復原」拿回來）；從啟動器按要再按一次確認"
+hint = "剪下選取的東西（沒貼上之前用「復原」拿回來）；從啟動器按要再按一次確認"
 keys = ["ctrl", "x"]
 
 [[actions]]
@@ -112,5 +112,5 @@ label = "存檔"
 icon = "save"
 color = "#a3e635"
 category = "編輯"
-hint = "Ctrl+S：存檔（第一次存會問存在哪裡）"
+hint = "存檔（第一次存會問存在哪裡）"
 keys = ["ctrl", "s"]

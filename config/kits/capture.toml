@@ -48,7 +48,7 @@ label = "截一塊"
 icon = "scissors"
 color = "#38bdf8"
 category = "截圖"
-hint = "Win+Shift+S：拉一個範圍（也可以選視窗、全螢幕），截好的在剪貼簿"
+hint = "拉一個範圍（也可以選視窗、全螢幕），截好的在剪貼簿"
 keys = ["win", "shift", "s"]
 
 [[actions]]
@@ -58,7 +58,7 @@ label = "整個螢幕到剪貼簿"
 icon = "capture-screen"
 color = "#38bdf8"
 category = "截圖"
-hint = "PrtScn：整個螢幕複製起來，到別的地方 Ctrl+V 貼上"
+hint = "整個螢幕複製起來，到別的地方貼上"
 keys = ["printscreen"]
 
 [[actions]]
@@ -68,17 +68,17 @@ label = "整個螢幕存成檔案"
 icon = "image"
 color = "#38bdf8"
 category = "截圖"
-hint = "Win+PrtScn：存到「圖片」裡的「螢幕擷取畫面」資料夾（螢幕會暗一下）"
+hint = "存到「圖片」裡的「螢幕擷取畫面」（螢幕會暗一下）"
 keys = ["win", "printscreen"]
 
 [[actions]]
 id = "kit.capture.window"
 type = "hotkey"
-label = "目前的視窗到剪貼簿"
+label = "這個視窗到剪貼簿"
 icon = "capture-window"
 color = "#38bdf8"
 category = "截圖"
-hint = "Alt+PrtScn：只截你原本在用的那一個視窗"
+hint = "只截你原本在用的那一個視窗"
 keys = ["alt", "printscreen"]
 
 [[actions]]
@@ -98,7 +98,7 @@ label = "開始／停止錄影"
 icon = "video"
 color = "#f87171"
 category = "截圖"
-hint = "Win+Alt+R（Xbox Game Bar）：錄目前的視窗；要 Game Bar 開著，桌面與檔案總管錄不了，檔案很大"
+hint = "Xbox Game Bar 錄目前的視窗；要 Game Bar 開著，桌面與檔案總管錄不了，檔案很大"
 keys = ["win", "alt", "r"]
 
 [[actions]]
@@ -108,7 +108,7 @@ label = "錄下剛剛 30 秒"
 icon = "clock"
 color = "#38bdf8"
 category = "截圖"
-hint = "Win+Alt+G（Xbox Game Bar）：要先在 Game Bar 的設定打開「背景錄製」"
+hint = "Xbox Game Bar：要先在它的設定打開「背景錄製」"
 keys = ["win", "alt", "g"]
 
 [[actions]]
@@ -118,5 +118,5 @@ label = "打開 Game Bar"
 icon = "game"
 color = "#38bdf8"
 category = "截圖"
-hint = "Win+G：錄影、截圖、音量的小工具（公司電腦可能被關掉）"
+hint = "錄影、截圖、音量的小工具（公司電腦可能被關掉）"
 keys = ["win", "g"]

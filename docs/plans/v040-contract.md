@@ -178,7 +178,7 @@ CLAUDE.md 的規矩全部照舊，另外：
 
 - 保留的 id 前綴：`ui.`、`media.`，v0.4.0 加 `kit.`（P5）、`sound.`（P7）、`mouse.`（P6）。自己的動作不能用。
 - `[kits]` 指到不存在的組、不存在的項目**不是錯誤**（升級時內建的檔少一項、改名照樣讀得進來；那一行提示是 P5 的）。`[kits.item.*]` 只能改
-  `label`、`icon`、`color`、`hint`、`after_run`、`confirm`；各組自己的選項在 `kits.KIT_OPTIONS`（現在：`browser.any_app`、`media.thumbnail`）。
+  `label`、`icon`、`color`、`hint`、`after_run`、`confirm`；各組自己的選項在 `kits.KIT_OPTIONS`（現在：`browser.any_app`、`media.thumbnail`、`slides.any_app`（P6））。
 - `[air_mouse]` 的新鍵（`click`、`buttons`、`middle_click`、`more_hold`、`sticky_keys`、`zoom`、`speed`、`anchor`…）、`[navigation] select`、
   `[gestures] arm_pose`：**沒有先放**——各自只有一包會改那一節（P2、P1、之後），自己加就不會撞。
 - 匯入：`settings.parse_pack` 認 `config.TOP_LEVEL`（含新的六節）；`[kits]` 的匯入怎麼合是 P5 的（`set_section` 不收它）。
@@ -238,7 +238,7 @@ CLAUDE.md 的規矩全部照舊，另外：
 | **P3 光圈與系統** | `system.py`、`platform/overlay.py`、`platform/win32.py`、`shell/webview.py`、`shell/edge.py`；`tests/test_system.py`（新）、`tests/test_win32.py`、`tests/test_shell.py` |
 | **P4 指示、暫停、那條光** | `web/orbs.js`、`web/orbs.css`、`web/nav.js`、`web/nav.css`、`web/app.css`、`web/grid.js`；config.py 的 `_launcher_opts` 的 `open_at`、`idle_collapse`；`tests/test_sidebar.py` |
 | **P5 工具組的機制** | `kits.py`、`actions.py`、`packs.py`、`config/kits/`（機制；每一組的檔見 P6、P7）、`config/actions.example.toml`、`web/kits.js`、`web/kits.css`；config.py 的 `_kits`、`BUILTIN_ACTIONS` 的表；`tests/test_kits.py`（新）、`tests/test_actions.py`、`tests/test_packs.py` |
-| **P6 四組用鍵的工具** | `config/kits/browser.toml`、`windows.toml`、`capture.toml`、`edit.toml`、`slides.toml`（＋拿掉 `config/packs/slides.toml`） |
+| **P6 四組用鍵的工具** | `config/kits/browser.toml`、`windows.toml`、`capture.toml`、`edit.toml`、`slides.toml`（＋拿掉 `config/packs/slides.toml`：還沒，見 docs/kits.md「簡報」）、`kitsend.py`（送鍵的路：讓開、還焦點、側鍵）；config.py 的 `MOUSE_ACTIONS`（內建的 `mouse.*`）；`tests/test_kit_contents.py`（新） |
 | **P7 媒體與聲音** | `media/`、`platform/media_smtc.py`、`platform/appwindows.py`、`platform/uia.py`、`platform/audio.py`、`web/media.js`、`web/media.css`、`config/kits/media.toml`、`sound.toml`；config.py 的 `_media`；`tests/test_media*.py` |
 | **P8 新增工具的精靈** | `web/wizard.js`、`web/wizard.css`、`gestures/registry.py`；`tests/test_recommend.py`（新） |
 | **P9 我的東西** | `myfiles.py`、`web/myfiles.js`、`web/myfiles.css`、`packaging/gesture_toy.iss`（之後要改的話）；`tests/test_myfiles.py`（新） |

@@ -55,7 +55,7 @@ label = "從頭放映"
 icon = "play"
 color = "#22d3ee"
 category = "簡報"
-hint = "F5（PowerPoint、LibreOffice、WPS）；在瀏覽器裡 F5 是重新整理，Google 簡報要用它自己的「投影播放」"
+hint = "從第一張開始放（PowerPoint、LibreOffice、WPS）"
 keys = ["f5"]
 
 [[actions]]
@@ -65,7 +65,7 @@ label = "下一張"
 icon = "next"
 color = "#22d3ee"
 category = "簡報"
-hint = "PageDown：下一張（或下一個動畫），跟簡報筆送的鍵一樣"
+hint = "下一張（或下一個動畫），跟簡報筆送的鍵一樣"
 keys = ["pagedown"]
 
 [[actions]]
@@ -75,7 +75,7 @@ label = "上一張"
 icon = "prev"
 color = "#22d3ee"
 category = "簡報"
-hint = "PageUp：上一張"
+hint = "上一張"
 keys = ["pageup"]
 
 [[actions]]
@@ -85,7 +85,7 @@ label = "黑畫面"
 icon = "moon"
 color = "#94a3b8"
 category = "簡報"
-hint = "B：畫面先變黑（大家看你），再按一次回來"
+hint = "畫面先變黑（大家看你），再按一次回來"
 keys = ["b"]
 
 [[actions]]
@@ -95,7 +95,7 @@ label = "結束放映"
 icon = "stop"
 color = "#94a3b8"
 category = "簡報"
-hint = "Esc：回到編輯的畫面"
+hint = "回到編輯的畫面"
 keys = ["esc"]
 
 [[actions]]
@@ -105,7 +105,7 @@ label = "從這一張放映"
 icon = "play-pause"
 color = "#22d3ee"
 category = "簡報"
-hint = "Shift+F5（PowerPoint、LibreOffice）：從現在選到的這一張開始放"
+hint = "從現在選到的這一張開始放（PowerPoint、LibreOffice）"
 keys = ["shift", "f5"]
 
 [[actions]]
@@ -115,5 +115,5 @@ label = "白畫面"
 icon = "sun"
 color = "#94a3b8"
 category = "簡報"
-hint = "W：畫面先變白，再按一次回來"
+hint = "畫面先變白，再按一次回來"
 keys = ["w"]
