@@ -184,10 +184,13 @@ window.GTNum = function (v) {
   function camSupported() { const st = S.state || {}; return !!(st.camera_supported || st.fake_camera); }
 
   function setCamera(c) {
+    // P13（[camera] retry）：「關＋原因」是在等安靜的重試；直接變成偵測中＝自己接上了（視訊會議結束、睡眠回來），說一聲
+    const back = S.camera.state === 'off' && !!S.camera.message && c.state === 'watching';
     S.camera = c;
     document.body.dataset.cam = ['off', 'error', 'unavailable'].includes(c.state) ? 'off' : 'on';
     if (!camOn()) { S.points = null; }
     if (c.state === 'error' && c.message) toast('err', '鏡頭：' + c.message);
+    if (back) toast('ok', '鏡頭開好了');
     renderStatus();
   }
 
@@ -226,7 +229,7 @@ window.GTNum = function (v) {
       label = '已武裝 ' + left.toFixed(1) + 's';
     }
     let sub = '';
-    if (vs === 'off') sub = '滑鼠鍵盤照樣能用';
+    if (vs === 'off') sub = S.camera.message || '滑鼠鍵盤照樣能用'; // 有原因＝開不到、在等重試（P13）
     else if (vs === 'unavailable') sub = ((S.state || {}).camera_install || {}).available ? '還沒安裝 · 按 C 一鍵安裝' : '不能用 · 按 C 看原因';
     else if (vs === 'watching') sub = S.points ? (poseNow() ? '看到：' + poseNow() : '張開手掌停住') : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';

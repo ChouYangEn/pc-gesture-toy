@@ -223,9 +223,9 @@ class CameraSettings:
     model_path: str = ""
     min_detection_confidence: float = 0.6
     min_tracking_confidence: float = 0.5
-    # v0.4.0（P13；P0 讀進來、還沒有作用）
-    num_hands: int = 2   # 1｜2：最多看幾隻手（一隻手比較省、雙手手勢就不會有）
-    retry: bool = True   # 開不到（被別的程式用著、睡眠回來）每 30 秒安靜地再試（4.5）
+    # v0.4.0（P13；gestures/camera.py）
+    num_hands: int = 2   # 1｜2：最多看幾隻手（一隻手比較省、雙手手勢就不會有；camera.hands_wanted）
+    retry: bool = True   # 開不到、出錯（被別的程式用著、睡眠回來）：關＋原因、每 30 秒安靜地再試（4.5、A11）
 
 
 @dataclass(frozen=True)
@@ -316,7 +316,8 @@ class Config:
                 }
                 for g, aid in self.bindings.items()
             ],
-            "camera": {"enabled": self.camera.enabled, "preview": self.camera.preview},
+            # num_hands（P13）：只看一隻手時，設定與練習場說哪些雙手手勢不能用
+            "camera": {"enabled": self.camera.enabled, "preview": self.camera.preview, "num_hands": self.camera.num_hands},
             "gestures": {
                 "arm_hold": self.detector.arm_hold,
                 "arm_window": self.detector.arm_window,
