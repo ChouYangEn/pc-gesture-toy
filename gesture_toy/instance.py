@@ -1,6 +1,6 @@
 """一份在跑的 GestureToy，以及 ``--stop``：安裝程式升級、解除安裝之前，請在跑的那一份自己結束。
 
-照擁有者另外兩個專案（KaraStrum、MuSheefacT）安裝程式的做法：安裝與解除安裝前先執行程式自己的
+安裝程式的常見做法：安裝與解除安裝前先執行程式自己的
 ``--stop``（``GestureToy.exe --stop``，packaging/gesture_toy.iss），而不是讓安裝程式去猜要關哪個行程。
 
 - **跑起來時**（:func:`announce`）：平台層建一個具名的「請結束」訊號（Windows：``Local\\GestureToy-stop-<雜湊>``，
