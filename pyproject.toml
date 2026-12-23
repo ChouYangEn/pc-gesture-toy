@@ -1,6 +1,6 @@
 [project]
 name = "gesture-toy"
-version = "0.2.0"
+version = "0.3.0"
 description = "A Windows life launcher with a local web UI, data-driven actions and optional webcam hand gestures."
 readme = "README.md"
 license = "Apache-2.0"

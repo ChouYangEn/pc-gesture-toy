@@ -1,16 +1,23 @@
 @echo off
-rem Build GestureToy.exe on this Windows machine: double-click tools\build-exe.bat
+rem Build GestureToy on this Windows machine: double-click tools\build-installer.bat
 rem
-rem   Output:  dist\GestureToy\GestureToy.exe     one folder: keep the _internal folder next to the exe
-rem            dist\GestureToy-windows-x64.zip    the same folder zipped, to copy to another PC
+rem   Output:  dist\GestureToy-Setup-VERSION.exe          the installer: give this to people
+rem            dist\GestureToy-Setup-VERSION.exe.sha256   its SHA-256
+rem            dist\GestureToy\                             the app folder the installer is made from
 rem
-rem The same steps as CI (.github\workflows\windows.yml). Details: docs\build.md
+rem The same steps as CI (.github\workflows\windows.yml), in the style of the KaraStrum and MuSheefacT
+rem installers. Details: docs\build.md
 rem   1. Python 3.12 (CI uses it; 3.11 to 3.14 also work)
 rem   2. a build venv .venv-build in the repo folder (not .venv: that one belongs to start.bat)
 rem   3. pip install every requirements*.txt plus packaging\requirements-build.txt (pinned PyInstaller)
-rem   4. PyInstaller with packaging\gesture_toy.spec (downloads the hand model once, checks its SHA-256)
-rem   5. GestureToy.exe --selftest must pass, then the folder is zipped
+rem   4. Inno Setup: an installed ISCC.exe, or the pinned Inno Setup 6.7.4 that packaging\build.ps1
+rem      downloads (SHA-256 and signature checked) and runs from build\installer\tools
+rem   5. PyInstaller with packaging\gesture_toy.spec (downloads the hand model once, checks its SHA-256)
+rem   6. GestureToy.exe --selftest must pass
+rem   7. packaging\build.ps1 compiles packaging\gesture_toy.iss into the installer and writes its .sha256
 rem Nothing is installed system-wide and no admin rights are needed.
+rem Try the installer without touching your real Start menu or settings:
+rem   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1
 rem
 rem Lines start with [OK] fine, [!!] works but read this, [XX] must be fixed, [..] working.
 rem Keep this file ASCII with CRLF line endings, and only goto (no multi-line ( ) blocks): see start.bat.
@@ -19,8 +26,8 @@ cd /d "%~dp0.."
 title GestureToy build
 
 echo.
-echo  GestureToy - build GestureToy.exe
-echo  ---------------------------------
+echo  GestureToy - build the installer
+echo  --------------------------------
 
 rem ---------------------------------------------------------------- Python 3.12 first
 set "PY="
@@ -37,7 +44,7 @@ goto :python_done
 :no_python
 echo [XX] Python 3.11 to 3.14 was not found. Python 3.12 is best: CI builds with it.
 echo      Fix: winget install -e --id Python.Python.3.12 --scope user
-echo      Then close this window and run tools\build-exe.bat again.
+echo      Then close this window and run tools\build-installer.bat again.
 goto :fail
 :python_done
 
@@ -64,7 +71,7 @@ echo [OK] .venv-build created
 goto :venv_done
 :venv_failed
 echo [XX] Could not create .venv-build with %PY%.
-echo      Fix: delete the .venv-build folder and run tools\build-exe.bat again.
+echo      Fix: delete the .venv-build folder and run tools\build-installer.bat again.
 goto :fail
 :venv_done
 
@@ -78,9 +85,15 @@ echo [OK] Packages installed
 goto :pip_done
 :pip_failed
 echo [XX] pip install failed. Read the pip messages above.
-echo      Fix: check your internet connection or proxy, then run tools\build-exe.bat again.
+echo      Fix: check your internet connection or proxy, then run tools\build-installer.bat again.
 goto :fail
 :pip_done
+
+rem ---------------------------------------------------------------- Inno Setup
+rem build.ps1 -FindIscc prints [OK] with the path of ISCC.exe, or [!!] with what happens instead
+rem (the pinned portable Inno Setup is downloaded at step 7) and how to install it yourself.
+set "PS=powershell -NoProfile -ExecutionPolicy Bypass -File"
+%PS% packaging\build.ps1 -FindIscc
 
 rem ---------------------------------------------------------------- build
 echo [..] Building with PyInstaller. This takes a few minutes ...
@@ -115,22 +128,21 @@ echo [XX] GestureToy.exe --selftest failed (exit code %RC%). Read the [XX] lines
 goto :fail
 :selftest_done
 
-rem ---------------------------------------------------------------- zip
-echo [..] Zipping dist\GestureToy ...
-"%BPY%" packaging\ci_report.py bundle dist\GestureToy dist\GestureToy-windows-x64.zip
-if errorlevel 1 goto :zip_failed
-echo [OK] dist\GestureToy-windows-x64.zip
-goto :zip_done
-:zip_failed
-echo [XX] Could not zip dist\GestureToy.
+rem ---------------------------------------------------------------- installer
+echo [..] Building the installer with Inno Setup ...
+%PS% packaging\build.ps1 -AppDir dist\GestureToy -OutDir dist
+if errorlevel 1 goto :installer_failed
+goto :installer_done
+:installer_failed
+echo [XX] The installer was not built. Read the [XX] line above.
 goto :fail
-:zip_done
+:installer_done
 
 echo.
 echo Done.
-echo   Run it:    dist\GestureToy\GestureToy.exe
-echo   Share it:  dist\GestureToy-windows-x64.zip  - unzip it and keep _internal next to the exe
-echo   Settings live in %%APPDATA%%\GestureToy, logs and caches in %%LOCALAPPDATA%%\GestureToy, never next to the exe.
+echo   Give people:  dist\GestureToy-Setup-*.exe  - it installs into %%LOCALAPPDATA%%\Programs\GestureToy
+echo   Try it first: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1
+echo   Settings live in %%APPDATA%%\GestureToy, logs in %%LOCALAPPDATA%%\GestureToy, never in the program folder.
 pause
 goto :end
 
@@ -149,7 +161,7 @@ goto :eof
 
 :fail
 echo.
-echo The build did not finish. Read the [XX] lines above, fix them, then run tools\build-exe.bat again.
+echo The build did not finish. Read the [XX] lines above, fix them, then run tools\build-installer.bat again.
 pause
 endlocal
 exit /b 1

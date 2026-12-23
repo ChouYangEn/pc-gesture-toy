@@ -2,10 +2,13 @@
 
 - exe 的使用者資料一定不在 exe 旁邊（``gesture_toy/paths.py``：設定在 %APPDATA%、狀態在 %LOCALAPPDATA%）。
 - ``--selftest``：exe 建好之後的自我檢查（CI 靠它判斷 exe 能不能用）。
-- ``packaging/``：spec、exe 的入口 launcher.py、圖示、釘死版本的 requirements-build.txt、授權清單、CI 用的 ci_report.py。
-- ``tools/build-exe.bat``、``.github/workflows/windows.yml``：靜態檢查（ASCII、CRLF、goto、版本一致）。
+- ``packaging/``：spec、exe 的入口 launcher.py、圖示、釘死版本的 requirements-build.txt、授權清單、瘦身規則、
+  CI 用的 ci_report.py、安裝程式（gesture_toy.iss、build.ps1、smoke_test.ps1）。
+- ``tools/build-installer.bat``、``.github/workflows/windows.yml``：靜態檢查（ASCII、CRLF、goto、版本與檔名一致）。
 
-真的建 exe、真的跑 exe 只在 Windows CI 或 tools\\build-exe.bat；這裡驗邏輯與規矩，不連網、不開鏡頭。
+真的建 exe、包安裝程式、真的裝只在 Windows CI 或 tools\\build-installer.bat；這裡驗邏輯與規矩，不連網、不開鏡頭。
+Inno Setup 在 Linux 上跑不起來，所以 .iss 用讀的驗：AppId 不准變、版本只從一個地方來、檔名跟 CI 上傳的一樣、
+[Code] 只呼叫有定義的函式、要刪的資料夾名稱跟程式真的寫的一樣。
 """
 
 from __future__ import annotations
@@ -30,9 +33,17 @@ from gesture_toy.gestures import model as modelmod
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING = ROOT / "packaging"
 SPEC = PACKAGING / "gesture_toy.spec"
-BUILD_BAT = ROOT / "tools" / "build-exe.bat"
+BUILD_BAT = ROOT / "tools" / "build-installer.bat"
 WORKFLOW = ROOT / ".github" / "workflows" / "windows.yml"
+ISS = PACKAGING / "gesture_toy.iss"
+BUILD_PS1 = PACKAGING / "build.ps1"
+SMOKE_PS1 = PACKAGING / "smoke_test.ps1"
 CI_PYTHON = "3.12"  # CI 與 exe 用的 Python（docs/build.md「Python 版本」）
+# 安裝程式的 AppId：Windows 靠它認出已經裝了 GestureToy（就地升級、解除安裝）。**永遠不准改**。
+APP_ID = "C868061E-5726-4985-B589-44AC90215323"
+# 跟 KaraStrum、MuSheefacT 一樣的固定版本（packaging/build.ps1 下載後核對）
+INNO_SHA = "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+ISL_SHA = "ab22b0ebf82969d1c9a7208e0e9f60e5119c0c95b9dacc00eb8e5582c7d3c604"
 
 
 def _load(path: Path, name: str):
@@ -235,7 +246,7 @@ def test_build_requirements_are_pinned():
     assert all("==" in p for p in pins), pins
 
 
-# ---------------------------------------------------------------- tools/build-exe.bat：跟 start.bat 一樣的規矩
+# ---------------------------------------------------------------- tools/build-installer.bat：跟 start.bat 一樣的規矩
 
 def _bat_lines() -> list[str]:
     return BUILD_BAT.read_bytes().decode("ascii").split("\r\n")
@@ -252,13 +263,13 @@ def test_build_bat_is_ascii_crlf_and_goto_only():
         s = ln.strip()
         if not s or s.lower().startswith("rem"):
             continue
-        assert not s.endswith("("), f"build-exe.bat:{n} 多行 ( ) 區塊"
+        assert not s.endswith("("), f"build-installer.bat:{n} 多行 ( ) 區塊"
         used |= {m.lower() for m in re.findall(r"\bgoto\s+:?([\w-]+)", s, re.I)}
         used |= {m.lower() for m in re.findall(r"\bcall\s+:([\w-]+)", s, re.I)}
         m = re.match(r"(?i)(?:if .*? )?echo[ .](.*)$", s)
         if m:
             bare = re.sub(r'"[^"]*"', "", m.group(1)).replace("^", "")
-            assert not re.search(r"[&|<>]", bare), f"build-exe.bat:{n} echo 裡有沒跳脫的特殊字元：{s}"
+            assert not re.search(r"[&|<>]", bare), f"build-installer.bat:{n} echo 裡有沒跳脫的特殊字元：{s}"
     used.discard("eof")
     assert used <= labels, used - labels
 
@@ -267,15 +278,20 @@ def test_build_bat_does_what_ci_does():
     text = BUILD_BAT.read_bytes().decode("ascii")
     assert f"call :try_python py -{CI_PYTHON}" in text.split("call :try_python py -3.11")[0]  # 3.12 先找
     for want in (r"packaging\gesture_toy.spec", r"packaging\requirements-build.txt", "requirements*.txt",
-                 "--selftest", 'start "" /wait', r"dist\GestureToy-windows-x64.zip", ".venv-build"):
+                 "--selftest", 'start "" /wait', ".venv-build", r"packaging\build.ps1 -FindIscc",
+                 r"packaging\build.ps1 -AppDir dist\GestureToy -OutDir dist", r"packaging\smoke_test.ps1",
+                 "powershell -NoProfile -ExecutionPolicy Bypass -File"):
         assert want in text, want
+    # 先自我檢查、再包安裝程式；沒有可攜 zip（參考專案也沒有）
+    assert text.index("--selftest") < text.index(r"packaging\build.ps1 -AppDir")
+    assert ".zip" not in text and not (ROOT / "tools" / "build-exe.bat").exists()
     fail = text[text.index("\r\n:fail\r\n"):]
     assert "pause" in fail.split(":end")[0]  # 出錯一定 pause，視窗才不會一閃就不見
 
 
 # ---------------------------------------------------------------- .github/workflows/windows.yml
 
-def test_workflow_runs_tests_start_bat_and_the_exe_on_windows():
+def test_workflow_runs_tests_start_bat_the_exe_and_the_installer_on_windows():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "runs-on: windows-latest" in text
     assert f'python-version: "{CI_PYTHON}"' in text
@@ -283,21 +299,31 @@ def test_workflow_runs_tests_start_bat_and_the_exe_on_windows():
     assert 'cmd /d /c "start.bat check < nul"' in text  # stdin 接 nul：pause 不會卡住
     assert 'GESTURE_TOY_NONINTERACTIVE: "1"' in text  # start.bat 不問、不 pause
     assert "packaging/gesture_toy.spec" in text and "--selftest" in text
-    assert "GestureToy-windows-x64.zip" in text and "archive: false" in text
+    # 安裝程式：跟本機同一支 build.ps1（Windows PowerShell 5.1）、固定版本的 Inno Setup；再用 smoke_test.ps1 真的裝一次
+    assert r"powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build.ps1 -PinnedInno" in text
+    assert r"-File packaging\smoke_test.ps1" in text and "-WithShortcuts" in text and "-Report reports\\smoke.txt" in text
+    assert '"setup=$setup" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT' in text
+    assert "path: ${{ steps.installer.outputs.setup }}" in text and "archive: false" in text
+    assert "GestureToy-windows-x64.zip" not in text  # 沒有可攜 zip（參考專案也沒有）
+    assert text.index("id: selftest") < text.index("id: installer") < text.index("id: smoke")
     assert "PYTHONUTF8" not in text.split("# 刻意不設 PYTHONUTF8")[-1]  # 要讓漏寫 encoding= 的地方在 cp1252 上炸
     assert re.search(r"^\s+if: !", text, re.M) is None, "YAML 的 ! 是 tag：要寫成 ${{ !cancelled() }}"
 
 
+def _verdict_env() -> dict[str, str]:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    block = text[text.index("- name: Verdict"):text.index("run: python packaging/ci_report.py verdict")]
+    return dict(re.findall(r"^\s+((?:OUTCOME|SUMMARY)_\w+): (.+)$", block, re.M))
+
+
 def test_workflow_verdict_reads_every_area():
-    yaml = pytest.importorskip("yaml")
-    wf = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    steps = wf["jobs"]["windows"]["steps"]
-    ids = {s["id"] for s in steps if "id" in s}
-    verdict = next(s for s in steps if s["name"] == "Verdict")
-    referenced = set(re.findall(r"steps\.(\w+)\.", " ".join(verdict["env"].values())))
+    text = WORKFLOW.read_text(encoding="utf-8")
+    ids = set(re.findall(r"^\s+id: (\w+)$", text, re.M))
+    env = _verdict_env()
+    referenced = set(re.findall(r"steps\.(\w+)\.", " ".join(env.values())))
     assert referenced <= ids, referenced - ids
     ci_report = _load(PACKAGING / "ci_report.py", "ci_report_for_yaml")
-    assert {f"OUTCOME_{k}" for k, _ in ci_report.AREAS} <= set(verdict["env"])
+    assert {f"OUTCOME_{k}" for k, _ in ci_report.AREAS} == {k for k in env if k.startswith("OUTCOME_")}
 
 
 def test_docs_name_the_same_python_version():
@@ -346,16 +372,25 @@ def test_text_reports_turn_xx_and_warnings_into_annotations(ci, tmp_path, capsys
     assert ci.outputs()["failures"] == "1"
 
 
-def test_bundle_zips_the_folder_with_its_name_on_top(ci, tmp_path):
+def test_installer_report_measures_the_app_and_the_setup(ci, tmp_path, capsys):
     folder = tmp_path / "dist" / "GestureToy"
     (folder / "_internal").mkdir(parents=True)
     (folder / "GestureToy.exe").write_bytes(b"MZ")
     (folder / "_internal" / "x.dll").write_bytes(b"\0" * 1000)
-    zpath = tmp_path / "dist" / "GestureToy-windows-x64.zip"
-    assert ci.bundle(folder, zpath) == 0
-    names = set(zipfile.ZipFile(zpath).namelist())
-    assert {"GestureToy/GestureToy.exe", "GestureToy/_internal/x.dll"} <= names
-    assert ci.bundle(tmp_path / "nothing", zpath) == 1
+    setup = tmp_path / "dist" / "GestureToy-Setup-9.9.9.exe"
+    setup.write_bytes(b"MZ" * 100)
+    pruned = tmp_path / "pruned.txt"
+    pruned.write_text("3 files, 1.0 MB left out (packaging/prune.py)\n", encoding="utf-8")
+    assert ci.installer(folder, setup, pruned) == 0
+    out = ci.outputs()
+    assert out["summary"] == "app 0 MB in 2 files, GestureToy-Setup-9.9.9.exe 0 MB" and out["files"] == "2"
+    assert out["sha256"] == hashlib.sha256(setup.read_bytes()).hexdigest()
+    summary_md = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "3 files, 1.0 MB left out" in summary_md and "`x.dll`" in summary_md
+    assert "::notice title=installer::app 0 MB in 2 files" in capsys.readouterr().out
+    setup.unlink()
+    assert ci.installer(folder, setup) == 1  # 沒建出安裝檔＝失敗
+    assert ci.installer(tmp_path / "nothing", setup) == 1
 
 
 def test_new_files_next_to_the_exe_fail_the_check(ci, tmp_path, capsys):
@@ -371,18 +406,10 @@ def test_new_files_next_to_the_exe_fail_the_check(ci, tmp_path, capsys):
     assert "GestureToy/_internal/var/logs/gesture-toy.log next to itself" in capsys.readouterr().out
 
 
-def test_userdata_lists_where_the_exe_wrote(ci, tmp_path, capsys):
-    cfg = tmp_path / "appdata" / "GestureToy"
-    cfg.mkdir(parents=True)
-    (cfg / "actions.toml").write_text("", encoding="utf-8")
-    assert ci.userdata([cfg, tmp_path / "localappdata" / "GestureToy"], "user data") == 0
-    assert "appdata/GestureToy/actions.toml" in capsys.readouterr().out
-
-
 def test_verdict_is_green_only_when_every_area_succeeded(ci, capsys):
     ok = {f"OUTCOME_{k}": "success" for k, _ in ci.AREAS}
     assert ci.verdict(ok) == 0
-    assert ci.verdict({**ok, "OUTCOME_LIVE": "skipped"}) == 1  # 被跳過＝沒驗到
+    assert ci.verdict({**ok, "OUTCOME_SMOKE": "skipped"}) == 1  # 被跳過＝沒驗到
     assert ci.verdict({**ok, "OUTCOME_TESTS": "failure", "SUMMARY_TESTS": "3 failed"}) == 1
     out = capsys.readouterr().out
     assert "::error title=verdict::pytest on Windows: failure - 3 failed" in out
@@ -495,23 +522,25 @@ def test_version_lives_in_pyproject_and_matches_the_package(ci):
 
 def test_release_notes_template_covers_what_a_downloader_needs():
     text = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
-    for want in ("{version}", "預覽版", "GestureToy-windows-x64.zip", "GestureToy.exe", "SmartScreen",
-                 "其他資訊", "仍要執行", "%APPDATA%\\GestureToy", "%LOCALAPPDATA%\\GestureToy", "webcam",
-                 "THIRD-PARTY-LICENSES.txt"):
+    for want in ("{version}", "預覽版", "GestureToy-Setup-{version}.exe", "SmartScreen", "其他資訊", "仍要執行",
+                 "開始", "%LOCALAPPDATA%\\Programs\\GestureToy", "%APPDATA%\\GestureToy", "%LOCALAPPDATA%\\GestureToy",
+                 "解除安裝", "webcam", "THIRD-PARTY-LICENSES.txt", ".sha256"):
         assert want in text, want
+    assert "_internal" not in text and ".zip" not in text  # 使用者不用知道 _internal；沒有 zip 了
 
 
-def test_release_notes_get_the_version_and_the_zip_hash(ci, tmp_path):
-    zpath = tmp_path / "GestureToy-windows-x64.zip"
-    zpath.write_bytes(b"PK\x05\x06" + b"\0" * 18)
+def test_release_notes_get_the_version_and_the_setup_hash(ci, tmp_path):
+    setup = tmp_path / "GestureToy-Setup-9.9.9.exe"
+    setup.write_bytes(b"MZ" + b"\0" * 18)
     out = tmp_path / "notes.md"
     env = {"GITHUB_SHA": "0123456789abcdef", "GITHUB_RUN_ID": "7", "GITHUB_REPOSITORY": "owner/repo"}
-    assert ci.notes(PACKAGING / "release-notes.md", zpath, out, "9.9.9", env) == 0
+    assert ci.notes(PACKAGING / "release-notes.md", setup, out, "9.9.9", env) == 0
     text = out.read_text(encoding="utf-8")
-    assert "v9.9.9" in text and "{version}" not in text
-    assert f"`{hashlib.sha256(zpath.read_bytes()).hexdigest()}`" in text
+    assert "v9.9.9" in text and "{version}" not in text and "GestureToy-Setup-9.9.9.exe" in text
+    assert f"`{hashlib.sha256(setup.read_bytes()).hexdigest()}`" in text
+    assert "GestureToy-Setup-9.9.9.exe.sha256" in text and "Get-FileHash .\\GestureToy-Setup-9.9.9.exe" in text
     assert "commit `0123456789ab`" in text and "/owner/repo/actions/runs/7" in text
-    assert ci.outputs()["sha256"] == hashlib.sha256(zpath.read_bytes()).hexdigest()
+    assert ci.outputs()["sha256"] == hashlib.sha256(setup.read_bytes()).hexdigest()
 
 
 def test_workflow_publishes_a_prerelease_only_when_everything_passed():
@@ -519,11 +548,197 @@ def test_workflow_publishes_a_prerelease_only_when_everything_passed():
     release = text[text.index("- name: Publish the GitHub prerelease"):]
     assert text.index("- name: Verdict") < text.index("- name: Publish the GitHub prerelease")
     assert "contents: write" in text and "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in release
-    for area in ("tests", "startbat", "build", "selftest", "live", "bundle"):
+    for area in ("tests", "startbat", "build", "selftest", "installer", "smoke"):
         assert f"steps.{area}.outcome == 'success'" in release, area
     assert "git/ref/tags/$tag" in release  # tag 已經在＝跳過，不重複發
-    for want in ("gh release create $tag dist/GestureToy-windows-x64.zip", "--target $env:GITHUB_SHA",
-                 '--title "GestureToy $tag (Windows x64)"', "--notes-file reports/release-notes.md", "--prerelease",
-                 "ci_report.py version", "ci_report.py notes packaging/release-notes.md"):
+    for want in ('$setup = "dist/GestureToy-Setup-$version.exe"', 'gh release create $tag $setup "$setup.sha256"',
+                 "--target $env:GITHUB_SHA", '--title "GestureToy $tag (Windows x64)"',
+                 "--notes-file reports/release-notes.md", "--prerelease",
+                 "ci_report.py version", "ci_report.py notes packaging/release-notes.md $setup"):
         assert want in release, want
     assert "uses:" not in release  # 不用第三方的 release action
+
+
+# ---------------------------------------------------------------- 安裝程式：packaging/gesture_toy.iss（Inno Setup）
+
+def _iss() -> str:
+    return ISS.read_text(encoding="utf-8")
+
+
+def _section(name: str) -> str:
+    text = _iss()
+    start = text.index(f"\n[{name}]\n") + len(name) + 3
+    nxt = re.search(r"^\[\w+\]$", text[start:], re.M)
+    return text[start:start + nxt.start()] if nxt else text[start:]
+
+
+def _setup() -> dict[str, str]:
+    return dict(re.findall(r"^(\w+)=(.*)$", _section("Setup"), re.M))
+
+
+def test_iss_app_id_never_changes_and_the_smoke_test_uses_the_same():
+    setup = _setup()
+    assert setup["AppId"] == "{{" + APP_ID + "}"  # {{ ＝ Inno 裡一個字面的 {
+    smoke = SMOKE_PS1.read_text(encoding="utf-8")
+    assert f'$AppId = "{{{APP_ID}}}"' in smoke and "${AppId}_is1" in smoke
+
+
+def test_iss_installs_per_user_like_karastrum_and_musheefact():
+    setup = _setup()
+    expected = {
+        "AppName": "GestureToy", "PrivilegesRequired": "lowest", "DefaultDirName": "{autopf}\\GestureToy",
+        "UsePreviousAppDir": "yes", "DisableProgramGroupPage": "yes", "ArchitecturesAllowed": "x64compatible",
+        "ArchitecturesInstallIn64BitMode": "x64compatible", "MinVersion": "10.0", "WizardStyle": "modern",
+        "Compression": "lzma2/ultra64", "SolidCompression": "yes", "ShowLanguageDialog": "no",
+        "CloseApplications": "no", "RestartApplications": "no", "SetupIconFile": "{#IconFile}",
+        "UninstallDisplayIcon": "{app}\\GestureToy.exe",
+    }
+    for key, value in expected.items():
+        assert setup.get(key) == value, (key, setup.get(key))
+    assert 'Name: "zhtw"; MessagesFile: "{#IslDir}\\ChineseTraditional.isl"' in _section("Languages")
+    # MinVersion 10 是 prune.py 拿掉 UCRT 的前提（Windows 10 起內建）
+    assert "Windows 10" in dict(_load(PACKAGING / "prune.py", "gt_prune_iss").RULES)["ucrtbase.dll"]
+
+
+def test_iss_version_and_file_name_come_from_one_place():
+    setup = _setup()
+    assert setup["AppVersion"] == "{#AppVersion}" and setup["VersionInfoVersion"] == "{#NumVersion}"
+    assert setup["OutputBaseFilename"] == "GestureToy-Setup-{#AppVersion}"
+    assert not re.search(r"\d+\.\d+\.\d+", "\n".join(v for k, v in setup.items() if k != "MinVersion"))
+    # build.ps1 讀 pyproject.toml（要等於 __init__.py）、傳給 ISCC、算出來的檔名＝CI 上傳的
+    ps1 = BUILD_PS1.read_text(encoding="utf-8")
+    m = re.search(r"\(\$pyproject, '(.+?)'\)", ps1)
+    n = re.search(r"\(\$init, '(.+?)'\)", ps1)
+    py = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    init = (ROOT / "gesture_toy" / "__init__.py").read_text(encoding="utf-8")
+    ci = _load(PACKAGING / "ci_report.py", "ci_report_version")
+    assert re.search(m.group(1), py).group(1) == re.search(n.group(1), init).group(1) == ci.read_version()
+    for want in ('"/DAppVersion=$Version"', '"/DNumVersion=$NumVersion"', '"/DAppDir=$AppDir"', '"/DOutDir=$OutDir"',
+                 '"/DIslDir=$IslDir"', '$AppName  = "GestureToy"', '"$AppName-Setup-$Version.exe"',
+                 '"$sha *$name`n"', 'New-Object Text.UTF8Encoding $true', '-replace "`r?`n", "`r`n"'):
+        assert want in ps1, want
+
+
+def test_installer_version_is_0_3_0():
+    import gesture_toy
+
+    assert gesture_toy.__version__ == "0.3.0"
+
+
+def test_build_ps1_pins_inno_setup_like_the_reference_projects():
+    ps1 = BUILD_PS1.read_text(encoding="utf-8")
+    assert '$InnoVer  = "6.7.4"' in ps1 and f'"{INNO_SHA}"' in ps1 and f'"{ISL_SHA}"' in ps1
+    assert "Get-AuthenticodeSignature" in ps1 and "/PORTABLE=1" in ps1 and "[switch]$PinnedInno" in ps1
+    assert "winget install -e --id JRSoftware.InnoSetup" in ps1  # -FindIscc 給的安裝提示
+    assert "[int]$MaxMB = " in ps1
+
+
+def test_iss_files_icons_and_tasks():
+    files = _section("Files")
+    assert 'Source: "{#AppDir}\\*"; DestDir: "{app}"' in files and "recursesubdirs createallsubdirs" in files
+    for f in ("LICENSE.txt", "THIRD-PARTY-LICENSES.txt"):  # 授權放在最上層，_internal 裡不重複
+        assert f'Source: "{{#AppDir}}\\_internal\\{f}"; DestDir: "{{app}}"' in files
+        assert f"\\_internal\\{f}" in files.split("Excludes:")[1].split(";")[0]
+    assert 'Type: filesandordirs; Name: "{app}\\_internal"' in _section("InstallDelete")  # 升級時整個換掉
+    icons = _section("Icons")
+    for where in ("{autoprograms}", "{autodesktop}", "{userstartup}"):
+        assert f'Name: "{where}\\GestureToy"; Filename: "{{app}}\\GestureToy.exe"' in icons, where
+    assert icons.count("Check: WantShortcuts") == 3
+    assert "Tasks: desktopicon" in icons and "Tasks: autostart" in icons
+    tasks = _section("Tasks")
+    assert 'Name: "autostart"' in tasks and "Flags: unchecked" in tasks.split('Name: "autostart"')[1]
+    # 開機啟動：跟 tools/autostart.ps1 同一個資料夾、同一個檔名 → 永遠只有一個
+    autostart = (ROOT / "tools" / "autostart.ps1").read_text(encoding="utf-8")
+    assert '[Environment]::GetFolderPath("Startup")' in autostart and '"GestureToy.lnk"' in autostart
+    assert "{userstartup}\\GestureToy.lnk" in _section("Code")
+    assert "postinstall nowait skipifsilent" in _section("Run")
+
+
+def test_iss_stops_a_running_gesturetoy_with_its_own_stop_flag():
+    code = _section("Code")
+    assert "Exec(Exe, '--stop', AppDir, SW_HIDE, ewWaitUntilTerminated, Code)" in code
+    for fn in ("PrepareToInstall", "InitializeUninstall"):
+        body = code[code.index(f"function {fn}"):]
+        body = body[:body.index("\nend;")]
+        assert "StopGestureToy(ExpandConstant('{app}'))" in body, fn
+    assert "--stop" in cli.build_parser().format_help()
+    launcher = _load(PACKAGING / "launcher.py", "gt_launcher_iss")
+    assert launcher._quiet(["--stop"])  # exe 跑 --stop 不會跳框卡住安裝
+
+
+def test_iss_deletes_only_what_gesturetoy_writes():
+    from gesture_toy import instance
+
+    code = _section("Code")
+    settings = code[code.index("procedure DeleteSettings"):code.index("procedure DeleteLocalData")]
+    local = code[code.index("procedure DeleteLocalData"):code.index("procedure CurUninstallStepChanged")]
+    got_settings = set(re.findall(r"D \+ '\\([^']+)'", settings))
+    got_local = set(re.findall(r"D \+ '\\([^']+)'", local))
+    assert got_settings == {paths.CONFIG_NAME, paths.CONFIG_NAME + ".tmp", "actions.tmp", "backups", "icons",
+                            paths.GESTURES_NAME}
+    assert got_local == {"logs", "browser-profile", "models", instance.RUN_DIR}
+    assert "IsOurFolder(D)" in settings and "IsOurFolder(D)" in local  # 只刪叫 GestureToy 的資料夾
+    assert "'GestureToy'" in code[code.index("function IsOurFolder"):]
+    # 跟 paths.py 同一條規則：GESTURE_TOY_HOME → APPDATA／LOCALAPPDATA 環境變數 → 已知資料夾
+    assert "GetEnv('GESTURE_TOY_HOME')" in code and "DataDir('APPDATA', '{userappdata}')" in code
+    assert "DataDir('LOCALAPPDATA', '{localappdata}')" in code
+    # 預設保留：問的時候預設「否」，靜默解除安裝不刪，除非 /DELETEUSERDATA
+    assert "MB_YESNO or MB_DEFBUTTON2, IDNO" in code and "UninstallSilent()" in code
+    assert "HasSwitch('/DELETEUSERDATA')" in code and "HasSwitch('/NOSHORTCUTS')" in code
+    smoke = SMOKE_PS1.read_text(encoding="utf-8")
+    assert '"/DELETEUSERDATA"' in smoke and '"/NOSHORTCUTS"' in smoke
+
+
+# Inno Setup 的 Pascal Script：這裡只用到這些內建函式（多一個沒看過的名字＝打錯字，CI 上 ISCC 才會發現就太晚了）
+INNO_BUILTINS = {
+    "ParamCount", "ParamStr", "CompareText", "Trim", "GetEnv", "ExpandConstant", "AddBackslash",
+    "RemoveBackslashUnlessRoot", "FileExists", "GetVersionNumbers", "Log", "Exec", "IntToStr", "SysErrorMessage",
+    "CreateOleObject", "GetExceptionMessage", "WizardIsTaskSelected", "DeleteFile", "DirExists", "DelTree",
+    "ExtractFileName", "RemoveDir", "UninstallSilent", "SuppressibleMsgBox", "FmtMessage", "CustomMessage", "MsgBox",
+}
+
+
+def _pascal_code() -> str:
+    """[Code] 去掉字串與 { } 註解。"""
+    code = re.sub(r"'[^']*'", "''", _section("Code"))
+    return re.sub(r"\{[^}]*\}", " ", code)
+
+
+def test_iss_code_calls_only_known_functions_and_balances_its_blocks():
+    code = _pascal_code()
+    defined = set(re.findall(r"^(?:function|procedure) (\w+)", code, re.M))
+    called = set(re.findall(r"(?<![.\w])([A-Za-z_]\w*)\s*\(", code))  # 不算 COM 物件的方法（.CreateShortcut(）
+    keywords = {"if", "and", "or", "not", "function", "procedure", "array", "of", "Boolean", "String", "Integer"}
+    unknown = called - defined - INNO_BUILTINS - keywords
+    assert not unknown, unknown
+    assert {"PrepareToInstall", "InitializeUninstall", "CurStepChanged", "CurUninstallStepChanged"} <= defined
+    words = re.findall(r"\b(begin|try|end)\b", code)
+    assert words.count("begin") + words.count("try") == words.count("end")
+    assert _section("Code").count("{") == _section("Code").count("}")  # 註解沒有提早結束
+
+
+def test_iss_messages_have_no_stray_percent_signs():
+    for sec in ("Messages", "CustomMessages"):
+        for line in _section(sec).splitlines():
+            if line.startswith(";") or "=" not in line:
+                continue
+            value = line.split("=", 1)[1]
+            assert not re.search(r"%(?![n1-9%])", value), line  # 只有 %n、%1…%9
+
+
+def test_iss_is_utf8_without_bom_and_the_scripts_are_ascii():
+    raw = ISS.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")  # build.ps1 編譯前才加 BOM
+    raw.decode("utf-8")
+    for f in (BUILD_PS1, SMOKE_PS1):
+        f.read_bytes().decode("ascii")  # Windows PowerShell 5.1 用 cp950 讀沒有 BOM 的 .ps1
+
+
+def test_smoke_test_covers_install_upgrade_and_both_uninstall_choices():
+    smoke = SMOKE_PS1.read_text(encoding="utf-8")
+    for want in ("--selftest", '"--no-browser", "--port"', "run\\instance.json", "install-2.log",
+                 "GestureToy.exe --stop: exit code 0", "uninstall-1.log", "uninstall-2.log",
+                 "your settings are kept (default)", "settings removed (/DELETEUSERDATA)",
+                 "nothing written into the program folder", "[switch]$WithShortcuts", "exit $fails.Count"):
+        assert want in smoke, want
+    assert "StopGestureToy" in _section("Code") and "GestureToy.exe --stop: exit code" in _section("Code")
