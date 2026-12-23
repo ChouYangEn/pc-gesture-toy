@@ -518,3 +518,21 @@ def test_report_explains_a_dim_room_and_a_busy_cpu():
     ok = perfmod.report_text({"fps": {"requested": 30, "captured": 29.9, "processed": 29.5}, "frames": {"captured": 300},
                               "mode": "active"})
     assert "提示" not in ok
+
+
+def test_mediapipe_threads_and_older_mediapipe_without_the_option():
+    from gesture_toy.gestures import camera
+
+    assert camera.inference_threads(2) == 1 and camera.inference_threads(4) == 2 and camera.inference_threads(16) == 2
+
+    @dataclass
+    class OldBaseOptions:  # mediapipe 0.10：沒有 cpu_num_threads
+        model_asset_path: str | None = None
+
+    @dataclass
+    class NewBaseOptions:
+        model_asset_path: str | None = None
+        cpu_num_threads: int | None = None
+
+    assert camera.base_options(Path("m.task"), OldBaseOptions) == OldBaseOptions("m.task")
+    assert camera.base_options(Path("m.task"), NewBaseOptions).cpu_num_threads == camera.inference_threads()
