@@ -8,6 +8,7 @@
 - hold（開著設定、練習場）時不會自動收起。
 - 叫出來（快捷鍵、手勢、系統匣）時滑鼠可能在別處：先「釘住」，等滑鼠進過視窗一次才開始算離開，
   不然一叫出來就馬上收回去。
+- ``blocked``（全螢幕遊戲、手勢暫停中；``system.py``）：碰右邊**不**展開（遊戲裡游標常常停在邊上），已經展開的照常會收。
 """
 
 from __future__ import annotations
@@ -62,13 +63,13 @@ class EdgeWatcher:
         return screen.right - self.cfg.edge_px <= x < screen.right + 1 and screen.top <= y < screen.bottom
 
     def tick(self, now: float, cursor: tuple[int, int] | None, screen: Rect, window: Rect | None,
-             hold: bool = False) -> str | None:
-        """回傳 ``"expand"``／``"collapse"``／None（不用動）。"""
+             hold: bool = False, blocked: bool = False) -> str | None:
+        """回傳 ``"expand"``／``"collapse"``／None（不用動）。``blocked``＝這時候碰邊不展開。"""
         c = self.cfg
         if cursor is None:
             return None
         if self.state == "collapsed":
-            if not c.reveal or not self.at_edge(cursor, screen):
+            if blocked or not c.reveal or not self.at_edge(cursor, screen):
                 self._dwell_since = None
                 return None
             if self._dwell_since is None:
