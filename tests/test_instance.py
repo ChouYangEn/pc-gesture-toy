@@ -157,7 +157,21 @@ def test_cli_stop_touches_no_settings_and_no_log(monkeypatch, tmp_path, capsys):
     assert not home.exists()  # 沒建設定檔、沒開 log
 
 
-def test_a_running_gesturetoy_quits_on_stop(monkeypatch, tmp_path):
+@pytest.fixture
+def restore_logging():
+    """main() 會在 root logger 上加 handler（主控台、log 檔）：測完拿掉、關掉，免得之後的測試寫到關掉的串流。"""
+    import logging
+
+    root = logging.getLogger()
+    before, level = list(root.handlers), root.level
+    yield
+    for h in [h for h in root.handlers if h not in before]:
+        root.removeHandler(h)
+        h.close()
+    root.setLevel(level)
+
+
+def test_a_running_gesturetoy_quits_on_stop(monkeypatch, tmp_path, restore_logging):
     """整條路：python -m gesture_toy 真的起 server（dry-run、不開視窗），--stop 請它結束，main() 正常回傳。"""
     monkeypatch.setenv("GESTURE_TOY_HOME", str(tmp_path / "home"))
     port = _free_port()
