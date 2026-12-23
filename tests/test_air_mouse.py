@@ -17,7 +17,8 @@ import pytest
 
 from gesture_toy.gestures.navigator import HandSample
 from gesture_toy.lab.air_mouse import (
-    BLIP, CLICK_GAP, COMMIT, HINT_HOLD, SETTLE, AirMouse, AirMouseConfig, air_gain, region_map,
+    BLIP, BURST_DOWNS, BURST_PAUSE, CLICK_GAP, COMMIT, HINT_HOLD, SETTLE, AirMouse, AirMouseConfig, air_gain,
+    region_map,
 )
 from gesture_toy.platform import mouse as mousemod
 from gesture_toy.platform import win32
@@ -181,6 +182,83 @@ def test_clicks_are_rate_limited():
     assert 1 <= len(clicks(m)) // 2 < 3
     t_clicks = [e for e in c.out if e["op"] == "click"]
     assert len(t_clicks) * CLICK_GAP <= c.t + CLICK_GAP
+
+
+def tap(c: Clock, x=0.5, y=0.5, open_after=6) -> None:
+    """很快的捏一下：靠近 2 格、捏 3 格、放開 ``open_after`` 格（30 fps）。"""
+    c.run(2 / FPS, x=x, y=y, closing=True)
+    c.run(3 / FPS, x=x, y=y + 0.01, pinch=True)
+    c.run(open_after / FPS, x=x, y=y)
+
+
+def click_points(m: DryRunMouse, start) -> list[tuple]:
+    """每一次按下的時候游標在哪（照 m.calls 的順序重播）。"""
+    pos, out = start, []
+    for call in m.calls:
+        if call[0] == "move":
+            pos = (call[1], call[2])
+        elif call[0] == "down":
+            out.append(pos)
+    return out
+
+
+def test_a_quick_double_pinch_is_a_double_click_at_the_same_point():
+    am, m, c = started()
+    c.run(0.6, x=0.5, y=0.5)
+    c.run(0.3, make=slide(0.5, 0.55))  # 先動一下：游標不在一開始的地方
+    c.run(0.3, x=0.55, y=0.5)
+    first_at = m.pos
+    tap(c, x=0.55)
+    c.run(2 / FPS, make=slide(0.56, 0.58))  # 兩下之間手飄了一點
+    tap(c, x=0.58)
+    assert clicks(m) == [("down", "left"), ("up", "left")] * 2  # 第二下沒有被頻率上限擋掉
+    assert [e.get("double", False) for e in c.out if e["op"] == "click"] == [False, True]
+    pts = click_points(m, first_at)
+    assert pts[0] == pts[1] == pytest.approx(first_at, abs=1e-4)  # 同一個點：Windows 才認得是連按兩下
+
+
+def test_a_third_rapid_pinch_starts_a_new_group_that_waits_for_the_gap():
+    am, m, c = started()
+    c.run(0.8, x=0.5, y=0.5)
+    for _ in range(5):  # 一直很快地捏（每 0.33 秒一下）
+        tap(c, open_after=5)
+    kinds = [("double" if e.get("double") else "click") if e["op"] == "click" else e["reason"]
+             for e in c.out if e["op"] in ("click", "click_cancelled")]
+    assert kinds == ["click", "double", "rate", "click", "double"]  # 第三下是新的一組：離上一下不到 CLICK_GAP，不送
+    t_clicks = [e for e in c.out if e["op"] == "click"]
+    assert len(t_clicks) == 4
+
+
+def test_the_double_click_time_comes_from_the_system():
+    class Quick(DryRunMouse):
+        def double_click_time(self):
+            return 0.2  # 控制台把「連按兩下」調得很快
+
+    m = Quick()
+    am = AirMouse(AirMouseConfig(enabled=True), m)
+    am.start(0.0)
+    c = Clock(am)
+    c.run(0.8, x=0.5, y=0.5)
+    tap(c, open_after=5)
+    tap(c, open_after=5)  # 0.33 秒後：不算連點兩下，而且還沒到 CLICK_GAP
+    assert len(clicks(m)) == 2 and {"op": "click_cancelled", "reason": "rate"} in c.out
+    assert not [e for e in c.out if e.get("double")]
+
+
+def test_clicking_too_fast_pauses_for_a_moment():
+    am, m, c = started()
+    c.run(0.8, x=0.5, y=0.5)
+    for _ in range(BURST_DOWNS + 2):  # 每 0.37 秒捏一下（每一下都過得了頻率上限）
+        tap(c)
+    assert len(clicks(m)) == 2 * BURST_DOWNS  # 3 秒內最多按下 6 次：第 7 次不送
+    assert {"op": "click_cancelled", "reason": "burst"} in c.out and {"op": "pause", "reason": "burst"} in c.out
+    assert am.active and am.status == "paused" and am.hint == "burst"  # 「點太快了，先暫停一下」
+    tap(c)
+    assert len(clicks(m)) == 2 * BURST_DOWNS and am.status == "paused"  # 暫停中：不點
+    c.run(BURST_PAUSE + SETTLE, x=0.5, y=0.5)
+    assert am.status == "active" and am.hint == "" and ops(c, "resume")[-1:] == ["resume"]
+    tap(c)
+    assert len(clicks(m)) == 2 * BURST_DOWNS + 2  # 之後照常
 
 
 def test_pinch_and_hold_drags_and_release_lets_go():
@@ -513,16 +591,18 @@ def test_windows_mouse_reports_blocked_input():
         mousemod.WindowsMouse(plat).button("left", True)
 
 
-def test_mouse_position_for_reentry():
+def test_mouse_position_and_double_click_time():
     m = DryRunMouse()
     m.move(0.25, 0.75)
-    assert m.position() == (0.25, 0.75)
+    assert m.position() == (0.25, 0.75) and m.double_click_time() == 0.5
     assert mousemod.MacMouse().position() is None  # 不知道：空中滑鼠就用自己記得的位置
     metrics = {0: 2560, 1: 1440, 76: -1920, 77: 0, 78: 4480, 79: 1440}
     where = [(1280, 720)]
-    plat = SimpleNamespace(api=SimpleNamespace(user32=SimpleNamespace(GetSystemMetrics=lambda i: metrics[i])),
+    plat = SimpleNamespace(api=SimpleNamespace(user32=SimpleNamespace(GetSystemMetrics=lambda i: metrics[i],
+                                                                      GetDoubleClickTime=lambda: 300)),
                            _per_monitor_dpi=contextlib.nullcontext, cursor_pos=lambda: where[0])
     wm = mousemod.WindowsMouse(plat)
+    assert wm.double_click_time() == 0.3  # GetDoubleClickTime（毫秒）
     assert wm.position() == pytest.approx((1280 / 2559, 720 / 1439))  # 實體像素 → 主螢幕 0～1（primary_pixel 反過來）
     where[0] = (-500, 100)  # 在左邊那台螢幕上：超出 0～1（空中滑鼠會夾回主螢幕）
     assert wm.position()[0] < 0

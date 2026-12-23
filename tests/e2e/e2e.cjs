@@ -813,6 +813,8 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/到邊了：放下手再回來可以接著移/.test(await text()), 'region-edge hint');
       await inject(page, { type: 'air_mouse', op: 'hint', hint: 'frame', active: true, paused: false });
       ok(/快出畫面了/.test(await text()), 'frame-edge hint');
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'burst', active: true, paused: true, hint: 'burst' });
+      ok(/點太快了，先暫停一下/.test(await text()), 'clicking too fast pauses for a moment');
       await inject(page, { type: 'air_mouse', op: 'pause', reason: 'lost', active: true, paused: true, hint: '' });
       ok(await page.isVisible('#air-banner.is-paused') && /Esc/.test(await text()), 'losing the hand pauses (still on, stop keys listed)');
       await inject(page, { type: 'air_mouse', op: 'stop', active: false, reason: 'idle',

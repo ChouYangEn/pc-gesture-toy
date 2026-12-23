@@ -126,7 +126,8 @@
         (k) => put({ acceleration: k }, '已儲存'), '加速'));
       body.append(el('small', 'set-help', '像滑鼠的指標加速：慢慢動很準、動得快走得遠。只在「接著移」有用（「指哪到哪」不加速）。'));
       body.append(section('點擊'));
-      body.append(el('small', 'set-help', '捏一下（大拇指碰食指）＝左鍵、捏住＝按住拖曳。手剛伸進來、手在畫面邊上時不會點；兩次點擊至少隔 0.35 秒。'));
+      body.append(el('small', 'set-help', '捏一下（大拇指碰食指）＝左鍵、很快捏兩下＝連按兩下（同一個點）、捏住＝按住拖曳。手剛伸進來、手在畫面邊上時不會點；'
+        + '每一組點擊至少隔 0.35 秒，3 秒內點太多下會先暫停一下。'));
       body.append(toggle('大拇指碰中指＝右鍵', air.right_click !== false, (on) => put({ right_click: on }, '已儲存')));
       body.append(toggle('食指＋中指上下＝捲動', !!air.scroll, (on) => put({ scroll: on }, '已儲存'), '還不穩，預設關'));
       body.append(section('哪隻手'));
@@ -150,11 +151,12 @@
       if (!lab) return;
       const a = S.air || {};
       const paused = !!(a.active && a.paused);
-      const key = [!!a.active, paused, lab.enabled, !!a.dry_run].join();
+      const burst = paused && a.hint === 'burst';
+      const key = [!!a.active, paused, burst, lab.enabled, !!a.dry_run].join();
       if (key === lab.shown) return;
       lab.shown = key;
       lab.state.textContent = '';
-      lab.state.append(el('b', '', paused ? '暫停中：手回到鏡頭前就繼續' : a.active ? '開著：你的食指在控制游標' : lab.enabled ? '關著' : '還沒打開（上面的開關）'),
+      lab.state.append(el('b', '', burst ? '點太快了，先暫停一下' : paused ? '暫停中：手回到鏡頭前就繼續' : a.active ? '開著：你的食指在控制游標' : lab.enabled ? '關著' : '還沒打開（上面的開關）'),
         el('small', '', a.dry_run ? '這台不是 Windows：只記錄、不會真的動游標' : '只用主螢幕'));
       lab.state.classList.toggle('is-on', !!a.active && !paused);
       lab.state.classList.toggle('is-paused', paused);

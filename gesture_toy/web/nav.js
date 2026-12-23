@@ -8,7 +8,8 @@
 //   - 提示「捏住上下選・放開進入・左右換頁」＋現在停在哪一個
 // 空中滑鼠開著時：最上面一條很明顯的橫幅（Esc／快捷鍵／雙手張開停住都能停），收成一條時那一條也變色。
 //   在動（active）＝紅黃色、會閃；暫停（paused：手不見了、手剛回來還沒穩住）＝灰藍色、不閃，「暫停中：手回到鏡頭前就繼續」；
-//   提醒（hint）：frame＝「快出畫面了」、region＝「到邊了：放下手再回來可以接著移」（換掉下面那一行字，不加高）。
+//   提醒（hint）：frame＝「快出畫面了」、region＝「到邊了：放下手再回來可以接著移」（換掉下面那一行字，不加高）；
+//   burst＝點太快了、自動暫停一下（暫停的標題換成「點太快了，先暫停一下」）。
 // 這支不執行任何動作；設定檔來的字（球、選項的名字）一律 textContent。
 'use strict';
 (function () {
@@ -182,7 +183,8 @@
       banner.classList.toggle('is-paused', paused);
       banner.classList.toggle('is-hint', !!hint);
       banner.querySelector('.air-banner-icon').innerHTML = ICON(paused ? 'pause' : 'cursor');
-      banner.querySelector('.air-banner-title').textContent = paused ? '暫停中：手回到鏡頭前就繼續' : '空中滑鼠開啟中';
+      banner.querySelector('.air-banner-title').textContent = !paused ? '空中滑鼠開啟中'
+        : S.air.hint === 'burst' ? '點太快了，先暫停一下' : '暫停中：手回到鏡頭前就繼續';
       const keys = S.air.hotkey ? S.air.hotkey.split(' + ').map((k) => k.charAt(0).toUpperCase() + k.slice(1)).join('+') : '';
       banner.querySelector('.air-banner-how').textContent = hint
         || '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
@@ -196,6 +198,7 @@
       if (ev.state) setAir(ev.state);
       else if ('active' in ev) setAir({ active: !!ev.active, paused: !!ev.paused, hint: ev.hint || '' }); // pause／resume／hint 也是
       if (ev.op === 'start') core.toast('info', '空中滑鼠開了：食指移動游標、捏一下＝點、捏住＝拖曳');
+      else if (ev.op === 'pause' && ev.reason === 'burst') core.toast('info', '點太快了，先暫停一下');
       else if (ev.op === 'stop') {
         const why = STOP_WORD[ev.reason] !== undefined ? STOP_WORD[ev.reason] : String(ev.reason || '').replace(/^error: /, '出錯：');
         core.toast(String(ev.reason || '').startsWith('error') ? 'err' : 'info', '空中滑鼠停了' + (why ? '（' + why + '）' : ''));

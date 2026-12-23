@@ -13,7 +13,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 | 同一個網路的別台電腦 | 連你的 port | 只綁 `127.0.0.1` |
 | 有人改了 HTTP 請求的內容 | 叫 server 執行**任意**指令、網址、路徑 | API 只收「設定檔裡的 id」，沒有收指令的端點 |
 | 鏡頭 | 影像外流 | 影像不落地、不上網、不送給網頁 |
-| 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開都會停；手不見＝暫停（鍵馬上放開、不動、不點）；不點剛進畫面或剛回來、在畫面邊上的手；點擊有頻率上限（見下面「實驗室：空中滑鼠」） |
+| 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開都會停；手不見＝暫停（鍵馬上放開、不動、不點）；不點剛進畫面或剛回來、在畫面邊上的手；點擊有頻率上限、點太快自動暫停（見下面「實驗室：空中滑鼠」） |
 
 **不在範圍內**：已經能在你電腦上執行程式、或能改你的設定檔（`%APPDATA%\GestureToy\actions.toml`）的人——他本來就能做任何事。
 設定檔是可信的（它就是「你允許 GestureToy 做什麼」的清單）。
@@ -149,9 +149,12 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   結束 GestureToy、滑鼠送不出去（例如前景是系統管理員的視窗）、`idle_off`。**停的時候一定先放開按著的鍵**
   （`test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button`：每一種都測）。
 - **不會亂點**（數字寫死在程式裡，不給調）：手剛進畫面或剛回來 0.4 秒內、指尖或手掌在畫面邊上 4% 以內（正在進來或離開，
-  橫幅同時提示「快出畫面了」）的捏不點；點擊等 0.1 秒才送出，這段時間手不見了就取消；兩次點擊至少隔 0.35 秒（拖曳的按下也算一次）
-  （`test_no_click_right_after_the_hand_enters_the_frame`、`test_no_click_at_the_edge_of_the_frame_and_it_warns_first`、
-  `test_click_is_cancelled_when_the_hand_leaves_right_after`、`test_clicks_are_rate_limited`）。
+  橫幅同時提示「快出畫面了」）的捏不點；點擊等 0.1 秒才送出，這段時間手不見了就取消；**一組**點擊之間至少隔 0.35 秒（拖曳的按下也算一次）。
+  一組＝一下，或連按兩下：第二下在系統的連按兩下時間內（`GetDoubleClickTime`）、送在第一下的同一個點，第三下一定是新的一組
+  （`test_a_quick_double_pinch_is_a_double_click_at_the_same_point`、`test_a_third_rapid_pinch_starts_a_new_group_that_waits_for_the_gap`）。
+  3 秒內最多按下 6 次，第 7 次不送、自動暫停一下（`test_clicking_too_fast_pauses_for_a_moment`）。
+  其他：`test_no_click_right_after_the_hand_enters_the_frame`、`test_no_click_at_the_edge_of_the_frame_and_it_warns_first`、
+  `test_click_is_cancelled_when_the_hand_leaves_right_after`、`test_clicks_are_rate_limited`。
 - 控制游標的那隻手不觸發任何手勢；空中滑鼠開著（含暫停）時不導覽工具列；錄自訂手勢時自動停。
 - **平台層才動游標**：`platform/mouse.py`。Windows：`SendInput` 的 `MOUSEINPUT`（絕對座標、`MOUSEEVENTF_VIRTUALDESK`、
   per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；手回來時用 `GetCursorPos` **讀**游標在哪（只讀，從那裡接著走）；
