@@ -66,7 +66,11 @@
     }
 
     const layout = () => core.layout();
-    const canNav = () => { const L = layout(); return !!(L && L.nav && S.visible); };
+    // 看得到才導覽：收起來、視窗被縮小（document.hidden）、對話框開著的時候，捏不能在看不到的地方選、執行東西
+    const canNav = () => {
+      const L = layout();
+      return !!(L && L.nav && S.visible && !document.hidden && !document.body.classList.contains('has-modal'));
+    };
 
     // ---------------------------------------------------------------- 用手操作工具列
     function where(info) {
