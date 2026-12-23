@@ -127,6 +127,38 @@
         (k) => put({ scroll_direction: k }, k === 'natural' ? '手往上＝內容往上（像觸控板）' : '手往上＝往上捲（像滾輪）'), '捲動的方向'));
       body.append(toggle('甩一下放開會繼續滑', air.momentum !== false, (on) => put({ momentum: on }, '已儲存'), '再捏一下就停'));
 
+      // S-B：「更多」環（捏住不動一下）、中鍵、黏鍵、兩手縮放（v040-experience.md 9.3～9.6；lab/more.py，數字寫死）
+      body.append(section('「更多」環、中鍵、縮放'));
+      const moreMap = el('div', 'lab-map lab-more');
+      moreMap.append(
+        mapRow('拇指碰食指捏住不動一下', '環', '游標旁長出「更多」：往一格移、放開＝選；原地放開、3 秒沒選＝取消'),
+        mapRow('環：往上／往右', '中鍵／右鍵', '在捏之前游標的位置按（中鍵在連結上＝新分頁、在分頁上＝關掉分頁）'),
+        mapRow('環：往左／左上', 'Ctrl／Shift', '只管下一下（多選、範圍選），送完自己放開；同一格再選一次＝鎖住'),
+        mapRow('環：右上', '中鍵拖', '下一次捏住拖按的是中鍵（自動捲動、平移畫布）'),
+        mapRow('兩手都捏住、停一下，拉開／靠近', '縮放', 'Ctrl＋滾輪，送到游標底下的視窗；講話、拿東西的手不算'),
+      );
+      body.append(moreMap);
+      body.append(el('small', 'set-help', '環開著的那幾秒也可以用鍵盤：↑ ↓ ← → 選、Enter 送出（環收起來，這幾個鍵就還給原本的程式）。'));
+      const hold = num(air.more_hold, 0.6);
+      body.append(el('div', 'set-label lab-more-label', '捏住不動多久出現環'));
+      body.append(segmented([['0.6', '0.6 秒'], ['1', '1 秒'], ['0', '不要環']], hold === 0 ? '0' : hold >= 1 ? '1' : '0.6',
+        (k) => put({ more_hold: Number(k) }, k === '0' ? '不要「更多」環：捏住不動什麼都不做' : '捏住不動 ' + k + ' 秒出現「更多」環'),
+        '捏住多久出現「更多」環'));
+      const calibrated = air.ring_pinch_ok === true;
+      body.append(el('div', 'set-label lab-more-label', '中鍵怎麼按'));
+      body.append(segmented([['menu', '「更多」環'], ['ring_pinch', '拇指碰無名指'], ['off', '不要中鍵']], air.middle_click || 'menu',
+        (k) => put({ middle_click: k }, { menu: '中鍵：「更多」環往上', ring_pinch: calibrated ? '中鍵：拇指碰無名指' : '量過才有：先去校正（現在還是走「更多」環）', off: '不要中鍵' }[k]),
+        '中鍵'));
+      const ringHelp = el('small', 'set-help lab-ring-pinch', calibrated
+        ? '校正量過：你的無名指分得開。選「拇指碰無名指」＝碰一下是中鍵、捏住拖是中鍵拖。'
+        : '「拇指碰無名指」要先校正量過才有作用（無名指常跟中指一起彎，認錯就是右鍵↔中鍵，在分頁上會關掉分頁）；沒量過選了也照樣走「更多」環。');
+      ringHelp.dataset.calibrated = calibrated ? '1' : '0';
+      body.append(ringHelp);
+      body.append(toggle('環上的「下一下加 Ctrl／Shift」', air.sticky_keys !== false, (on) => put({ sticky_keys: on }, '已儲存'),
+        '多選（Ctrl＋點）、範圍選（Shift＋點）；5 秒沒點也放開，暫停、停下來一定放開'));
+      body.append(toggle('兩手捏住拉開／靠近＝縮放', (air.zoom || 'two_hands') === 'two_hands',
+        (on) => put({ zoom: on ? 'two_hands' : 'off' }, on ? '兩手縮放打開了' : '兩手縮放關掉了'), '每拉開 10% 一格，最多每 0.1 秒一格'));
+
       const absolute = air.mapping === 'absolute';
       body.append(section('移動'));
       const legacy = { off: '', low: 'normal', high: 'fast' }[air.acceleration] || '';

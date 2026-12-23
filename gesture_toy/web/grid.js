@@ -182,7 +182,7 @@
       list.textContent = '';
       const binding = {};
       (cfg.bindings || []).forEach((b) => { binding[b.gesture] = b; });
-      const rows = [{ icon: 'hand', title: '張開手掌停 ' + cfg.gestures.arm_hold + ' 秒', sub: '武裝；之後 ' + cfg.gestures.arm_window + ' 秒內的滑動才算', gesture: null }];
+      const rows = [{ icon: 'hand', title: '張開手掌停 ' + cfg.gestures.arm_hold + ' 秒', sub: '準備好；之後 ' + cfg.gestures.arm_window + ' 秒內的滑動才算', gesture: null }];
       Object.keys(binding).filter((g) => !/^(left|right)\./.test(g)).slice(0, 6).forEach((g) => {
         const meta = core.gestureMeta(g);
         rows.push({ icon: meta.icon, title: meta.text, sub: binding[g].label, gesture: g });

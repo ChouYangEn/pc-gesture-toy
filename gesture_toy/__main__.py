@@ -185,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
             _say(f"  {g:12s} → {aid}（{cfg.actions[aid].label}）")
         return 0
 
+    file_camera = cfg.camera.enabled  # 設定檔寫的：--camera 只管這一次，設定檔自己改了才換回照設定檔（runtime.override_camera）
     if args.camera:
         cfg = replace(cfg, camera=replace(cfg.camera, enabled=args.camera == "on"))
 
@@ -220,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
     rt = Runtime(cfg, platform, token=token, port=port, home=home, fake_camera=args.fake_camera)
     rt.notice = notice
     rt.camera_forced = args.camera == "on"  # start-camera.bat：模型還沒下載也開（[camera] enabled 只在都裝好時才開）
+    if args.camera:
+        rt.override_camera(args.camera == "on", file_camera)  # 存設定（重新載入）之後也照它，直到設定檔的 enabled 自己變了
     app = create_app(rt)
     class _Server(uvicorn.Server):
         def handle_exit(self, sig, frame):  # Ctrl+C：先讓 SSE 串流結束，uvicorn 才不用等到逾時

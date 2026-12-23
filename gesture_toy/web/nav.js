@@ -107,7 +107,7 @@
   // 鏡頭「關＋原因」＝開不到、在等每 30 秒一次的安靜重試（P13 的 [camera] retry）：它還想開著——是「等鏡頭」，不是「關」
   function camWaiting(cam) { return !!cam && cam.state === 'off' && !!cam.message; }
 
-  // 暫停全部手勢（以前叫手勢鎖）怎麼暫停／繼續：狀態球一定可以；[hotkeys] 有綁 ui.lock 就說那組鍵；
+  // 暫停全部手勢（0.3.0 的名字改掉了）怎麼暫停／繼續：狀態球一定可以；[hotkeys] 有綁 ui.lock 就說那組鍵；
   // 只看一隻手（[camera] num_hands = 1，P13）時「雙手張開停住」比不出來，就不說它
   function pauseHow(cfg, resume) {
     const c = cfg || {};
@@ -195,7 +195,9 @@
       const ic = el('span', 'air-banner-icon');
       ic.innerHTML = ICON('cursor');
       const words = el('span', 'air-banner-words');
-      words.append(el('b', 'air-banner-title', '空中滑鼠開啟中'), el('small', 'air-banner-how', ''));
+      const more = el('span', 'air-banner-more');  // S-B：「更多」環的格子、黏鍵、兩手縮放（server 的 air_mouse 事件帶過來）
+      more.hidden = true;
+      words.append(el('b', 'air-banner-title', '空中滑鼠開啟中'), el('small', 'air-banner-how', ''), more);
       const tag = el('span', 'air-banner-tag', '實驗室 · 測試中');
       const stop = el('button', 'air-banner-stop', '停止');
       stop.type = 'button';
@@ -375,6 +377,36 @@
       banner.querySelector('.air-banner-how').textContent = yielded
         ? '執行一個工具、或收起啟動器，手就回到游標（不用重新比）'
         : hint || '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
+      paintMore(banner.querySelector('.air-banner-more'), on && !paused && !yielded ? S.air : null);
+    }
+    // S-B：環開著＝一排格子（選到的亮起來；光圈上畫的是同一份）；黏鍵（「下一下加 Ctrl」「Ctrl 鎖住」「下一下拖用中鍵」）、
+    // 兩手縮放一直看得到。字一律 textContent。
+    const ARROW = { up: '↑', right: '→', down: '↓', left: '←', up_left: '↖', up_right: '↗', down_left: '↙', down_right: '↘' };
+    function paintMore(box, a) {
+      if (!box) return;
+      box.textContent = '';
+      const ring = a && a.ring, st = (a && a.sticky) || {};
+      const chip = (cls, text, on) => {
+        const c = el('span', 'air-chip ' + cls, text);
+        if (on) c.classList.add('is-on');
+        box.append(c);
+        return c;
+      };
+      if (ring && ring.slots) {
+        Object.keys(ARROW).filter((k) => ring.slots[k]).forEach((k) => {
+          const c = chip('air-chip-slot', ARROW[k] + ' ' + ring.slots[k].name, ring.selected === k);
+          c.dataset.slot = k;
+        });
+        chip('air-chip-label', ring.label || '', false);
+      } else {
+        const lock = (m) => (st[m] === 'lock' ? ' 鎖住' : '');
+        if (st.ctrl) chip('air-chip-sticky', (st.ctrl === 'lock' ? 'Ctrl' : '下一下加 Ctrl') + lock('ctrl'), true);
+        if (st.shift) chip('air-chip-sticky', (st.shift === 'lock' ? 'Shift' : '下一下加 Shift') + lock('shift'), true);
+        if (st.middle_drag) chip('air-chip-sticky', '下一下拖用中鍵', true);
+        if (a && a.zoom === 'active') chip('air-chip-zoom', '兩手縮放中', true);
+      }
+      box.hidden = !box.childNodes.length;
+      banner.classList.toggle('is-ring', !!(ring && ring.slots));
     }
     function stopAir() {
       core.api('/api/lab/air-mouse', { on: false }).then((r) => setAir(r.air_mouse)).catch((e) => core.toast('err', e.message));
@@ -384,8 +416,10 @@
       if (ev.op === 'refused') { core.toast('err', ev.message || '空中滑鼠開不了'); return; }
       if (ev.state) setAir(ev.state);
       else if ('active' in ev) {
-        // pause／resume／hint、S-A 的 yield（啟動器展開：手在選球）／back（收起：手回到游標）也是
-        setAir({ active: !!ev.active, paused: !!ev.paused, hint: ev.hint || '', yielded: !!ev.yielded });
+        // pause／resume／hint、S-A 的 yield（啟動器展開：手在選球）／back（收起：手回到游標）也是；S-B 的事件另外帶著環、黏鍵、縮放
+        const st = { active: !!ev.active, paused: !!ev.paused, hint: ev.hint || '', yielded: !!ev.yielded };
+        ['ring', 'sticky', 'zoom'].forEach((k) => { if (k in ev) st[k] = ev[k]; });
+        setAir(st);
       }
       if (ev.op === 'start') core.toast('info', '空中滑鼠開了：食指移動游標、捏一下＝點、捏住＝拖曳');
       else if (ev.op === 'pause' && ev.reason === 'burst') core.toast('info', '點太快了，先暫停一下');
@@ -487,7 +521,7 @@
     function flash(cls, ms) {
       const b = strip();
       if (!b) return;
-      // 滑成了：app.js 收成一條時的 flashStrip 寫了兩次、後面那個（黃光＝沒執行）贏，成功也閃黃光——這裡換回「往外閃」
+      // 滑成了＝「往外閃」（is-fired）只在這裡；app.js 的 flashStrip 只管「看到了卻沒執行」的黃光（is-refused）
       b.classList.remove('is-fired', 'is-miss', 'is-refused');
       void b.offsetWidth;
       b.classList.add(cls);
@@ -550,7 +584,7 @@
     function onMiss(ev) {
       const text = MISS_SAY[ev.reason];
       if (!text || ['has-practice', 'has-settings', 'has-modal'].some((c) => body.classList.contains(c))) return; // 練習場自己說得更細
-      if (IND.current.state === 'paused') return; // 暫停中（手勢鎖、鎖定、遊戲）：滑成了也不會執行，不要叫人「再滑遠一點」
+      if (IND.current.state === 'paused') return; // 暫停中（暫停手勢、鎖定、遊戲）：滑成了也不會執行，不要叫人「再滑遠一點」
       if (isStrip()) { flash('is-miss', 900); say(text); }
       else {
         const L = core.layout();

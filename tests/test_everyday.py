@@ -475,8 +475,8 @@ E2E = ROOT / "tests" / "e2e" / "e2e.cjs"
 @pytest.mark.parametrize("item", [
     "A8",  # P8：e2e 的 p8 那一段（兩個入口，數點擊、步數、時間）
     "A10",   # P11 併回了（導覽、紀錄、說明那幾頁；P4、P10 的頁面在它們自己那一段）
-    pytest.param("A14", marks=pending("P4", why="那條光／球對手勢的反應時間（performance.now）還沒有標「A14」的那一步")),
-    pytest.param("A15", marks=pending("P4", why="叫出 → 可以操作的時間還沒有標「A15」的那一步")),
+    "A14",   # P4 併回了（那條光／球對手勢的反應時間：e2e 的 P4 latency 那一步）
+    "A15",   # P4 併回了（叫出 → 可以操作的時間：同一步）
     pytest.param("A16", marks=pending("P10", "S-快選環", why="打字搜尋、快選環還沒有；數字鍵 1～9 已經有，量時間的那一步要標「A16」")),
 ])
 def test_a08_a10_a14_a15_a16_have_a_tagged_e2e_step(item):
@@ -535,7 +535,6 @@ def test_a09_fresh_install_every_home_item_runs_or_says_why(tmp_path, record_pro
 
 # ================================================================ A11：鏡頭執行緒丟任何例外
 
-@pending("P13", why="現在是「出錯了」＋OpenCV 的英文原文；要「關」＋人話＋30 秒後重試")
 def test_a11_camera_thread_exception_is_off_with_a_human_reason(tmp_path, monkeypatch, record_property):
     """A11：鏡頭執行緒丟任何例外 → app 不掛、狀態是「關」、原因是人話（不出現例外的英文字）、其他功能照常。
     （30 秒後重試、在開／設定解析度／讀取／釋放各丟一次：P13 的 test_camera_lifecycle.py）"""
@@ -864,7 +863,7 @@ OWNER_SUITES = [
     ("A13", "tests/test_kits.py", ""),   # P5 併回了
     ("A17", "tests/test_mouse_buttons.py", ""),   # P2 併回了
     ("A17", "tests/test_cursor_realism.py", ""),   # P2 併回了
-    ("A18", "tests/test_myfiles.py", "P9"),
+    ("A18", "tests/test_myfiles.py", ""),   # P9 併回了
     ("A18", "tests/test_history.py", ""),   # P11 併回了
 ]
 
@@ -881,7 +880,6 @@ def test_a05_a13_a17_a18_owner_suites_exist(item, path):
 OLD_WORDS = ("解鎖", "手勢鎖")
 
 
-@pending("P4", "契約", why="「解鎖」→「準備好」、「手勢鎖」→「暫停手勢」（app.js、settings.js 是共用檔：要改契約；P12 的 practice.js 已經改好）")
 def test_wording_the_screen_no_longer_says_unlock_or_gesture_lock(record_property):
     """1.10、P14：畫面上不再出現「解鎖」「手勢鎖」（v0.4.0 叫「準備」「暫停手勢」）。掃 web/ 的 .js 與 .html。"""
     hits = {}

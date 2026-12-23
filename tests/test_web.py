@@ -252,7 +252,7 @@ def test_rejected_gesture_settings_are_explained_with_the_chinese_names():
               "const core = { gestureMeta: (id) => ({ text: id === 'motion.swipe_left' ? '左揮' : id }) };\n" + fn
               + "console.log(JSON.stringify(" + json.dumps(exc.value.problems) + ".map(plainProblem)))")
     out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
-    assert any(o.startswith("手勢的「解鎖後幾秒內要滑」：") for o in out), out
+    assert any(o.startswith("手勢的「準備好後幾秒內要滑」：") for o in out), out
     assert any(o.startswith("「左揮」的「快的一下至少滑多遠（手掌）」＝99：") for o in out), out
     assert not any("arm_window" in o or ".distance" in o for o in out), out
 
@@ -266,3 +266,30 @@ def test_the_air_mouse_click_limits_come_from_the_server():
     assert not re.search(r"至少隔 0\.\d+ 秒|3 秒內點太多", js)
     rt = (Path(__file__).resolve().parent.parent / "gesture_toy" / "runtime.py").read_text(encoding="utf-8")
     assert '"click_gap": airmod.CLICK_GAP' in rt and air_mouse.CLICK_GAP > 0
+
+
+@pytest.mark.parametrize("js", JS, ids=lambda p: p.name)
+def test_no_function_is_declared_twice_in_the_same_scope(js):
+    """同一層宣告兩次同名的 function，後面那個默默蓋掉前面那個（app.js 的 flashStrip：「認到了」的亮光變成「沒執行」的黃光，
+    P4 只好在 nav.js 繞過去）。只看同一個縮排的（同一個 IIFE 裡的那一層）；不同的閉包各自的 draw() 不算。"""
+    seen: dict[tuple[str, str], int] = {}
+    for n, line in enumerate(js.read_text(encoding="utf-8").splitlines(), 1):
+        m = re.match(r"^(\s*)(?:async\s+)?function\s+([\w$]+)\s*\(", line)
+        if m and len(m.group(1)) <= 2:  # 檔案最上層、或包著整個檔案的那個 IIFE 的那一層
+            key = (m.group(1), m.group(2))
+            assert key not in seen, f"{js.name}:{n} 又宣告了一次 {m.group(2)}()（第一次在第 {seen[key]} 行）"
+            seen[key] = n
+
+
+def test_not_sent_is_its_own_amber_toast_and_the_confirm_is_on_the_row():
+    """``ActionResult.skipped``（沒送出，契約 4.3）不是錯誤：黃色的「沒送出：原因」，不是紅色的錯；有後果的項目按了第一下
+    （``confirm``＝幾秒內再按，計畫 1.9）寫在那一列上（``layout.confirm``），不跳會蓋住最下面那一列的提示。真的畫面在 e2e。"""
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    on_action = app[app.index("function onAction(ev)"):app.index("function applyConfig(")]
+    assert "ev.skipped" in on_action and "toast('skip'" in on_action and "'沒送出：'" in on_action
+    assert on_action.index("layout.confirm(") < on_action.index("claimParts('quietAction'")  # 先給那一列，P11 的鉤子照舊
+    css = (WEB / "app.css").read_text(encoding="utf-8")
+    assert re.search(r"\.toast\.skip\s*\{[^}]*border-color", css) and re.search(r"\.toast\.skip \.ico\s*\{[^}]*--amber", css)
+    assert "toast(ev.skipped ? 'skip' : 'err'" in (WEB / "log.js").read_text(encoding="utf-8")  # P11 不記名的那一種也一樣
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "confirm(id, secs)" in orbs and "再按一次確認（" in orbs

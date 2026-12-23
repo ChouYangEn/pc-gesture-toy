@@ -67,6 +67,7 @@ class Halo:
         self.overlay = overlay
         self._lock = threading.Lock()
         self.shown: tuple[int, int, str, str] | None = None
+        self.ringed: tuple | None = None  # S-B：畫著的「更多」環（(格子與字, 選了哪一格)）；None＝沒有
 
     def show(self, pos: tuple[int, int], state: str, label: str = "") -> None:
         key = (int(pos[0]), int(pos[1]), state, label)
@@ -76,16 +77,25 @@ class Halo:
             self.overlay.show(*key)
             self.shown = key
 
+    def ring(self, slots: dict[str, str] | None, selected: str | None = None) -> None:
+        """「更多」環（S-B）：跟上一次一樣就不叫 overlay；None＝收起環（光圈照舊）。"""
+        key = None if not slots else (tuple(sorted(slots.items())), selected)
+        with self._lock:
+            if key == self.ringed:
+                return
+            self.overlay.ring(dict(slots) if slots else None, selected)
+            self.ringed = key
+
     def hide(self) -> None:
         with self._lock:
-            if self.shown is None:
+            if self.shown is None and self.ringed is None:
                 return
-            self.shown = None
+            self.shown = self.ringed = None
             self.overlay.hide()
 
     def close(self) -> None:
         with self._lock:
-            self.shown = None
+            self.shown = self.ringed = None
             self.overlay.close()
 
 
@@ -274,7 +284,7 @@ class SystemExt(Extension):
         keys = [(keymod.lookup(k) or SimpleNamespace(name=k)).name for k in getattr(action, "keys", ())]
         if not keys or all(k in GLOBAL_KEYS for k in keys):
             return None
-        fg = self._target()
+        fg = self.target()
         if fg is not None and fg.elevated:
             return NOT_SENT_ELEVATED
         return None
@@ -293,8 +303,9 @@ class SystemExt(Extension):
             return None
         return None if fg is None or self._is_own(fg) else fg
 
-    def _target(self) -> Any:
-        """快捷鍵會送到哪個視窗：現在最前面的（不是我們的）；我們在最前面＝叫出之前的那一個。"""
+    def target(self) -> Any:
+        """快捷鍵會送到哪個視窗：現在最前面的（不是我們的）；我們在最前面＝叫出之前的那一個。
+        ``kitsend.target``（P6：工具組的鍵送給誰）也問這裡——同一條規則只有一份。只在記憶體，不要寫進 log。"""
         return self._read_foreground() or self._fg
 
     def on_ui(self, op: str, source: str) -> None:
@@ -379,6 +390,9 @@ class SystemExt(Extension):
         if state in ("engaged", "dragging", "pressed") and self._elevated_under(pos):
             state, label = "blocked", HALO_ELEVATED
         self.halo.show(pos, state, label)
+        ring = getattr(self.rt.air, "halo_ring", None)  # S-B：「更多」環的八格（空中滑鼠說開著才畫）
+        got = ring() if callable(ring) and state == "ring" else None
+        self.halo.ring(*(got or (None, None)))
 
 
 def make(rt: Any) -> Extension:

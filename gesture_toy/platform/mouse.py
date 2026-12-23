@@ -1,5 +1,7 @@
 """滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動（可以小於一格、水平）、
 讀游標在哪、主螢幕多大、系統的「連按兩下」時間與範圍、游標底下是不是系統管理員的視窗（按下之前問）。
+S-B 加的：點擊帶著 Ctrl／Shift（「下一下加 Ctrl」：**跟點擊一起送**，中間不會有按著的修飾鍵）、拖曳時按著的修飾鍵
+（:meth:`Mouse.keys`，空中滑鼠放開拖曳時一定一起放開）、Ctrl＋滾輪（兩手縮放：:meth:`Mouse.zoom`，也是一次送完）。
 
 座標一律是**主螢幕**上的 0～1（左上 (0, 0)、右下 (1, 1)）；換成像素是這一層的事。
 
@@ -61,6 +63,13 @@ UP_FLAG = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP, "middle": M
 X_DATA = {"x1": XBUTTON1, "x2": XBUTTON2}  # 側鍵是哪一顆寫在 mouseData
 
 
+# S-B：只有這兩個修飾鍵（「下一下加 Ctrl／Shift」、Ctrl＋滾輪＝縮放）；Alt、Win 會叫出選單、開始畫面，不給
+MODIFIERS = ("ctrl", "shift")
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+VK_MOD = {"ctrl": 0x11, "shift": 0x10}
+VK_MASK = 0xE8  # 沒有指派的 VK：放開修飾鍵前按一下，單獨按放 Shift 不會切換輸入法的中英、單按 Ctrl 不會觸發「顯示指標位置」
+
 DOUBLE_RANGE = (4, 4)  # 系統的「連按兩下」範圍（像素）：讀不到時用這個（Windows 的預設）
 SCREEN = (1920, 1080)  # 主螢幕多大（像素）：讀不到時用這個
 
@@ -116,9 +125,31 @@ class Mouse(ABC):
             return None
         return None if got is None else bool(got)
 
-    def click(self, which: str = "left") -> None:
-        self.button(which, True)
-        self.button(which, False)
+    def keys(self, mods: Sequence[str], down: bool) -> None:
+        """按下（依序）／放開（反序）修飾鍵（:data:`MODIFIERS`）：S-B 的拖曳帶著 Ctrl／Shift。還沒做的平台丟 ``NotImplementedError``。"""
+        raise NotImplementedError("這個平台還沒有修飾鍵")
+
+    def click(self, which: str = "left", mods: Sequence[str] = ()) -> None:
+        """點一下；``mods``（S-B 的黏鍵）＝按著這幾個修飾鍵點，點完一定放開。"""
+        _check_mods(mods)
+        if mods:
+            self.keys(mods, True)
+        try:
+            self.button(which, True)
+            self.button(which, False)
+        finally:
+            if mods:
+                self.keys(mods, False)
+
+    def zoom(self, notches: int) -> None:
+        """Ctrl＋滾輪（S-B 的兩手縮放）：正的＝放大。滾輪送到游標底下的視窗（Windows 的預設），Ctrl 送完一定放開。"""
+        if not notches:
+            return
+        self.keys(("ctrl",), True)
+        try:
+            self.wheel(int(notches) * WHEEL_DELTA)
+        finally:
+            self.keys(("ctrl",), False)
 
     def position(self) -> tuple[float, float] | None:
         """游標現在在主螢幕的哪裡（0～1；在別的螢幕上會超出 0～1）。不知道回 None。
@@ -133,6 +164,12 @@ class Mouse(ABC):
 def _check_button(which: str) -> None:
     if which not in BUTTONS:
         raise PlatformError(f"不認得的滑鼠鍵：{which}")
+
+
+def _check_mods(mods: Sequence[str]) -> None:
+    bad = [m for m in mods if m not in MODIFIERS]
+    if bad:
+        raise PlatformError(f"不認得的修飾鍵：{bad}（只有 {' | '.join(MODIFIERS)}）")
 
 
 def _clamp01(x: float) -> float:
@@ -166,6 +203,13 @@ class DryRunMouse(Mouse):
         (self.down.add if down else self.down.discard)(which)
         self._log("down" if down else "up", which)
         log.info("[dry-run] 滑鼠 %s %s", which, "按下" if down else "放開")
+
+    def keys(self, mods: Sequence[str], down: bool) -> None:
+        """修飾鍵也記在 ``down``（跟滑鼠鍵同一個集合：測試結尾 ``down == set()``＝什麼鍵都沒按著，含鍵盤的修飾鍵）。"""
+        _check_mods(mods)
+        for m in (mods if down else tuple(reversed(mods))):
+            (self.down.add if down else self.down.discard)(m)
+            self._log("keydown" if down else "keyup", m)
 
     def scroll(self, notches: int) -> None:
         self._log("scroll", int(notches))
@@ -234,6 +278,38 @@ def mouse_inputs(events: Sequence[tuple[int, int, int, int]]):
     return arr
 
 
+def key_event(mod: str, down: bool) -> tuple[int, int]:
+    """修飾鍵 → ``(vk, flags)``（鍵盤的 INPUT；:func:`mixed_inputs` 收）。"""
+    _check_mods((mod,))
+    return (VK_MOD[mod], 0 if down else KEYEVENTF_KEYUP)
+
+
+def keys_around(mods: Sequence[str], events: Sequence[tuple]) -> list[tuple]:
+    """按著 ``mods`` 送 ``events``：依序按下修飾鍵 → 事件 → 一下沒有意義的鍵（:data:`VK_MASK`）→ 反序放開。一次送完，中間不會有按著的鍵。"""
+    if not mods:
+        return list(events)
+    _check_mods(mods)
+    return ([key_event(m, True) for m in mods] + list(events) + [(VK_MASK, 0), (VK_MASK, KEYEVENTF_KEYUP)]
+            + [key_event(m, False) for m in reversed(mods)])
+
+
+def mixed_inputs(events: Sequence[tuple], scan=lambda vk: 0):
+    """滑鼠與鍵盤混在一起的 ``INPUT`` 陣列：4 個數字＝滑鼠 ``(dx, dy, mouseData, flags)``、2 個數字＝鍵盤 ``(vk, flags)``。"""
+    from .win32 import INPUT, KEYBDINPUT, MOUSEINPUT
+
+    arr = (INPUT * len(events))()
+    for i, ev in enumerate(events):
+        if len(ev) == 2:
+            vk, flags = ev
+            arr[i].type = INPUT_KEYBOARD
+            arr[i].ki = KEYBDINPUT(int(vk), int(scan(vk)) & 0xFFFF, int(flags), 0, 0)
+        else:
+            dx, dy, data, flags = ev
+            arr[i].type = INPUT_MOUSE
+            arr[i].mi = MOUSEINPUT(int(dx), int(dy), int(data) & 0xFFFFFFFF, int(flags), 0, 0)
+    return arr
+
+
 def move_event(u: float, v: float, primary: tuple[int, int], virtual: tuple[int, int, int, int]):
     px, py = primary_pixel(u, v, primary)
     dx, dy = absolute(px, py, virtual)
@@ -280,8 +356,12 @@ class WindowsMouse(Mouse):
 
         from .win32 import INPUT
 
-        arr = mouse_inputs(events)
-        sent = self.platform.api.user32.SendInput(len(arr), arr, sizeof(INPUT))
+        u = self.platform.api.user32
+        if any(len(ev) == 2 for ev in events):  # 有鍵盤的（S-B 的修飾鍵）：掃描碼照 win32.py 的送鍵（有的程式看掃描碼）
+            arr = mixed_inputs(events, scan=lambda vk: u.MapVirtualKeyW(vk, 0))
+        else:
+            arr = mouse_inputs(events)
+        sent = u.SendInput(len(arr), arr, sizeof(INPUT))
         if sent != len(arr):
             err = getattr(ctypes, "get_last_error", lambda: 0)()  # 只有 Windows 的 ctypes 有
             raise PlatformError(f"SendInput（滑鼠）只送出 {sent}/{len(arr)} 個事件（錯誤碼 {err}）；"
@@ -305,6 +385,18 @@ class WindowsMouse(Mouse):
 
     def button(self, which: str, down: bool) -> None:
         self._send([button_event(which, down)])
+
+    def keys(self, mods: Sequence[str], down: bool) -> None:
+        if mods:
+            self._send([key_event(m, down) for m in (mods if down else tuple(reversed(mods)))])
+
+    def click(self, which: str = "left", mods: Sequence[str] = ()) -> None:
+        # 一次 SendInput：修飾鍵、按下、放開、放開修飾鍵中間不會插進別的輸入，也不會停在「按著」
+        self._send(keys_around(mods, [button_event(which, True), button_event(which, False)]))
+
+    def zoom(self, notches: int) -> None:
+        if notches:
+            self._send(keys_around(("ctrl",), [raw_wheel_event(int(notches) * WHEEL_DELTA)]))
 
     def scroll(self, notches: int) -> None:
         if notches:
