@@ -502,7 +502,7 @@ def test_show_places_the_window_then_tells_the_page_then_takes_focus(tmp_path, p
     rt.hub.publish = lambda ev: order.append("page:" + ev.get("op", "")) if ev.get("type") == "ui" else None
     rt.shell = webview.WebviewShell(rt, rt.url)
     try:
-        rt.ui_show(source="gesture")
+        rt.ui_show(source="hotkey")  # 要鍵盤的叫法才搶焦點（v0.4.0 P3：手勢叫出不搶，test_shell.py）
         assert order == ["place", "page:show", "focus"]
         order.clear()
         rt.shell.mode = "strip"

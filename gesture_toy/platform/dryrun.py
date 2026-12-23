@@ -126,14 +126,20 @@ class DryRunPlatform(Platform):
         return self.secure
 
     def listen_session(self, callback: Callable[[str], None]) -> Callable[[], None] | None:
+        # 聽不是「本來會做的事」：不記進 calls（每個 Runtime 一起來就聽，記了會干擾斷言 calls 的測試）；
+        # 有誰在聽看 session_listeners
         self._session_listeners.append(callback)
-        self._record("listen_session")
 
         def stop() -> None:
             if callback in self._session_listeners:
                 self._session_listeners.remove(callback)
 
         return stop
+
+    @property
+    def session_listeners(self) -> int:
+        """現在有幾個在聽工作階段的通知（測試用）。"""
+        return len(self._session_listeners)
 
     def emit_session(self, kind: str) -> None:
         """測試用：假裝 Windows 送來一個工作階段的通知。"""

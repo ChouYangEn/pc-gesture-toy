@@ -7,6 +7,10 @@
   決定展開或收起；``[app] edge_dwell``、``collapse_delay`` 可以調。
 - **系統匣**（pystray）：顯示／設定／鏡頭開關／結束。
 - 不出現在工作列與 Alt+Tab（WS_EX_TOOLWINDOW）：叫它靠快捷鍵、手勢、滑鼠碰邊、系統匣。
+- **焦點**（v040-experience.md 3.3）：只有要用鍵盤的叫法（快捷鍵、系統匣、點那一條）才搶焦點；手勢、滑鼠碰邊、
+  空中滑鼠開始時**顯示但不拿焦點**（``platform.show_without_focus``），你原本的視窗還是前景（送鍵、打字都照常到它）。
+- **全螢幕**（``system.py`` 每秒看一次，叫 :meth:`WebviewShell.set_fullscreen`）：遊戲而且手勢暫停中＝那一條藏起來、
+  碰右邊不展開，離開遊戲自己回來；影片、簡報＝那一條變細。
 
 視窗的位置一律用 Win32 的實體像素擺（``platform.place_window``），不靠 pywebview 的 move／resize
 （它們在不同縮放比例下的單位不一致）。這支在 Linux 上 import 得起來，但 ``run`` 只在 Windows 上跑；
@@ -26,10 +30,14 @@ from .edge import EdgeConfig, EdgeWatcher
 log = logging.getLogger(__name__)
 
 STRIP_W = 12        # 收起來那一條的寬（DIP）
+STRIP_W_VIDEO = 4   # 全螢幕影片、簡報時那一條的寬：細一點，不擋畫面
 STRIP_H = 168       # 高
 PRACTICE_W = 980    # 練習場開著時的寬
 TICK = 0.05         # 讀游標的間隔（秒）
 SINK = 0.28         # 收起時等網頁的「沉下去」動畫播完再縮視窗
+# 叫出來時要搶焦點的來源：要用鍵盤的（快捷鍵＝方向鍵、系統匣、點那一條＝滑鼠本來就點下去了）。
+# 其他（手勢、滑鼠碰邊、空中滑鼠開始、手勢執行的選單）＝顯示但不拿焦點：手在選球不需要鍵盤（3.3）
+FOCUS_SOURCES = frozenset({"hotkey", "tray", "ui"})
 
 
 class WebviewShell:
@@ -44,6 +52,7 @@ class WebviewShell:
         self.tray: Any = None
         self.mode = "expanded"     # expanded｜strip｜hidden
         self.panel = "none"
+        self.fullscreen = "none"   # none｜video｜game（system.py 給的；game＝手勢暫停中的全螢幕遊戲）
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self.watcher = EdgeWatcher(self.edge_config(), expanded=True)
@@ -75,7 +84,8 @@ class WebviewShell:
 
     def strip_rect(self) -> Rect:
         _screen, work, dpi = self._screen()
-        w, h = scale(STRIP_W, dpi), min(scale(STRIP_H, dpi), work.height)
+        width = STRIP_W_VIDEO if self.fullscreen == "video" else STRIP_W
+        w, h = scale(width, dpi), min(scale(STRIP_H, dpi), work.height)
         top = work.top + (work.height - h) // 2
         return Rect(work.right - w, top, work.right, top + h)
 
@@ -91,8 +101,14 @@ class WebviewShell:
     def is_visible(self) -> bool:
         return self.mode == "expanded"
 
+    @staticmethod
+    def takes_focus(source: str) -> bool:
+        """這樣叫出來要不要搶焦點（:data:`FOCUS_SOURCES`）。"""
+        return source in FOCUS_SOURCES
+
     def expand(self, source: str = "ui", focus: bool = True) -> None:
-        """把視窗擺回右邊、整個高度。滑鼠碰邊叫出來的不搶焦點；快捷鍵、手勢、系統匣叫出來的要焦點（鍵盤才能用）。
+        """把視窗擺回右邊、整個高度。快捷鍵、系統匣、點那一條叫出來的要焦點（鍵盤才能用）；手勢、滑鼠碰邊、
+        空中滑鼠叫出來的**不**搶焦點（藏起來的也用「顯示但不啟用」叫回來；3.3）。
 
         ``focus=False``：只擺視窗，焦點等一下再搶（:meth:`focus`）——runtime 先讓網頁開始播「升起來」，
         搶焦點（Windows 的前景鎖，20～60 ms）不擋在「看得到」前面。
@@ -107,16 +123,18 @@ class WebviewShell:
             was = self.mode
             self.mode = "expanded"
             if was == "hidden" and self.window is not None:
-                self.window.show()
+                # pywebview 的 show() 一定會 Activate()：只有要焦點的才用它
+                if self.takes_focus(source) or not self.platform.show_without_focus(WINDOW_TITLE):
+                    self.window.show()
             self.platform.place_window(WINDOW_TITLE, self.full_rect())
         if focus:
             self.focus(source)
 
     def focus(self, source: str = "ui") -> None:
-        """叫出來之後搶焦點（鍵盤才能用）；滑鼠碰邊叫出來的不搶。"""
+        """叫出來之後搶焦點（鍵盤才能用）；手勢、滑鼠碰邊、空中滑鼠叫出來的不搶（:meth:`takes_focus`）。"""
         from ..runtime import WINDOW_TITLE
 
-        if source != "edge" and self.mode == "expanded":
+        if self.takes_focus(source) and self.mode == "expanded":
             self.platform.focus_window(WINDOW_TITLE)
 
     def collapse(self, source: str = "ui") -> None:
@@ -136,7 +154,10 @@ class WebviewShell:
             if self.watcher.state != "collapsed":  # 這 0.28 秒裡又被叫出來了
                 return
             dock = self.app.dock
-            if dock == "edge":
+            if dock == "edge" and self.fullscreen == "game":
+                self._hide_window()  # 遊戲中：連那一條也不留（離開遊戲 set_fullscreen 會放回來）
+                self.mode = "hidden"
+            elif dock == "edge":
                 self.platform.place_window(WINDOW_TITLE, self.strip_rect())
                 self.mode = "strip"
             elif dock == "tray" and self.window is not None:
@@ -145,6 +166,36 @@ class WebviewShell:
             else:
                 self.platform.minimize_window(WINDOW_TITLE)
                 self.mode = "hidden"
+        self.rt.hub.publish({"type": "ui", "op": "strip" if self.mode == "strip" else "hidden"})
+
+    def _hide_window(self) -> None:
+        from ..runtime import WINDOW_TITLE
+
+        if self.window is not None:
+            self.window.hide()
+        else:
+            self.platform.minimize_window(WINDOW_TITLE)
+
+    def set_fullscreen(self, state: str) -> None:
+        """``system.py`` 說前景是不是全螢幕（``none``｜``video``｜``game``）。收起來的時候才有差：
+        遊戲＝那一條藏起來（碰右邊也不展開）；影片＝那一條變細；回到一般＝放回原本的那一條。**不搶焦點**。"""
+        from ..runtime import WINDOW_TITLE
+
+        with self._lock:
+            old, self.fullscreen = self.fullscreen, state
+            if old == state or self.mode == "expanded" or self.app.dock != "edge":
+                return
+            if state == "game":
+                if self.mode != "strip":
+                    return
+                self._hide_window()
+                self.mode = "hidden"
+            else:
+                if self.mode == "hidden" and not self.platform.show_without_focus(WINDOW_TITLE):
+                    log.info("離開全螢幕：那一條叫不回來（不搶焦點的話），等下次展開")
+                    return
+                self.platform.place_window(WINDOW_TITLE, self.strip_rect())
+                self.mode = "strip"
         self.rt.hub.publish({"type": "ui", "op": "strip" if self.mode == "strip" else "hidden"})
 
     def set_panel(self, panel: str) -> None:
@@ -166,7 +217,8 @@ class WebviewShell:
         """讀一次游標、問 EdgeWatcher；要展開或收起就走 runtime 的那一條路（跟快捷鍵一樣）。"""
         screen, _work, _dpi = self._screen()
         hold = self.panel != "none"
-        action = self.watcher.tick(self.clock(), self.platform.cursor_pos(), screen, self.current_rect(), hold=hold)
+        action = self.watcher.tick(self.clock(), self.platform.cursor_pos(), screen, self.current_rect(), hold=hold,
+                                   blocked=self.fullscreen == "game")
         if action == "expand":
             self.rt.ui_show(source="edge")
         elif action == "collapse":
