@@ -25,8 +25,12 @@
   （中指贏：> ``pinch_off``；食指贏：> ``pinch_on``，中指會跟著彎）；碰到後 0.1 秒內每一格都要是同一根，決定了就不改。
   不然＝「不確定」→ 什麼都不送（光圈閃一下「沒認出是哪根手指」）。寧可漏、不可錯鍵。
 - **延後按下**：捏的那一刻什麼都不送。放開時（＝點：按下與放開一起送在凍住的那一點，再等 0.1 秒確定手還在）或離開死區時
-  （＝拖：在凍住的那一點按下）才送。捏住不動滿 ``more_hold`` 秒＝「按住」（S-B 的「更多」環從這裡接，:attr:`AirMouse.ring`；
-  現在原地放開＝不點、移出死區照樣是拖）。
+  （＝拖：在凍住的那一點按下）才送。捏住不動滿 ``more_hold`` 秒＝「按住」：「更多」環長出來（S-B，``lab/more.py``、
+  :attr:`AirMouse.ring`）——往一格移、放開＝在凍住的那一點送那個鍵（中鍵、右鍵）或選「下一下加 Ctrl／Shift」「中鍵拖」，
+  原地放開＝不點。``more_hold = 0``（沒有環）：原地放開＝不點、移出死區照樣是拖。
+- S-B 的另外三樣（``lab/more.py``）：黏鍵（下一下的點、拖帶著 Ctrl／Shift，跟點擊一起送、不一直按著）、中鍵拖（下一下拖按的是中鍵；
+  拖曳寬限、放開的規則跟左鍵拖一樣）、兩手縮放（另一隻手由 runtime 給：``update(..., other=)``，過了 presence 的規則才有）；
+  進階的「拇指碰無名指＝中鍵」要校正量過（``ring_pinch_ok``）。
 - 拇指碰食指：點一下（0.6 秒內放開）／雙擊、三擊（同一群、送在第一下的位置）／捏住移動＝拖（含拖著選字）。
 - 拇指碰中指：0.35 秒內放開、沒移動＝右鍵；捏住移動＝捲（第一個 1 公分決定直的還是橫的，之後鎖住；放開時甩一下＝慣性）。
 - 要碰實：碰著的那幾格拇指尖離指尖（中位數）< 0.22 個手掌（拿手機滑螢幕、握杯子時拇指只是靠著，不算）。
@@ -54,6 +58,7 @@ from typing import Mapping
 
 from ..gestures.navigator import HandSample
 from ..gestures.strokes import PALM_CM
+from . import more
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +90,8 @@ SCREEN_EDGE = 0.002  # 游標離螢幕邊這麼近＝已經在邊上（不用提
 PINCH_ON, PINCH_OFF = 0.35, 0.55  # 拇指尖到指尖 ÷ 手掌：碰到／分開（[gestures] 的預設；「捏著」照 tracker 的判斷）
 DISTINCT = 1.5      # 「哪一根」：另外每一根都要比贏的那根遠這麼多倍（也要 > PINCH_OFF）
 FIRM = 0.22         # 要碰實：碰著的那幾格拇指尖到指尖的中位數 < 這個（手掌）才會點、拖（tracker 的 pinch_on 0.35 只是「靠近」）
+# 上面三個是預設的 [gestures] pinch_on／pinch_off 時的數字；校正（P12）寫了自己的 pinch_on／pinch_off，空中滑鼠跟著
+# （AirMouse.set_pinch：碰到／分開照設定，要碰實照 pinch_on 的比例縮放——FIRM 是 pinch_on 的 0.63 倍，量的是同一隻手的同一種距離）
 DECIDE = 0.1        # 碰到後這麼久之內每一格都要是同一根（決定了就不改）
 DEAD_ZONE = 0.25    # 按下的死區（手掌）：錨點離按下的位置超過這麼多才開始拖
 RIGHT_MOVE = 0.15   # 拇指碰中指：移動超過這麼多（手掌）＝捲，這一次不會右鍵
@@ -135,7 +142,8 @@ MOVE_EPS = 1e-4     # 游標變這麼少就不送（累積起來，夠了再送�
 FLASH = 0.8         # 光圈閃一下「沒認出是哪根手指」「系統管理員：點不到」多久
 
 HALO_TEXT = {"frame": "快出畫面了", "region": "到邊了", "burst": "點太快了", "unsure": "沒認出是哪根手指",
-             "elevated": "系統管理員：點不到", "held": "放開＝不點", "scroll": "捲動", "settling": "對位中"}
+             "elevated": "系統管理員：點不到", "held": "放開＝不點", "scroll": "捲動", "settling": "對位中",
+             "zoom": "縮放"}
 
 
 @dataclass(frozen=True)
@@ -161,6 +169,10 @@ class AirMouseConfig:
     momentum: bool = True          # 捲動甩一下放開會繼續滑
     triple_click: bool = True      # 同一群的第三下＝三擊（選一整段）
     more_hold: float = 0.6         # 捏住不動幾秒＝「按住」（S-B 的「更多」環）；0＝不要環
+    middle_click: str = "menu"     # S-B：menu（「更多」環）｜ring_pinch（拇指碰無名指；校正量過才有作用）｜off
+    sticky_keys: bool = True       # S-B：環上的「下一下加 Ctrl／Shift」
+    zoom: str = "two_hands"        # S-B：two_hands（兩手捏住拉開／靠近＝Ctrl＋滾輪）｜off
+    ring_pinch_ok: bool = False    # 校正量過「無名指分得開」（P12 寫；9.4）：沒有它 middle_click = "ring_pinch" 照樣走環
     overlay: bool = True           # 游標旁的光圈（P3 畫）
     idle_off: float = 0.0          # 手不見幾「分鐘」就關掉；0＝不關（手不見只是暫停）
     hotkey: tuple[str, ...] = ("ctrl", "alt", "m")  # 開／關；[] 不註冊
@@ -180,6 +192,31 @@ class AirMouseConfig:
 
     def curve(self) -> tuple[float, float, float, float]:
         return self.gain or GAINS.get(self.speed, GAINS["normal"])
+
+    # 小抄那幾列（controls.MOUSE_SHEET）：S-B 的鍵開著沒有
+    @property
+    def ring_on(self) -> bool:
+        return bool(more.slots_for(self))
+
+    @property
+    def ring_sticky(self) -> bool:
+        return self.ring_on and self.sticky_keys
+
+    @property
+    def ring_middle(self) -> bool:
+        return self.ring_on and self.middle_click != "off"
+
+    @property
+    def ring_plain(self) -> bool:
+        return self.ring_on and self.middle_click == "off"
+
+    @property
+    def zoom_two(self) -> bool:
+        return self.zoom == "two_hands"
+
+    @property
+    def ring_pinch_on(self) -> bool:
+        return more.ring_pinch_on(self)
 
 
 # ---------------------------------------------------------------- 純函式
@@ -238,7 +275,7 @@ def anchor_of(s: HandSample, mode: str = "knuckle") -> tuple[float, float]:
     return (KNUCKLE_W * k[0] + (1 - KNUCKLE_W) * c[0], KNUCKLE_W * k[1] + (1 - KNUCKLE_W) * c[1])
 
 
-def finger_of(s: HandSample) -> str | None:
+def finger_of(s: HandSample, on: float = PINCH_ON, off: float = PINCH_OFF) -> str | None:
     """這一格拇指碰的是哪一根（:data:`DISTINCT`）：``index``｜``middle``｜``unsure``；沒有碰＝None。
     「碰」照 tracker／presence 給的旗標（``pinching``、``middle_pinch``：presence 拿掉的就是沒碰）；距離只拿來判「贏得明不明顯」：
     另外每一根都要比贏的那根遠 1.5 倍以上、自己也沒有碰到。
@@ -258,18 +295,18 @@ def finger_of(s: HandSample) -> str | None:
     i = 0 if s.pinching else 1
     near = r[i]
     others = [r[j] for j in range(3) if j != i]
-    if near >= PINCH_ON:  # 正在分開（捏住與放開兩個門檻中間）：只要沒有別根更近，就還是這一根（放開不是換手指）
+    if near >= on:  # 正在分開（捏住與放開兩個門檻中間）：只要沒有別根更近，就還是這一根（放開不是換手指）
         return ("index", "middle")[i] if all(o > near for o in others) else "unsure"
-    floor = PINCH_ON if i == 0 else PINCH_OFF
+    floor = on if i == 0 else off
     if all(o > max(DISTINCT * near, floor) for o in others):
         return ("index", "middle")[i]
     return "unsure"
 
 
-def touching(s: HandSample) -> bool:
+def touching(s: HandSample, on: float = PINCH_ON) -> bool:
     """拇指還碰著食指或中指（回來的時候還捏著的那一次不算）。"""
     r = s.fingers
-    return s.pinching or s.middle_pinch or (r is not None and min(r[0], r[1]) < PINCH_ON)
+    return s.pinching or s.middle_pinch or (r is not None and min(r[0], r[1]) < on)
 
 
 class PalmEuro:
@@ -333,9 +370,13 @@ class Press:
         v = sorted(self.near)
         return v[(len(v) - 1) // 2]
     held: bool = False              # 捏住不動滿 more_hold 秒了（「更多」環的位置）
+    rang: bool = False              # 這一次捏已經開過「更多」環了（一次捏只開一次）
     drag_t: float | None = None
     scroll: str = ""                # 捲動中：v｜h
     v_axis: float = 0.0             # 捲動那一軸最後的速度（公分／秒，給慣性）
+
+
+FINGER_AT = {"index": 0, "middle": 1, "ring": 2}  # HandSample.fingers 裡是第幾個
 
 
 class AirMouse:
@@ -348,8 +389,8 @@ class AirMouse:
         self.mouse = mouse or DryRunMouse()
         self.active = False
         self.reason = ""
-        self.ring = None  # S-B：「更多」環接在這裡（捏住不動滿 more_hold 秒之後）；None＝沒有環
         self._lock = threading.RLock()
+        self.set_pinch(PINCH_ON, PINCH_OFF)
         self._reset(0.0)
 
     def _reset(self, t: float | None) -> None:
@@ -400,6 +441,13 @@ class AirMouse:
         self.glide: tuple[float, tuple[float, float] | None] | None = None  # 絕對對應：手回來時游標滑過去 (t0, 起點)
         self.flash: tuple[str, float] | None = None  # 光圈閃一下：(HALO_TEXT 的 key, 到什麼時候)
         self.screen = (1920, 1080)
+        # S-B（lab/more.py）
+        self.ring: more.Ring | None = None    # 開著的「更多」環（捏住不動滿 more_hold 秒之後）；None＝沒開
+        self.sticky = more.Sticky()           # 下一下加 Ctrl／Shift、下一下拖用中鍵
+        self.zoom = more.Zoom()               # 兩手縮放
+        self.other: HandSample | None = None  # 這一格另一隻手（runtime 給；過了 presence 的規則才有）
+        self.drag_btn = "left"                # 拖曳按著的是哪個鍵（中鍵拖＝middle）
+        self.drag_mods: tuple[str, ...] = ()  # 拖曳一起按著的修飾鍵（黏鍵）：放開拖曳時一起放開
 
     @property
     def status(self) -> str:
@@ -409,6 +457,14 @@ class AirMouse:
         return "paused" if self.paused else "active"
 
     # ------------------------------------------------------------ 開關
+
+    def set_pinch(self, on: float, off: float) -> None:
+        """``[gestures] pinch_on``／``pinch_off``（校正會寫自己的）：碰到、分開照它，要碰實（FIRM）照 pinch_on 的比例縮放。
+        runtime 開始時與每次套用設定時叫。"""
+        on = float(on) if on and on > 0 else PINCH_ON
+        off = float(off) if off and off > on else max(PINCH_OFF, on * PINCH_OFF / PINCH_ON)
+        with self._lock:
+            self.pinch_on, self.pinch_off, self.firm = on, off, FIRM * on / PINCH_ON
 
     def set_config(self, cfg: AirMouseConfig) -> None:
         with self._lock:
@@ -443,13 +499,27 @@ class AirMouse:
         if self.dragging:
             self.dragging = False
             try:
-                self.mouse.button("left", False)
+                self._drag_up()
             except Exception:  # noqa: BLE001 — 放開失敗也要繼續停下來
-                log.exception("放開滑鼠左鍵失敗")
+                log.exception("放開拖曳的鍵失敗")
         self.press = None
         self.pending = None
         self.momentum = None
         self.scroll_ref = None
+        self.ring = None
+        self.sticky.clear()
+        self.zoom.reset()
+
+    def _drag_up(self) -> str:
+        """放開拖曳按著的鍵（左鍵或中鍵），再放開一起按著的修飾鍵（一定先放鍵、再放修飾鍵）。回傳是哪個鍵。"""
+        btn, mods = self.drag_btn, self.drag_mods
+        self.drag_btn, self.drag_mods = "left", ()
+        try:
+            self.mouse.button(btn, False)
+        finally:
+            if mods:
+                self.mouse.keys(mods, False)
+        return btn
 
     def public(self) -> dict:
         # active＝開著（含暫停）；舊的網頁只看它也不會把暫停當成關掉
@@ -457,7 +527,14 @@ class AirMouse:
                 "hint": self.hint if self.active else "", "reason": self.reason, "hand": self.owner,
                 "cursor": [round(self.cursor[0], 4), round(self.cursor[1], 4)] if self.cursor else None,
                 "dragging": self.dragging, "scrolling": self.scroll_ref is not None, "precision": self.lock,
-                "speed": "custom" if self.cfg.gain else self.cfg.speed, "mouse": getattr(self.mouse, "name", "")}
+                "speed": "custom" if self.cfg.gain else self.cfg.speed, "mouse": getattr(self.mouse, "name", ""),
+                **self.more_public()}
+
+    def more_public(self) -> dict:
+        """S-B 給畫面的（橫幅、設定頁）：開著的環、黏鍵、兩手縮放。"""
+        return {"ring": self.ring.public(self.sticky) if self.ring is not None and self.active else None,
+                "sticky": self.sticky.public(), "zoom": self.zoom.state if self.active else "idle",
+                "drag_button": self.drag_btn if self.dragging else ""}
 
     # ------------------------------------------------------------ 給 presence（P1）：跟丟、在忙之後接回來
 
@@ -494,16 +571,36 @@ class AirMouse:
                 return ("paused", HALO_TEXT["settling"] if self.wait == "settling" else "")
             if self.flash is not None and self.t < self.flash[1]:
                 return ("blocked", HALO_TEXT[self.flash[0]])
+            if self.ring is not None:  # S-B：「更多」環（八格是 halo_ring 給的）；小字＝放開會做什麼
+                return ("ring", self.ring.label(self.sticky))
+            if self.zoom.state == "active":
+                return ("pressed", HALO_TEXT["zoom"])
+            tag = self._tag()  # S-B：黏鍵（「Ctrl」「中鍵拖」）一直看得到
             if self.dragging:
-                return ("dragging", "")
+                return ("dragging", tag)
             if self.scroll_ref is not None or self.momentum is not None:
                 return ("engaged", HALO_TEXT["scroll"])
             p = self.press
             if p is not None and not p.blocked and p.finger != "unsure":
-                return ("pressed", HALO_TEXT["held"] if p.held and self.ring is None else "")
+                return ("pressed", HALO_TEXT["held"] if p.held and self.ring is None else tag)
             if self.hint in ("frame", "region"):
                 return ("warn", HALO_TEXT[self.hint])
-            return ("engaged", "")
+            return ("engaged", tag)
+
+    def halo_ring(self) -> tuple[dict[str, str], str | None] | None:
+        """「更多」環的八格（P3 的光圈畫：``overlay.ring(slots, selected)``）：({格子: 字}, 選了哪一格)；None＝沒開。"""
+        with self._lock:
+            if self.ring is None or not self.active or self.paused:
+                return None
+            return self.ring.words(self.sticky), self.ring.selected
+
+    def _tag(self) -> str:
+        if self.dragging and (self.drag_mods or self.drag_btn != "left"):
+            words = ["Ctrl" if m == "ctrl" else "Shift" for m in self.drag_mods]
+            if self.drag_btn == "middle":
+                words.append("中鍵")
+            return "＋".join(words)
+        return self.sticky.label()
 
     # ------------------------------------------------------------ 每一格
 
@@ -518,14 +615,18 @@ class AirMouse:
                 return h, samples[h]
         return None, None
 
-    def update(self, t: float, samples: Mapping[str, HandSample]) -> list[dict]:
-        """一格：移動游標、點擊、拖曳、捲動、暫停與接著移。回傳給畫面的事件（移動不回）。滑鼠出錯就停下來。"""
+    def update(self, t: float, samples: Mapping[str, HandSample], other: HandSample | None = None) -> list[dict]:
+        """一格：移動游標、點擊、拖曳、捲動、暫停與接著移。回傳給畫面的事件（移動不回）。滑鼠出錯就停下來。
+        ``other``：另一隻手（兩手縮放；runtime 的 ``lab.more.zoom_partner`` 過了 presence 的規則才給）。"""
         with self._lock:
             if not self.active:
                 return []
             out: list[dict] = []
+            self.other = other
             try:
                 self._update(t, samples, out)
+                if self.ring is not None and (self.paused or self.press is None or not self.press.held):
+                    self._close_ring(out, "gone")  # 環只在「捏住不動」的那一次捏開著
             except Exception as exc:  # noqa: BLE001 — 動不了游標（例如 macOS 還沒做）：停下來、說為什麼
                 log.exception("空中滑鼠出錯")
                 stopped = self.stop(t, f"error: {exc}")
@@ -598,13 +699,17 @@ class AirMouse:
             self.trail.popleft()
 
         can_click = not near_edge(s) and self.glide is None
+        if self.sticky.expire(t):
+            out.append({"op": "sticky", **self.sticky.public()})
         if self.pending is not None and t >= self.pending[0]:
             self._commit(t, can_click, out)
-        if self.need_open and not touching(s):
+        if self.need_open and not touching(s, self.pinch_on):
             self.need_open = False
+        self._zoom_frame(t, s, out)  # S-B：兩手縮放（先看：兩隻手都捏住時，這隻手的這一次捏就不是點、拖、環）
         if self.press is not None:
             self._pressed(t, s, f, out)
-        elif not self.need_open and (s.pinching or (s.middle_pinch and (cfg.right_click or cfg.scroll_middle))):
+        elif not self.need_open and (s.pinching or (s.middle_pinch and (cfg.right_click or cfg.scroll_middle))
+                                     or (cfg.ring_pinch_on and more.ring_finger_of(s, self.pinch_on, self.pinch_off))):
             self._press_start(t, s, f, can_click)
         elif cfg.scroll_two and s.two_up:
             self._scroll_two(s, out)
@@ -623,10 +728,15 @@ class AirMouse:
         """沒有手（presence 說暫停、對位中，或指尖出了畫面）：馬上放開按著的鍵、取消還沒送出的點擊、停掉慣性；游標留在原地。"""
         if self.dragging:  # 鍵絕對不能一直按著
             self.dragging = False
-            self.mouse.button("left", False)
-            out.append({"op": "up", "reason": "lost"})
+            btn = self._drag_up()
+            out.append({"op": "up", "reason": "lost", **({"button": btn} if btn != "left" else {})})
         if self.pending is not None:
             out.append({"op": "click_cancelled", "reason": "lost"})
+        self._close_ring(out, "lost")
+        if self.sticky.clear():  # 黏鍵：任何暫停、離開都放掉（9.6）
+            out.append({"op": "sticky", **self.sticky.public()})
+        if self.zoom.engaged:
+            self._zoom_end(out, "lost")
         self.press = None
         self.pending = None
         self.scroll_ref = None
@@ -656,7 +766,7 @@ class AirMouse:
         self._rebase()
         self.palm_ref = max(s.palm, 1e-4)
         self.calm_since = None
-        self.need_open = touching(s)
+        self.need_open = touching(s, self.pinch_on)
         if self.cfg.mapping == "absolute":
             self.glide = (t, self.cursor)
         log.debug("空中滑鼠接著移（%s）", self.cfg.mapping)
@@ -707,13 +817,13 @@ class AirMouse:
     def _approaching(self, t: float, s: HandSample) -> bool:
         """拇指正在往食指或中指靠（距離在縮、已經 < pinch_off）：凍住，最多 APPROACH_MAX 秒（沒碰到就放）。"""
         r = s.fingers
-        near = min(r[0], r[1]) if r is not None else (PINCH_OFF * 0.9 if s.closing else 9.0)
+        near = min(r[0], r[1]) if r is not None else (self.pinch_off * 0.9 if s.closing else 9.0)
         prev, self.prev_near = self.prev_near, near
-        if near >= PINCH_OFF:
+        if near >= self.pinch_off:
             self.approach_t = None
             return False
         if self.approach_t is None:
-            if prev is None or (r is not None and near < prev - 1e-3) or (r is None and prev >= PINCH_OFF):
+            if prev is None or (r is not None and near < prev - 1e-3) or (r is None and prev >= self.pinch_off):
                 self.approach_t = t
             else:
                 return False
@@ -727,7 +837,7 @@ class AirMouse:
         if not self.dragging:
             approach = self._approaching(t, s)
             frozen = (approach or self.pending is not None or t < self.frozen_until or self.scroll_ref is not None
-                      or (p is not None and not p.blocked and p.finger != "unsure"))
+                      or (p is not None and not p.blocked and p.finger != "unsure") or self.zoom.engaged)
         if frozen:
             if not self.frozen:
                 self._rewind(t)
@@ -856,10 +966,10 @@ class AirMouse:
         """記下每一次拇指碰到食指或中指（< pinch_on，分開到兩個門檻中間才算結束）：一直在碰的手＝打字、按空白鍵、比手畫腳。"""
         r = s.fingers
         near = min(r[0], r[1]) if r is not None else (0.0 if (s.pinching or s.middle_pinch) else 1.0)
-        if near < PINCH_ON and not self.dipping:
+        if near < self.pinch_on and not self.dipping:
             self.dips.append(t)
             self.dipping = True
-        elif near > (PINCH_ON + PINCH_OFF) / 2:
+        elif near > (self.pinch_on + self.pinch_off) / 2:
             self.dipping = False
         while self.dips and t - self.dips[0] > FIDGET_WINDOW:
             self.dips.popleft()
@@ -872,7 +982,9 @@ class AirMouse:
             pass
 
     def _press_start(self, t: float, s: HandSample, f: tuple[float, float], can_click: bool) -> None:
-        finger = finger_of(s)
+        finger = self._finger(s)
+        if finger is None and self.cfg.ring_pinch_on and more.ring_finger_of(s, self.pinch_on, self.pinch_off):
+            finger = "ring"  # S-B：拇指碰無名指＝中鍵（校正量過才有）
         if finger is None:
             return
         if finger == "middle" and not (self.cfg.right_click or self.cfg.scroll_middle):
@@ -884,7 +996,7 @@ class AirMouse:
                    else "moving" if self.hand_speed > FAST_PRESS else "fidget" if fidget else "")
         nodrag = self.calm_since is None or t - self.calm_since < STILL_BEFORE_DRAG
         r = s.fingers
-        near = [r[0 if finger == "index" else 1]] if r is not None and finger in ("index", "middle") else []
+        near = [r[FINGER_AT[finger]]] if r is not None and finger in FINGER_AT else []
         self.press = Press(t0=t, finger=finger, anchor0=f, blocked=blocked, nodrag=nodrag, held_until=t, dip=dip,
                            near=near)
 
@@ -892,9 +1004,11 @@ class AirMouse:
         r = s.fingers
         if finger == "index":
             return s.pinching
+        if finger == "ring":
+            return more.ring_held(s, self.pinch_off)
         if finger == "middle":
-            return s.middle_pinch or (r is not None and r[1] < PINCH_OFF)
-        return s.pinching or s.middle_pinch or (r is not None and min(r) < PINCH_OFF)
+            return s.middle_pinch or (r is not None and r[1] < self.pinch_off)
+        return s.pinching or s.middle_pinch or (r is not None and min(r) < self.pinch_off)
 
     def _hold_at(self) -> float:
         return self.cfg.more_hold if self.cfg.more_hold > 0 else CLICK_SLOW
@@ -902,7 +1016,7 @@ class AirMouse:
     def _pressed(self, t: float, s: HandSample, f: tuple[float, float], out: list[dict]) -> None:
         p = self.press
         if not p.decided:
-            got = finger_of(s)
+            got = self._finger(s)
             if got is not None and got != p.finger:
                 p.finger = "unsure"  # 開頭的 0.1 秒裡換了手指：寧可漏
             if t - p.t0 >= DECIDE - 1e-6:
@@ -912,8 +1026,8 @@ class AirMouse:
                     out.append({"op": "click_cancelled", "reason": "unsure"})
         if self._held(s, p.finger):
             p.open, p.held_until = 0, t
-            if s.fingers is not None and p.finger in ("index", "middle"):
-                p.near.append(s.fingers[0 if p.finger == "index" else 1])
+            if s.fingers is not None and p.finger in FINGER_AT:
+                p.near.append(s.fingers[FINGER_AT[p.finger]])
         else:
             if not p.open:
                 p.open_t = t
@@ -926,27 +1040,30 @@ class AirMouse:
         p.far = max(p.far, moved)
         if p.blocked or not p.decided:
             return
-        if p.finger == "index":
+        if p.finger in ("index", "ring"):  # 無名指（S-B，量過才有）：點＝中鍵、捏住移動＝中鍵拖
             if self.dragging:
                 if p.drag_t is not None and t - p.drag_t > DRAG_MAX:
                     self.dragging = False
-                    self.mouse.button("left", False)
+                    btn = self._drag_up()
                     p.blocked = "too_long"
                     self.frozen_until = t + RELEASE_FREEZE
                     log.info("拖曳按太久了（%.0f 秒）：先放開", DRAG_MAX)
-                    out.append({"op": "up", "button": "left", "reason": "too_long"})
+                    out.append({"op": "up", "button": btn, "reason": "too_long"})
+            elif self.ring is not None:
+                self._ring_point(t, f, out)  # S-B：環開著，移動是在選方向
             elif moved > DEAD_ZONE:
                 if p.nodrag:
                     p.blocked = "moving"  # 捏之前手沒停：可以點、不能拖（游標放開，照常跟手）
-                elif p.firm > FIRM:
+                elif p.firm > self.firm:
                     p.blocked = "loose"   # 拇指只是靠著（拿手機、杯子）：不拖
-                elif p.held and self.ring is not None:
-                    pass  # S-B：環開著，移動是在選方向
                 else:
                     self._drag_start(t, f, out)
-            elif not p.held and t - p.t0 >= self._hold_at():
+            elif p.finger == "index" and not p.held and t - p.t0 >= self._hold_at():
                 p.held = True
                 out.append({"op": "hold", "button": "left"})
+                self._open_ring(t, p, f, out)
+            elif p.finger == "index" and p.held and not p.rang:
+                self._open_ring(t, p, f, out)  # 滿 more_hold 秒的那一格手正在動（要開始拖了）：停住了才長環
         elif p.finger == "middle":
             if p.scroll:
                 self._scroll(f)
@@ -960,10 +1077,10 @@ class AirMouse:
     def _release(self, t: float, out: list[dict]) -> None:
         p, self.press = self.press, None
         self.frozen_until = t + RELEASE_FREEZE
+        ring = self._close_ring(out, "release")
         if self.dragging:
             self.dragging = False
-            self.mouse.button("left", False)
-            out.append({"op": "up", "button": "left"})
+            out.append({"op": "up", "button": self._drag_up()})
             return
         if p.scroll:
             self.scroll_ref = None
@@ -971,14 +1088,22 @@ class AirMouse:
             if self.cfg.momentum and abs(p.v_axis) > MOMENTUM_MIN:
                 self.momentum = {"axis": p.scroll, "v": self._wheel_units(p.scroll, p.v_axis), "t": t, "acc": 0.0}
             return
-        if p.blocked or p.finger == "unsure" or p.firm > FIRM:
+        if p.blocked or p.finger == "unsure" or p.firm > self.firm:
             return  # 不算的那一次；拇指只是靠著、沒碰實（拿手機滑螢幕、握杯子）也不算
         dur = p.held_until - p.t0
         if p.finger == "index":
-            if p.held:
+            if p.held and ring is not None:
+                self._choose(t, ring.choice, p, p.open_t + COMMIT, out)  # S-B：環上選的那一格（原地放開＝取消）
+            elif p.held:
                 out.append({"op": "click_cancelled", "reason": "held"})  # 捏住不動很久＝「按住」：原地放開什麼都不送
+            elif self.sticky.middle is not None and self.sticky.take_middle(t):
+                # 選了「下一下拖用中鍵」卻只點一下：不送（寧可漏；要中鍵點一下走環的「中鍵」），用掉
+                out.append({"op": "click_cancelled", "reason": "middle_drag"})
+                out.append({"op": "sticky", **self.sticky.public()})
             elif dur <= self._hold_at() + 1e-6 and p.at is not None:
                 self.pending = (p.open_t + COMMIT, "left", p.at, p.dip)  # 從手指分開的那一格算 COMMIT 秒
+        elif p.finger == "ring" and dur <= CLICK_MAX + 1e-6 and p.far < RIGHT_MOVE and p.at is not None:
+            self.pending = (p.open_t + COMMIT, "middle", p.at, p.dip)  # S-B：拇指碰無名指一下＝中鍵
         elif (p.finger == "middle" and self.cfg.right_click and dur <= CLICK_MAX + 1e-6 and p.far < RIGHT_MOVE
               and p.at is not None):
             self.pending = (p.open_t + COMMIT, "right", p.at, p.dip)
@@ -1000,10 +1125,20 @@ class AirMouse:
             return
         if not self._room_for_down(t, out):
             return
+        btn = "middle" if p.finger == "ring" or self.sticky.take_middle(t) else "left"  # S-B：中鍵拖
+        mods = self.sticky.take(t)  # S-B：黏鍵跟著這一次拖（按著、放開拖曳時一起放開）
         if self.sent != at:
             self._move(at)
-        self.mouse.button("left", True)
+        if mods:
+            self.mouse.keys(mods, True)
+        try:
+            self.mouse.button(btn, True)
+        except Exception:
+            if mods:
+                self.mouse.keys(mods, False)
+            raise
         self.dragging = True
+        self.drag_btn, self.drag_mods = btn, mods
         p.drag_t = t
         self._counted(p.dip)
         self.last_click = t
@@ -1018,7 +1153,142 @@ class AirMouse:
         self.repay = {"offset": offset, "t0": t, "done": 0.0}
         self.base = self.lref = f
         self.frozen = False
-        out.append({"op": "down", "button": "left"})
+        out.append({"op": "down", "button": btn, **({"mods": list(mods)} if mods else {})})
+        if mods or btn != "left":
+            out.append({"op": "sticky", **self.sticky.public()})
+
+    # ------------------------------------------------------------ S-B：「更多」環、黏鍵、兩手縮放（lab/more.py）
+
+    def _open_ring(self, t: float, p: Press, f: tuple[float, float], out: list[dict]) -> None:
+        """捏住不動滿 more_hold 秒：環長在凍住的游標旁（光圈畫）。拇指只是靠著（沒碰實）、不知道游標在哪＝不開。"""
+        slots = more.slots_for(self.cfg)
+        if not slots or p.firm > self.firm or p.at is None or self.v_cm > more.STILL_CM:
+            return  # 手還在動（要拖了）：這一格不開，停住了才開（沒移出死區之前每一格再看一次）
+        p.rang = True
+        self.ring = more.Ring(t0=t, center=f, slots=slots)
+        self.flash = None
+        log.debug("空中滑鼠：「更多」環")
+        out.append({"op": "ring", "phase": "open", "ring": self.ring.public(self.sticky)})
+
+    def _ring_point(self, t: float, f: tuple[float, float], out: list[dict]) -> None:
+        """環開著：手往哪邊移了多少（手掌）＝選哪一格；太久沒換格＝取消（這一次捏放開什麼都不送）。"""
+        r, p = self.ring, self.press
+        palm = self.palm_ref or 0.15
+        if r.point(t, ((f[0] - r.center[0]) / palm, (f[1] - r.center[1]) / palm)):
+            out.append({"op": "ring", "phase": "select", "ring": r.public(self.sticky)})
+        if r.expired(t):
+            self._close_ring(out, "timeout")
+            p.blocked = "ring"
+            out.append({"op": "click_cancelled", "reason": "ring_timeout"})
+
+    def _close_ring(self, out: list[dict], reason: str) -> more.Ring | None:
+        r, self.ring = self.ring, None
+        if r is not None:
+            out.append({"op": "ring", "phase": "closed", "reason": reason, "ring": None,
+                        "selected": r.selected if reason in ("release", "key") else None})
+        return r
+
+    def _choose(self, t: float, what: str | None, p: Press, due: float, out: list[dict]) -> None:
+        """環上選的那一格：中鍵、右鍵＝在凍住的那一點點一下（跟一般的點擊一樣等 COMMIT 秒、手不見就取消）；
+        Ctrl／Shift／中鍵拖＝下一下（黏鍵）；取消或沒選＝什麼都不送。"""
+        if what in ("middle", "right") and p.at is not None:
+            self.pending = (due, what, p.at, p.dip)
+            out.append({"op": "ring_choose", "do": what})
+        elif what in ("ctrl", "shift", "middle_drag"):
+            state = self.sticky.arm(t, what)
+            self._counted(p.dip)
+            log.debug("空中滑鼠：%s → %s", what, state)
+            out.append({"op": "ring_choose", "do": what})
+            out.append({"op": "sticky", **self.sticky.public()})
+        else:
+            out.append({"op": "click_cancelled", "reason": "ring"})
+
+    def ring_key(self, key: str) -> list[dict]:
+        """鍵盤（環開著時 runtime 註冊的全域快捷鍵）：↑ ↓ ← → 選格、Enter＝送出（跟放開一樣，之後這一次捏放開什麼都不送）。"""
+        with self._lock:
+            out: list[dict] = []
+            r, p = self.ring, self.press
+            if not self.active or r is None or p is None:
+                return out
+            if key in more.KEY_DIRS:
+                if r.key(self.t, key):
+                    out.append({"op": "ring", "phase": "select", "ring": r.public(self.sticky)})
+            elif key == "enter":
+                self._close_ring(out, "key")
+                p.blocked = "ring"
+                self._choose(self.t, r.choice, p, self.t + COMMIT, out)
+            return out
+
+    def _pinched(self, x: HandSample | None) -> bool:
+        """兩手縮放：拇指碰食指（tracker 說捏著，碰得實、贏得明顯）。"""
+        if x is None or not x.pinching:
+            return False
+        r = x.fingers
+        return r is None or (r[0] < self.firm and self._finger(x) == "index")
+
+    def _finger(self, s: HandSample) -> str | None:
+        return finger_of(s, self.pinch_on, self.pinch_off)
+
+    def _zoom_frame(self, t: float, s: HandSample, out: list[dict]) -> None:
+        """兩手縮放（9.3）：兩隻手都捏住（這隻手的這一次捏還沒變成拖、沒開環）→ 停住 ZOOM_CONFIRM 秒 → 拉開／靠近每 10% 一格
+        Ctrl＋滾輪（最多每 ZOOM_GAP 秒一格）。這一次捏就不是點了（放開什麼都不送）。"""
+        z = self.zoom
+        other = self.other if self.cfg.zoom == "two_hands" else None
+        held = s.pinching
+        theirs = other is not None and other.pinching and not near_edge(other)
+        z.track_other(t, other, self._pinched(other) and not near_edge(other) if other is not None else False)
+        if z.state == "idle":
+            p = self.press
+            if (other is not None and z.other_ok and z.other_since is not None and self._pinched(s)
+                    and p is not None and abs(p.t0 - z.other_since) <= more.ZOOM_SYNC
+                    and p.finger == "index" and not p.blocked and not p.held and not self.dragging
+                    and self.ring is None and self.hand_speed <= FAST_PRESS):
+                p.blocked = "zoom"  # 這一次捏不是點、拖、環了
+                z.state, z.since, z.d0, z.open, z.sent = "pending", t, more.pinch_distance(s, other), 0, 0
+                out.append({"op": "zoom", "phase": "pending"})
+            return
+        if other is None:
+            self._zoom_end(out, "lost")
+            return
+        if not (held and theirs):
+            z.open += 1
+            if z.open >= more.ZOOM_RELEASE:
+                self._zoom_end(out, "released")
+            return
+        z.open = 0
+        d = max(more.pinch_distance(s, other), 1e-6)
+        if z.state == "pending":
+            if abs(d / z.d0 - 1.0) > more.ZOOM_STILL or self.hand_speed > FAST_PRESS or z.speed > more.ZOOM_FAST:
+                z.since, z.d0 = t, d  # 還在動：等兩隻手都停住再開始
+            elif t - z.since >= more.ZOOM_CONFIRM:
+                z.state, z.d0 = "active", d
+                log.debug("空中滑鼠：兩手縮放")
+                out.append({"op": "zoom", "phase": "start"})
+            return
+        step = 1 if d / z.d0 >= more.ZOOM_STEP else -1 if d / z.d0 <= 1 / more.ZOOM_STEP else 0
+        if not step:
+            return
+        # 欠太多格（一下拉很開）：最多再欠兩格，不要手停了還一直縮放
+        z.d0 = max(z.d0, d / more.ZOOM_STEP ** 3) if step > 0 else min(z.d0, d * more.ZOOM_STEP ** 3)
+        if t - z.last_sent < more.ZOOM_GAP:
+            return
+        at = self.cursor
+        if at is not None and self._elevated(at):
+            self.flash = ("elevated", t + FLASH)
+            z.d0 = d
+            return
+        self.mouse.zoom(step)
+        z.d0 *= more.ZOOM_STEP ** step
+        z.last_sent = t
+        z.sent += step
+        out.append({"op": "zoom", "notches": step})
+
+    def _zoom_end(self, out: list[dict], reason: str) -> None:
+        z = self.zoom
+        sent, was = z.sent, z.state
+        z.reset()
+        self.frozen_until = max(self.frozen_until, self.t + RELEASE_FREEZE)
+        out.append({"op": "zoom", "phase": "end", "reason": reason, "notches": sent, "was": was})
 
     # ------------------------------------------------------------ 點擊：一群一群、雙擊三擊、點太快了
 
@@ -1046,7 +1316,11 @@ class AirMouse:
             return
         if self.sent != pos:
             self._move(pos)  # 同一個點：Windows 才認得是連按兩下、三下
-        self.mouse.click(which)
+        mods = self.sticky.take(t)  # S-B：「下一下加 Ctrl／Shift」跟這一下一起送（送完自己放開）
+        if mods:
+            self.mouse.click(which, mods)
+        else:
+            self.mouse.click(which)
         self.last_click = t
         self.downs.append(t)
         self._counted(dip)
@@ -1057,7 +1331,11 @@ class AirMouse:
             ev["double"] = True
         elif n == 3:
             ev["triple"] = True
+        if mods:
+            ev["mods"] = list(mods)
         out.append(ev)
+        if mods:
+            out.append({"op": "sticky", **self.sticky.public()})
 
     def _px(self, a: tuple[float, float], b: tuple[float, float]) -> float:
         w, h = self.screen
@@ -1102,8 +1380,13 @@ class AirMouse:
         """點太快了（手在抖、或一直被當成捏）：放開、取消，暫停一下；之後拇指要先放開才算。"""
         if self.dragging:
             self.dragging = False
-            self.mouse.button("left", False)
-            out.append({"op": "up", "reason": "burst"})
+            btn = self._drag_up()
+            out.append({"op": "up", "reason": "burst", **({"button": btn} if btn != "left" else {})})
+        self._close_ring(out, "burst")
+        if self.sticky.clear():
+            out.append({"op": "sticky", **self.sticky.public()})
+        if self.zoom.engaged:
+            self._zoom_end(out, "burst")
         self.press = None
         self.pending = None
         self.scroll_ref = None

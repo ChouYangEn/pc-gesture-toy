@@ -899,6 +899,65 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
+  // 15) S-B：空中滑鼠的「更多」環（橫幅上的格子＝游標旁光圈上的同一份，往上選了中鍵）、實驗室的「更多」環／中鍵／縮放。
+  //    事件跟 11) 一樣從 /api/events 直接送給頁面（server 真的會送的形狀：lab/air_mouse.py 的 ring／sticky）
+  if (anyOf('air-ring.jpg', 'settings-air-more.jpg')) {
+  app = await startApp(8861, ['--camera', 'off']);
+  const SLOTS = { up: ['middle', '中鍵', '中鍵'], right: ['right', '右鍵', '右鍵'], down: ['cancel', '取消', '取消'],
+    left: ['ctrl', '+Ctrl', '下一下加 Ctrl'], up_left: ['shift', '+Shift', '下一下加 Shift'], up_right: ['middle_drag', '中鍵拖', '下一下拖用中鍵'] };
+  const ring = (selected, label) => ({ slots: Object.fromEntries(Object.entries(SLOTS).map(([k, [d, w, n]]) => [k, { do: d, word: w, name: n }])),
+    selected, label });
+  const sticky = { ctrl: '', shift: '', middle_drag: false, label: '' };
+  const airState = { active: true, paused: false, status: 'active', hint: '', enabled: true, hotkey: 'ctrl + alt + m', dry_run: false,
+    ring: null, sticky, zoom: 'idle' };
+  const stream = async (page, events) => {
+    await page.route('**/api/state', async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: Object.assign(await r.json(), { camera: { state: 'watching', message: '' }, camera_supported: true, air_mouse: airState }) });
+    });
+    let served = false;
+    await page.route('**/api/events*', async (route) => {
+      if (served) return route.abort();
+      served = true;
+      const token = new URL(route.request().url()).searchParams.get('token');
+      const r = await route.fetch({ url: route.request().url().replace(/\/api\/events.*/, '/api/state'), headers: { 'X-GestureToy-Token': token } });
+      const st = Object.assign(await r.json(), { camera: { state: 'watching', message: '' }, camera_supported: true, air_mouse: airState });
+      const evs = [{ type: 'hello', state: st }, ...events];
+      await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' },
+        body: 'retry: 600000\n\n' + evs.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join('') });
+    });
+  };
+  const air = (o) => Object.assign({ type: 'air_mouse', active: true, paused: false, hint: '', ring: null, sticky, zoom: 'idle' }, o);
+  if (wanted('air-ring.jpg')) {
+    page = await open(browser, null, SIDEBAR);
+    await stream(page, [air({ op: 'ring', phase: 'open', ring: ring(null, '移向一格，原地放開＝取消') }),
+      air({ op: 'ring', phase: 'select', ring: ring('up', '放開＝中鍵') })]);
+    await page.goto(app.url);
+    await page.waitForSelector('#air-banner.is-ring .air-chip.is-on');
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.waitForTimeout(600);
+    await shot(page, 'air-ring.jpg');
+    await page.context().close();
+  }
+  if (wanted('settings-air-more.jpg')) {
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await post(page, '/api/settings/apply', await page.evaluate(() => fetch('/api/settings', { headers: { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token') } })
+      .then((r) => r.json()).then((s) => ({ rev: s.rev, ops: [{ op: 'set_section', section: 'air_mouse', values: { enabled: true } }] }))));
+    await page.waitForTimeout(500);
+    await page.keyboard.press(',');
+    await page.waitForSelector('.set-link');
+    await page.click('.set-link >> text=實驗室');
+    await page.waitForSelector('.lab-more');
+    await page.evaluate(() => { const m = document.querySelector('.lab-more'); const b = document.querySelector('#set-body');
+      b.scrollTo(0, m.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop - 50); });
+    await page.waitForTimeout(500);
+    await shot(page, 'settings-air-more.jpg');
+    await page.context().close();
+  }
+  app.child.kill();
+  }
+
   // 14) 我的東西（P9，440 px）：精靈第 2 步的「複製一份到 GestureToy／只連過去」、設定 →「我的東西」一頁。
   //     假的選檔視窗（GESTURE_TOY_FAKE_PICK：只在 dry-run 有用）選虛構的檔（中文檔名、在暫存資料夾裡）
   if (anyOf('myfiles-wizard.jpg', 'myfiles-exec.jpg', 'myfiles-settings.jpg')) {

@@ -156,7 +156,8 @@ gesture_toy/
                 navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、presence（手的狀態，P1）、camera（選配）、
                 capture（鏡頭執行緒只讀、推論執行緒只拿最新的一格、沒手時省一點；純 Python）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
-  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）、calibrate（校正與教學，P12）
+  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）、more（S-B：「更多」環、黏鍵、
+                中鍵拖、兩手縮放；純 Python 的小狀態機）、calibrate（校正與教學，P12）
   media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
                 skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、sound（sound.*：音量、喇叭與麥克風靜音；讀、設在 platform/audio.py）、
                 runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）

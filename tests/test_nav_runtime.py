@@ -387,7 +387,8 @@ def test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button(tmp_path, pl
 
 
 def test_air_mouse_hand_does_not_fire_gestures(tmp_path, platform):
-    r = air_rt(tmp_path, platform, AIR + '\n[gestures.bindings]\n"pose.pinch" = "play"\n')
+    # 捏住不動 1 秒（「捏」這個手勢要停住才觸發）再移動：more_hold = 0（沒有 S-B 的「更多」環），停住之後移動照樣是拖
+    r = air_rt(tmp_path, platform, AIR + 'more_hold = 0\n[gestures.bindings]\n"pose.pinch" = "play"\n')
     try:
         got = capture(r)
         r.air_mouse_set(True)

@@ -3488,7 +3488,101 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 S-B 「更多」環、中鍵、黏鍵、兩手縮放（那一包的；P0 先留位置，只改這一段）
+  // 環、黏鍵、縮放本身是合成的手的測試（tests/test_more.py：環的開／選／取消、鍵盤、黏鍵的順序、中鍵拖、兩手縮放、講話不縮放）；
+  // 這裡驗網頁那一半：server 的 air_mouse 事件帶著環與黏鍵 → 橫幅畫格子與小籤；實驗室那一頁寫得進 S-B 的四個設定；小抄只列開著的。
   if (want('sb')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await settled(page, 700);
+    await clearToasts(page);
+    const SLOTS = { up: ['middle', '中鍵', '中鍵'], right: ['right', '右鍵', '右鍵'], down: ['cancel', '取消', '取消'],
+      left: ['ctrl', '+Ctrl', '下一下加 Ctrl'], up_left: ['shift', '+Shift', '下一下加 Shift'], up_right: ['middle_drag', '中鍵拖', '下一下拖用中鍵'] };
+    const ring = (selected, label) => ({ slots: Object.fromEntries(Object.entries(SLOTS).map(([k, [d, w, n]]) => [k, { do: d, word: w, name: n }])),
+      selected, label });
+    const sticky = (o) => Object.assign({ ctrl: '', shift: '', middle_drag: false, label: '' }, o || {});
+    const air = (o) => inject(page, Object.assign({ type: 'air_mouse', active: true, paused: false, hint: '', ring: null,
+      sticky: sticky(), zoom: 'idle' }, o));
+    const chips = () => page.$$eval('#air-banner .air-chip', (cs) => cs.map((c) => (c.classList.contains('is-on') ? '*' : '') + c.textContent));
+
+    await step('sb banner: the ring shows its slots and the chosen one, the sticky key and the zoom stay visible (injected events)', async () => {
+      await inject(page, { type: 'air_mouse', op: 'start', active: true, source: 'e2e',
+        state: { active: true, paused: false, status: 'active', hint: '', hotkey: 'ctrl + alt + m', dry_run: true, ring: null,
+          sticky: sticky(), zoom: 'idle' } });
+      await page.waitForSelector('#air-banner:not([hidden])');
+      ok(await page.isHidden('#air-banner .air-banner-more'), 'nothing extra while nothing is armed');
+      await air({ op: 'hold', button: 'left' });
+      await air({ op: 'ring', phase: 'open', ring: ring(null, '移向一格，原地放開＝取消') });
+      await page.waitForSelector('#air-banner.is-ring .air-chip-slot');
+      let c = await chips();
+      ok(c.length === 7 && c.includes('↑ 中鍵') && c.includes('↖ 下一下加 Shift') && c.includes('↓ 取消') && !c.some((x) => x.startsWith('*')),
+        'six slots and the hint, none chosen yet (' + c.join(' | ') + ')');
+      await air({ op: 'ring', phase: 'select', ring: ring('up', '放開＝中鍵') });
+      c = await chips();
+      ok(c.includes('*↑ 中鍵') && c.includes('放開＝中鍵'), 'the chosen slot lights up and says what releasing does');
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, 'sb-ring.png') }).catch(() => {});
+      await air({ op: 'ring', phase: 'closed', reason: 'release', ring: null, selected: 'up' });
+      await air({ op: 'click', button: 'middle', count: 1 });
+      ok(await page.isHidden('#air-banner .air-banner-more') && !(await page.$('#air-banner.is-ring')), 'the ring closes on release');
+      await air({ op: 'sticky', ...sticky({ ctrl: 'once', label: 'Ctrl' }), sticky: sticky({ ctrl: 'once', label: 'Ctrl' }) });
+      c = await chips();
+      ok(c.length === 1 && c[0] === '*下一下加 Ctrl', 'the one-shot Ctrl is on the banner (' + c.join(' | ') + ')');
+      await air({ op: 'sticky', sticky: sticky({ ctrl: 'lock', shift: 'once', label: 'Ctrl＋Shift 鎖住' }) });
+      c = await chips();
+      ok(c.includes('*Ctrl 鎖住') && c.includes('*下一下加 Shift'), 'locked Ctrl and one-shot Shift both show');
+      await air({ op: 'sticky', sticky: sticky({ middle_drag: true, label: '中鍵拖' }) });
+      ok((await chips()).join() === '*下一下拖用中鍵', 'the armed middle drag shows');
+      await air({ op: 'zoom', phase: 'start', zoom: 'active' });
+      ok((await chips()).includes('*兩手縮放中'), 'two-hand zoom shows while it zooms');
+      await air({ op: 'pause', reason: 'lost', paused: true });
+      ok(await page.isHidden('#air-banner .air-banner-more'), 'paused: the chips go away (the sticky keys are dropped on any pause)');
+      await inject(page, { type: 'air_mouse', op: 'stop', active: false, reason: 'esc',
+        state: { active: false, paused: false, status: 'off', hint: '', ring: null, sticky: sticky(), zoom: 'idle' } });
+      await page.waitForSelector('#air-banner', { state: 'hidden' });
+      await clearToasts(page);
+    });
+
+    await step('sb settings: the lab page writes more_hold, middle_click, sticky_keys and zoom; the cheat sheet follows', async () => {
+      const cfgOf = async () => ((await settingsOf(page)).sections || {}).air_mouse || {};
+      const s0 = await settingsOf(page);
+      await api(page, '/api/settings/apply', { rev: s0.rev, ops: [{ op: 'set_section', section: 'air_mouse', values: { enabled: true } }] });
+      await settled(page, 500);
+      const rows = async () => (((await api(page, '/api/controls/state')).cheatsheet.sections || []).find((x) => x.id === 'mouse') || { rows: [] })
+        .rows.map((r) => r.how + ' ' + r.what).join(' | ');
+      let sheet = await rows();
+      ok(/「更多」環/.test(sheet) && /環 ←／↖/.test(sheet) && /兩手都捏住/.test(sheet) && !/拇指碰無名指/.test(sheet),
+        'the cheat sheet lists the ring, the sticky keys and the zoom, not the uncalibrated ring finger');
+      await openSettings(page);
+      await link(page, '實驗室：空中滑鼠');
+      await page.waitForSelector('.lab-more');
+      const map = await page.textContent('.lab-more');
+      ok(/捏住不動一下/.test(map) && /Ctrl／Shift/.test(map) && /中鍵拖/.test(map) && /拉開／靠近/.test(map), 'the ring, sticky, middle drag and zoom are explained');
+      ok(/↑ ↓ ← → 選、Enter 送出/.test(await page.textContent('#settings')), 'the keyboard way is explained');
+      const seg = async (group, label) => {
+        await page.click('[aria-label="' + group + '"] .set-seg-btn >> text=' + label);
+        await settled(page, 500);
+      };
+      await seg('捏住多久出現「更多」環', '1 秒');
+      ok((await cfgOf()).more_hold === 1, 'more_hold saved');
+      await seg('中鍵', '拇指碰無名指');
+      ok((await cfgOf()).middle_click === 'ring_pinch', 'middle_click saved (accepted before calibration)');
+      ok(await page.$('.lab-ring-pinch[data-calibrated="0"]') && /要先校正量過/.test(await page.textContent('.lab-ring-pinch')),
+        'without calibration it says the ring is still used');
+      await page.click('text=環上的「下一下加 Ctrl／Shift」');
+      await settled(page, 500);
+      ok((await cfgOf()).sticky_keys === false, 'sticky keys switched off');
+      await page.click('text=兩手捏住拉開／靠近＝縮放');
+      await settled(page, 500);
+      ok((await cfgOf()).zoom === 'off', 'zoom switched off');
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, 'sb-settings.png') }).catch(() => {});
+      sheet = await rows();  // 小抄是從執行中的設定算的：它跟著＝設定生效了
+      ok(!/兩手都捏住/.test(sheet) && !/環 ←／↖/.test(sheet) && /「更多」環/.test(sheet), 'the cheat sheet drops what was switched off');
+      await seg('捏住多久出現「更多」環', '不要環');
+      ok((await cfgOf()).more_hold === 0 && !/「更多」環/.test(await rows()), 'no ring: not on the cheat sheet either');
+      await page.click('#set-close');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   await browser.close();

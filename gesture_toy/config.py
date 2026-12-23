@@ -29,6 +29,7 @@ from .gestures.presence import DISENGAGE, MAIN_HANDS, PresenceConfig
 from .history import HISTORY_MODES, HISTORY_SIZES, LOCK_SCOPES, LockConfig, PrivacyConfig
 from .kits import AFTER_RUN, ITEM_FIELDS, KIT_FIELDS, KIT_ID_RE, KIT_OPTIONS, KitSettings, KitsConfig
 from .lab import air_mouse as airmod
+from .lab import more as airmore
 from .lab.air_mouse import MAPPINGS, AirMouseConfig
 from .media.common import KEY_OPS as MEDIA_KEY_OPS
 from .media.common import SEEK_LIMITS, SPEED_LIMITS, TARGET_RE, MediaConfig
@@ -561,7 +562,9 @@ AIR_FIELDS = ("enabled", "hand", "mapping", "margin_x", "margin_y", "min_cutoff"
               "right_click", "scroll", "idle_off", "hotkey",
               # v0.4.0（P2）：指向與按鍵（camera-controller.md 4.12、v040-experience.md 9.9）
               "speed", "gain", "anchor", "precision", "y_boost", "d_cutoff", "scroll_direction", "scroll_speed",
-              "momentum", "triple_click", "more_hold", "overlay")
+              "momentum", "triple_click", "more_hold", "overlay",
+              # v0.4.0（S-B）：「更多」環的中鍵、黏鍵、兩手縮放（v040-experience.md 9.9）；ring_pinch_ok＝校正量過無名指（P12 寫）
+              "middle_click", "sticky_keys", "zoom", "ring_pinch_ok")
 # 舊的欄位：還收（不報錯），但不用了。[air_mouse] lost_stop（手不見幾秒自動停）→ 現在手不見＝暫停。
 # 不換成 idle_off：以前的範例設定一律寫了 lost_stop = 3.0（第一次啟動就複製進你的設定），分不出是你寫的還是範例的；
 # 照搬就是「手放下 3 秒就關掉」——正是要改掉的行為。要很久沒手就關，寫 idle_off（分鐘）。設定畫面存檔時順手拿掉它。
@@ -664,6 +667,11 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
         momentum=_get(tbl, "momentum", bool, d.momentum, w, p),
         triple_click=_get(tbl, "triple_click", bool, d.triple_click, w, p),
         more_hold=more_hold,
+        # S-B：middle_click = "ring_pinch" 沒校正過（ring_pinch_ok）照樣收：執行時走環、設定頁說為什麼（9.10 第 9 條）
+        middle_click=_get(tbl, "middle_click", str, d.middle_click, w, p, choices=airmore.MIDDLE_CLICKS),
+        sticky_keys=_get(tbl, "sticky_keys", bool, d.sticky_keys, w, p),
+        zoom=_get(tbl, "zoom", str, d.zoom, w, p, choices=airmore.ZOOMS),
+        ring_pinch_ok=_get(tbl, "ring_pinch_ok", bool, d.ring_pinch_ok, w, p),
         overlay=_get(tbl, "overlay", bool, d.overlay, w, p),
         idle_off=_get(tbl, "idle_off", float, d.idle_off, w, p, lo=0.0, hi=240.0),
         hotkey=hotkey,
