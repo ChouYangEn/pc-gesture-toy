@@ -9,7 +9,7 @@
 只有「有開的手勢」用到的偵測器會跑（``enabled``；None＝全部，練習模式用）。
 
 觸發的規矩（避免一個動作觸發好幾個手勢）：
-- 每個手勢自己的冷卻（參數 ``cooldown``）；
+- 每個手勢自己的冷卻（參數 ``cooldown``，左右手分開算）；
 - 同一隻手觸發後 ``refractory`` 秒內不再觸發別的，而且那隻手所有偵測器的進度歸零；
 - 觸發過的靜態姿勢要放掉再做才會再觸發。
 """
@@ -117,7 +117,7 @@ class GestureEngine:
         self._two = [TwoHold("two.both_open"), TwoHold("two.both_fists"), Zoom()]
         self._enabled: frozenset[str] | None = None
         self._params: dict[str, dict] = {}
-        self._cooldown: dict[str, float] = {}
+        self._cooldown: dict[tuple[str, str], float] = {}
         self._events: list[GestureEvent] = []
         self.recorder: Recorder | None = None
         self.last_fire: GestureEvent | None = None
@@ -248,12 +248,14 @@ class GestureEngine:
 
     def fire(self, t: float, name: str, hand: str, conf: float, data: dict, owner=None,
              hands: tuple[str, ...] | None = None) -> bool:
-        if not self.on(name) or t < self._cooldown.get(name, -math.inf):
+        # 冷卻是「這個手勢 × 這隻手」：左手剛握拳，不會擋到右手握拳
+        key = (name, hand)
+        if not self.on(name) or t < self._cooldown.get(key, -math.inf):
             return False
         slots = [self.slots[h] for h in (hands or (hand,))]
         if any(t < s.refractory_until for s in slots):
             return False
-        self._cooldown[name] = t + float(self.p(name).get("cooldown", 0.8))
+        self._cooldown[key] = t + float(self.p(name).get("cooldown", 0.8))
         ev = GestureEvent(name, hand, conf, "fire", data, t)
         self._events.append(ev)
         self.last_fire = ev
