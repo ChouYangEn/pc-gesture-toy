@@ -236,9 +236,8 @@ def _kind(kind: str, *pkgs: str, why: str = ""):
 A3_KINDS = [
     "scratch_head", "adjust_glasses",
     "brush_hair", "drink",   # P5：v0.4.0 的種子不再預設綁左右滑（撥頭髮、放下杯子的左右滑沒有東西可以觸發）
-    _kind("phone", "P1", why="拿手機時拇指靠近食指＝捏住，收起來時捏住不動＝展開（P1 手在忙：可信度低）"),
-    _kind("typing", "P1", why="打字的手在畫面下緣，拇指按空白鍵＝快捏快放＝進入（P1 手在忙／鍵盤帶）"),
-    _kind("talk", "P1", why="講話時兩手攤開停住＝暫停手勢（P1 雙手手勢的條件；右滑在 P5 的種子已經不綁）"),
+    "phone", "typing",       # P1：剛回來的捏要先放開、在畫面最邊上開始的捏不算
+    "talk",                  # P1：兩隻手都在講話時，兩手攤開停一下不是「暫停全部手勢」
     "stretch",
     "second_person",  # P5：左右滑不再預設綁（後面的人揮手沒有東西可以觸發；P1 的 ignore_far_hands 之後再加一層）
     "reposition", "rest_chin", "mouse", "tired",
@@ -281,8 +280,8 @@ CONDITION_SECONDS = 6.0
 
 @pytest.mark.parametrize("condition", [
     "low_light", "blur",  # P5 的種子（不綁左右滑）之後就是 0
-    pytest.param("dropouts", marks=pending("P1", why="正常光線下就有誤觸（同 A3 的 phone、typing、talk）")),
-    pytest.param("left_handed", marks=pending("P1", why="正常光線下就有誤觸（同 A3 的 phone、typing、talk）")),
+    "dropouts",
+    "left_handed",
 ])
 def test_s4_everyday_motion_under_hard_conditions_runs_nothing(runs, record_property, condition):
     """4.7／4.9（A3 的條件換成難的）：每一種日常動作 6 秒，在暗、模糊、掉格、左撇子的條件下（啟動器開著）：一樣 0。"""
@@ -302,7 +301,7 @@ A4_KINDS = [
     "scratch_head",
     _kind("adjust_glasses", "P1", "P2", why="捏著鏡框＝點（P1 臉的區域；P2 哪一根要贏得明顯）"),
     "brush_hair", "drink",
-    _kind("phone", "P1", "P2", why="拿手機時拇指碰食指＝點"),
+    "phone",
     _kind("typing", "P1", "P2", why="打字的手在畫面下緣捏＝點（P2 鍵盤帶）"),
     _kind("talk", "P1", "P2", why="講話比手畫腳的捏＝點"),
     "stretch",
@@ -343,10 +342,10 @@ def _ups_after(r: Run, t: float) -> list[tuple]:
 
 
 DRAG_CASES = [
-    pytest.param("blip_back_pinching", marks=pending("P1", "P2", why="4.3：追蹤閃了（≤ 1 秒）回來還捏著＝接著拖；現在手一不見就放開")),
+    "blip_back_pinching",
     "blip_back_open",
-    pytest.param("gone_1_2s", marks=pending("P1", "P2", why="4.3：DRAG_GRACE＝1.0 秒才放開；現在手一不見就放開")),
-    pytest.param("exits_edge", marks=pending("P1", "P2", why="4.3：從邊緣出去 0.3 秒寬限後放開；現在手一不見就放開")),
+    "gone_1_2s",
+    "exits_edge",
     "back_far_away",
     "esc_while_gone",
 ]
@@ -396,7 +395,6 @@ def test_a05_drag_survives_tracking_blips_but_not_leaving(runs, record_property,
     assert waited == pytest.approx(want, abs=0.1)
 
 
-@pending("P1", why="presence 還是 P0 的空殼（永遠是「關」）")
 def test_a05_presence_tells_engaged_and_paused(runs, record_property):
     """A5（契約第 3 節的 presence 事件）：空中滑鼠接手中＝engaged／mouse；手不見 > 0.3 秒＝paused；/api/state 一樣。"""
     r = runs("presence", air=True)
@@ -873,7 +871,7 @@ def test_a18_history_keep_writes_ids_not_contents(tmp_path, record_property):
 # ================================================================ 負責的包自己的測試檔（tools/acceptance_report.py 也會跑它們）
 
 OWNER_SUITES = [
-    ("A5", "tests/test_presence.py", "P1"),
+    ("A5", "tests/test_presence.py", ""),    # P1 併回了
     ("A13", "tests/test_kits.py", ""),   # P5 併回了
     ("A17", "tests/test_mouse_buttons.py", "P2"),
     ("A17", "tests/test_cursor_realism.py", "P2"),

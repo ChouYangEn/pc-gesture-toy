@@ -326,7 +326,14 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 手的狀態（P1，`gestures/presence.py`，`/api/presence/`）
 
-（還沒有路由。）回來絕不點、暫停時絕不按著任何鍵、Esc／雙手張開／Ctrl+Alt+M／「停止」永遠是完全關掉（settings-redesign.md 11.9）。
+沒有路由（`ROUTES` 是空的）：狀態只在 `/api/state` 的 `presence` 與 SSE 的 `presence` 事件，內容只有狀態與原因的代號
+（沒有座標、沒有影像）。不能壞的（settings-redesign.md 11.9；`tests/test_presence.py` 每一格都檢查，docs/presence.md）：
+
+- **回來絕不點**：對位的 0.4 秒內、帶著捏回來的、在畫面最邊上開始的捏一律不點、不進入、手勢盒不執行（放開再捏才算）。
+- **暫停、關的時候絕不按著任何鍵**：進暫停的同一格空中滑鼠就放開、待送的點擊取消。唯一按著的情況是拖曳寬限（手在畫面中間跟丟，
+  還算「接手中」）：最多 1.0 秒、從邊緣出去 0.3 秒、一次拖曳最長 30 秒——數字寫死、不給調。
+- Esc、雙手張開、Ctrl+Alt+M、停止鈕永遠是完全關掉（空中滑鼠那一邊），presence 不會把它變成暫停。
+- 讓位（你自己動了滑鼠）只拿游標位置跟我們送的比，**不裝鍵盤、滑鼠鉤子**；位置、手掌大小的統計只在記憶體，不寫檔、不進 log。
 
 ### 系統與光圈（P3，`system.py`、`platform/overlay.py`，`/api/system/`）
 

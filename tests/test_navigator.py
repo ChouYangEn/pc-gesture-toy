@@ -10,6 +10,7 @@ from gesture_toy.gestures.navigator import (
 )
 from gesture_toy.gestures.hands import HandTracker
 from gesture_toy.gestures.landmarks import HandFrame
+from gesture_toy.gestures.presence import EDGE_EXIT
 from gesture_toy.gestures.synthetic import hand
 
 PALM = 0.15
@@ -185,8 +186,12 @@ def test_releasing_after_moving_does_nothing_even_when_moved_back():
 
 
 def test_pinch_as_the_hand_enters_the_frame_is_not_a_click():
+    # 帶著捏進畫面：那一次完全不算（要先放開，presence 11.9 第 1 條），放開之後馬上捏也還沒穩（settle）
     nav = Navigator()
     evs = feed(nav, script([(0.3, None, None, False), (0.2, (3, 3), None, True), (0.2, (3, 3), None, False)]))
+    assert not evs and not nav.session
+    evs = feed(Navigator(), script([(0.3, None, None, False), (0.05, (3, 3), None, False), (0.2, (3, 3), None, True),
+                                    (0.2, (3, 3), None, False)]))
     assert not ops(evs, "activate")
     assert ops(evs, "end")[0].data["reason"] == "settle"
     # 一樣的捏，手已經在畫面裡一下了：進入
@@ -211,9 +216,12 @@ def test_snap_after_a_long_hold_works_again():
 
 
 def test_losing_the_hand_while_pinching_never_enters():
+    # 選到一半跟丟：先留著 DRAG_GRACE 秒（追蹤閃了還可以接著選），超過才結束（不進入）
     nav = Navigator(NavConfig(acceleration="off"))
-    evs = feed(nav, script(ready() + [(0.2, (3, 3), None, True), (0.6, (3, 3), (3, 4.2), True), (0.5, None, None, False)]))
-    assert moves(evs) >= 2
+    frames = script(ready() + [(0.2, (3, 3), None, True), (0.6, (3, 3), (3, 4.2), True), (0.5, None, None, False)])
+    evs = feed(nav, frames)
+    assert moves(evs) >= 2 and not ops(evs, "end") and nav.session is not None  # 0.5 秒：還在等它回來
+    evs += feed(nav, script([(0.7, None, None, False)], t0=frames[-1][0] + 1 / FPS))
     assert not ops(evs, "activate")
     assert ops(evs, "end")[0].data["reason"] == "lost"
 
@@ -429,3 +437,93 @@ def test_a_still_pinch_yields_to_a_bound_pose_but_a_moving_one_does_not():
     feed(nav2, script(ready() + [(0.2, (3, 3), None, True), (0.6, (3, 3), (3, 4), True)]))
     assert not nav2.yields("right")  # 已經選過了：手勢庫讓它（那隻手的手勢不觸發）
     assert nav2.abort(5.0, "off") and nav2.abort(5.0, "off") == []
+
+
+# ---------------------------------------------------------------- 跟丟（presence 的拖曳寬限，v040-experience.md 4.3「同一套給用手選」）
+
+def test_a_blip_mid_select_continues_the_same_pinch_without_jumping():
+    """選到一半跟丟 0.6 秒、在差不多的地方（不到 1.5 個手掌）捏著回來：同一次捏、焦點不動、接著選；回來的位置差不會變成格數。"""
+    nav = Navigator(NavConfig(acceleration="off"))
+    frames = script(ready() + [(0.3, (3, 3), None, True), (1.0, (3, 3), (3, 4.0), True), (0.6, None, None, False),
+                               (0.1, (3.3, 4.3), None, True), (0.6, (3.3, 4.3), (3.3, 4.8), True),
+                               (0.3, (3.3, 4.8), None, True), (0.1, (3.3, 4.8), None, False)])
+    evs = feed(nav, frames)
+    assert len(ops(evs, "start")) == 1 and len(ops(evs, "end")) == 1
+    assert moves(evs) == 4  # 1.0＋0.5 個手掌＝4 格；回來時差的那 0.3 個手掌不算
+    assert not ops(evs, "activate") and ops(evs, "end")[0].data["reason"] == "move"
+
+
+def test_coming_back_open_after_a_long_gap_ends_without_entering():
+    nav = Navigator()
+    evs = feed(nav, script(ready() + [(0.15, (3, 3), None, True), (0.5, None, None, False), (0.2, (3, 3), None, False)]))
+    assert not ops(evs, "activate") and ops(evs, "end")[0].data["reason"] == "lost"
+
+
+def test_a_snap_with_a_long_blip_in_the_middle_does_not_enter():
+    nav = Navigator()
+    evs = feed(nav, script(ready() + [(0.15, (3, 3), None, True), (0.4, None, None, False), (0.05, (3, 3), None, True),
+                                       (0.2, (3, 3), None, False)]))
+    assert not ops(evs, "activate")  # 跟丟過的那一次捏：放開不進入
+
+
+def test_coming_back_far_away_ends_the_pinch_and_must_be_released():
+    nav = Navigator(NavConfig(acceleration="off"))
+    frames = script(ready() + [(0.3, (3, 3), None, True), (0.6, (3, 3), (3, 3.8), True), (0.3, (3, 3.8), None, True),
+                               (0.4, None, None, False), (0.5, (6, 3.8), (6, 4.8), True)])
+    evs = feed(nav, frames)
+    assert len(ops(evs, "start")) == 1 and ops(evs, "end")[0].data["reason"] == "move"
+    assert moves(evs) == 2 and nav.session is None  # 回來那隻手（可能是另一隻）不接著選、也不是新的一次（要先放開）
+    evs = feed(nav, script([(0.1, (6, 4.8), None, False), (0.5, (6, 4.8), None, False), (0.3, (6, 4.8), None, True)],
+                           t0=frames[-1][0] + 1 / FPS))
+    assert ops(evs, "start")  # 放開再捏：新的一次
+
+
+def edge_smp(x: float, pinching: bool) -> HandSample:
+    """手掌中心在畫面右邊（正規化 x）。"""
+    return HandSample(pinching=pinching, closing=pinching, point=(x * 4 / 3, 0.5), palm=PALM, tip=(x, 0.45),
+                      center=(x, 0.5), palm_at=(x * 4 / 3, 0.5))
+
+
+def test_a_pinch_that_leaves_through_the_edge_ends_after_edge_exit():
+    nav = Navigator(NavConfig(acceleration="off"))
+    t, evs = 0.0, []
+    for i in range(20):  # 停一下
+        evs += nav.update(t, {"right": edge_smp(0.7, False)})
+        t += 1 / FPS
+    for i in range(10):  # 捏住
+        evs += nav.update(t, {"right": edge_smp(0.7, True)})
+        t += 1 / FPS
+    for i in range(8):   # 捏著往右邊走出去
+        evs += nav.update(t, {"right": edge_smp(0.7 + 0.03 * (i + 1), True)})
+        t += 1 / FPS
+    gone = t
+    while not ops(evs, "end") and t < gone + 2:
+        evs += nav.update(t, {})
+        t += 1 / FPS
+    assert ops(evs, "end") and t - gone <= EDGE_EXIT + 0.1  # 從邊緣出去：不用等 DRAG_GRACE
+
+
+def test_a_paused_hand_ends_the_pinch_at_once_and_cannot_start_one():
+    from dataclasses import replace
+    nav = Navigator(NavConfig(acceleration="off"))
+    frames = script(ready() + [(0.3, (3, 3), None, True), (0.6, (3, 3), (3, 3.8), True)])
+    evs = feed(nav, frames)
+    t = frames[-1][0] + 1 / FPS
+    evs += nav.update(t, {"right": replace(smp(3 * PALM, 3.8 * PALM, False), paused="fist")})
+    assert ops(evs, "end")[-1].data["reason"] == "fist" and not ops(evs, "activate")
+    later = nav.update(t + 0.5, {"right": replace(smp(3 * PALM, 3.8 * PALM, True), paused="fist")})
+    assert not later and nav.session is None
+
+
+def test_a_settled_pinch_survives_a_blip_in_the_gate_too():
+    from gesture_toy.gestures.navgate import PinchGate
+    gate = PinchGate()
+    palms = {"right": ((0.6, 0.5), PALM)}
+    s = smp(0.6, 0.5, True)
+    for i in range(10):
+        gate.update(i / FPS, {"right": s}, palms)
+    assert gate.settled("right")
+    for i in range(10, 28):  # 0.6 秒不見（比 LOST_GRACE 久、比 DRAG_GRACE 短）
+        gate.update(i / FPS, {}, {})
+    out = gate.update(28 / FPS, {"right": s}, palms)
+    assert out["right"].pinching and gate.settled("right")  # 同一次捏，不用重新過試用期

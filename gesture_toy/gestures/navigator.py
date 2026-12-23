@@ -17,9 +17,12 @@
 - 捏住上下選、左右換頁之後放開＝結束，焦點留在那裡；捏住超過 ``tap_max`` 秒再放開、捏著動了一點再放開＝什麼都不做。
   所以可以先捏住、想好、調好位置再動，不用怕放開的那一下。
 
-安全：
-- 手剛進畫面（< ``settle`` 秒）的捏不算快速捏一下（剛伸進來抓東西的）；被中斷的捏要先放開（``need_release``）。
-- 手在捏著的時候離開畫面＝結束（不進入）。
+安全（手的狀態只有一個模型：``gestures/presence.py``；這裡用它的數字與 :class:`~gesture_toy.gestures.presence.Grace`）：
+- 手剛進畫面（< ``settle`` 秒）的捏不算快速捏一下（剛伸進來抓東西的）；被中斷的捏、**帶著捏回來的手**要先放開（``need_release``）。
+- 捏著選到一半追蹤閃了（在畫面中間跟丟）：這一次捏先留著，最多 ``presence.DRAG_GRACE`` 秒（從邊緣出去 ``EDGE_EXIT`` 秒）；
+  回來還捏著、離不見的地方不遠＝**接著選**（從回來的位置重新算，不跳；焦點不動）；回來沒捏著、離太遠、超過時間＝結束（**不進入**）。
+  跟丟過的那一次捏放開也不進入。
+- presence 說這隻手暫停了（握拳、鍵盤帶、遠的手：:attr:`HandSample.paused`）＝那一次捏馬上結束、不進入。
 - 收成右邊一條時：捏住不動 ``summon_hold`` 秒＝展開（``summon``）；這一次的捏到放開為止都不再做別的。
 - 正在導覽的那隻手（含放開後 ``after`` 秒）不觸發任何手勢：``busy(hand, t)``（runtime 拿它過濾手勢庫的 fire）。
   例外：還沒選過、沒換過頁的捏讓給手勢庫（``yields``）——綁了「OK」「捏」的人停住照樣觸發，那一次捏就不算導覽。
@@ -39,6 +42,8 @@ from typing import Iterable, Mapping
 
 from .landmarks import INDEX_TIP, MIDDLE_TIP, THUMB_TIP, HandFrame
 from .library.tracking import OneEuro
+from .presence import LOST_GRACE, Grace, leaving
+from .strokes import ema_weight
 
 HANDS = ("left", "right")
 HAND_CHOICES = ("any", "left", "right")
@@ -54,7 +59,6 @@ POINT_BAND = (0.2, 0.8)      # 食指模式：畫面高度的這一段對到整�
 POINT_SETTLE = 0.15          # 比「食指」要穩住多久才開始移動焦點
 POINT_MIN_CHANGE = 0.01      # 位置變多少才送一次
 POINT_REWIND = 0.2           # 捏的時候焦點退回幾秒前的位置
-LOST_GRACE = 0.25            # 手消失幾秒內不算離開（模糊掉格）
 SUMMON_STILL = 0.3           # 收起時捏住展開：捏的那一點離起點最多幾個手掌（再多＝在動，不展開）
 
 
@@ -93,6 +97,7 @@ class HandSample:
     center: tuple[float, float] = (0.5, 0.5)  # 手掌中心（正規化座標）
     palm_at: tuple[float, float] | None = None  # 手掌中心（「畫面高度＝1」的單位）：量「手有沒有動」，手指開合不會動到它
                                                 # （沒有的話用 ``point``；合成的測試軌跡就是這樣）
+    paused: str = ""                     # presence 說這隻手暫停了（fist｜keyboard｜far）：不導覽、進行中的那一次捏結束
 
     @property
     def where(self) -> tuple[float, float]:
@@ -185,7 +190,16 @@ class _Session:
         self.last_op = ""        # move｜page
         self.moves = 0
         self.consumed = False    # 收起時捏住展開了：這次捏到放開都不再做別的
-        self.missing_since: float | None = None
+        self.lapse: Grace | None = None  # 跟丟的這一段（presence.Grace：等多久、回來算不算接著選）
+        self.blinked = False     # 這一次捏跟丟過（超過 LOST_GRACE）：放開不進入
+        self.at = (0.0, 0.0)     # 最後看到的手掌中心（:attr:`HandSample.where`）與手掌大小
+        self.at_palm = 1.0
+        self.center: tuple[float, float] | None = None  # 最後看到的手掌中心（正規化）與時間：算速度
+        self.center_t = t
+        self.vel = (0.0, 0.0)    # 手掌中心的速度（畫面比例／秒）
+        self.out = False         # 最後看到的時候在邊緣帶而且往外（跟丟＝手走了）
+        self.raw = (0.0, 0.0)    # 最後看到的捏的那一點（原始）
+        self.shift = (0.0, 0.0)  # 接著選：回來的手跟不見的地方差多少（之後的點都扣掉它，像手從沒離開）
         self.filter = OneEuro()
 
 
@@ -262,11 +276,14 @@ class Navigator:
         if not self.cfg.enabled:
             return out
         for h in HANDS:
-            if h not in samples or not samples[h].pinching:
+            smp = samples.get(h)
+            if smp is None or not smp.pinching:
                 self.need_release.discard(h)
-            if h in samples:
+            if smp is not None:
                 if t - self.last_seen.get(h, -math.inf) > LOST_GRACE:
                     self.seen_since[h] = t  # 剛進畫面（或離開夠久又回來）
+                    if smp.pinching and (self.session is None or self.session.hand != h):
+                        self.need_release.add(h)  # 帶著捏回來的：要先放開（回來絕不點）
                 self.last_seen[h] = t
         s = self.session
         if s is None:
@@ -284,11 +301,12 @@ class Navigator:
     def _maybe_start(self, t: float, samples: Mapping[str, HandSample]) -> _Session | None:
         for h in self._order():
             smp = samples.get(h)
-            if smp is None or not smp.pinching or not self.allowed(h) or h in self.need_release:
+            if smp is None or not smp.pinching or smp.paused or not self.allowed(h) or h in self.need_release:
                 continue
             s = _Session(h, t)
             s.settled = t - self.seen_since.get(h, t)
             s.anchor = smp.where
+            s.at, s.at_palm, s.raw = smp.where, max(smp.palm, 1e-3), smp.point
             self.session = s
             return s
         return None
@@ -303,14 +321,24 @@ class Navigator:
     def _run(self, t: float, s: _Session, smp: HandSample | None, visible: bool, out: list[NavEvent]) -> None:
         c = self.cfg
         if smp is None:
-            if s.missing_since is None:
-                s.missing_since = t
-            if t - s.missing_since > LOST_GRACE:
+            # 跟丟了：選到一半（active）的那一次先留著（presence 的拖曳寬限），還沒開始的照 LOST_GRACE
+            if s.lapse is None:  # 從最後看到的那一格算
+                s.lapse = Grace(min(t, s.center_t), s.at, s.at_palm, s.out, held=s.state == "active")
+            if s.lapse.expired(t):
                 self._finish(t, s, "lost", out)
             return
-        s.missing_since = None
-        hx, hy = smp.where
+        if smp.paused:  # presence：這隻手暫停了（握拳、鍵盤帶、遠的手）：這一次捏結束、不進入
+            self.need_release.add(s.hand)
+            self._finish(t, s, smp.paused, out)
+            return
+        if s.lapse is not None:
+            lapse, s.lapse = s.lapse, None
+            if self._back(t, s, smp, lapse, out):
+                return
+        self._track(t, s, smp)
+        hx, hy = smp.where[0] - s.shift[0], smp.where[1] - s.shift[1]
         s.moved = max(s.moved, math.hypot(hx - s.anchor[0], hy - s.anchor[1]) / max(smp.palm, 1e-3))
+        point = (smp.point[0] - s.shift[0], smp.point[1] - s.shift[1])
         if not smp.pinching:
             if s.state == "pending":  # 一兩格的捏：當成沒發生
                 self.session = None
@@ -322,7 +350,7 @@ class Navigator:
                 return
             s.state = "active"
             s.filter = OneEuro(c.min_cutoff, c.beta)
-            p = s.filter(t, smp.point)
+            p = s.filter(t, point)
             s.origin = s.prev = p
             s.prev_t = t
             s.palm = max(smp.palm, 1e-3)
@@ -331,7 +359,7 @@ class Navigator:
                 self._rewind_point(t, s, out)
             self._stop_point()
             return
-        p = s.filter(t, smp.point)
+        p = s.filter(t, point)
         dt = max(1e-3, t - s.prev_t)
         dx = (p[0] - s.prev[0]) / s.palm
         dy = (p[1] - s.prev[1]) / s.palm
@@ -367,10 +395,46 @@ class Navigator:
             s.last_op = "move"
             s.moves += abs(n)
 
+    def _track(self, t: float, s: _Session, smp: HandSample) -> None:
+        """記下最後看到的地方、速度、是不是正在往畫面外走（跟丟時 :class:`Grace` 要知道）。"""
+        dt = t - s.center_t
+        if s.center is not None and 0 < dt <= LOST_GRACE:
+            k = ema_weight(0.5, dt)
+            vx, vy = (smp.center[0] - s.center[0]) / dt, (smp.center[1] - s.center[1]) / dt
+            s.vel = (k * vx + (1 - k) * s.vel[0], k * vy + (1 - k) * s.vel[1])
+        s.center, s.center_t = smp.center, t
+        s.at, s.at_palm, s.raw = smp.where, max(smp.palm, 1e-3), smp.point
+        s.out = bool(leaving((smp.center, smp.tip), s.vel))
+
+    def _back(self, t: float, s: _Session, smp: HandSample, lapse: Grace, out: list[NavEvent]) -> bool:
+        """跟丟之後回來了（4.3 同一套給用手選）：還捏著、離不見的地方不遠＝接著選（從回來的位置重新算，不跳、焦點不動）；
+        離太遠＝結束（可能是另一隻手）；跟丟超過 LOST_GRACE 又沒捏著＝結束（不進入）。回傳 True＝這一格處理完了。"""
+        verdict = lapse.back(smp.where, smp.palm, smp.pinching)
+        long_gap = t - lapse.since > LOST_GRACE
+        if verdict == "far":
+            if smp.pinching:
+                self.need_release.add(s.hand)
+            self._finish(t, s, s.last_op or "lost", out)
+            return True
+        if verdict == "release":
+            if long_gap:
+                self._finish(t, s, s.last_op or "lost", out)
+                return True
+            return False  # 掉一兩格就放開：照一般的放開
+        s.blinked = s.blinked or long_gap
+        # 接著選：之後的點都扣掉「回來的地方 − 不見的地方」，像手從沒離開（濾波、起點、離起點多遠都不跳；
+        # 不見之前還沒追上的那一點點照樣算進去）
+        s.shift = (s.shift[0] + smp.point[0] - s.raw[0], s.shift[1] + smp.point[1] - s.raw[1])
+        s.center = None
+        return False
+
     def _release(self, t: float, s: _Session, visible: bool, out: list[NavEvent]) -> None:
         """放開。只有「快速捏一下」會進入（:func:`is_snap`）；其他的放開只是結束，焦點留在原地。"""
         if s.consumed or not visible:
             self._finish(t, s, "summoned" if s.consumed else "hidden", out)
+            return
+        if s.blinked:  # 這一次捏跟丟過：放開不進入（焦點留著）
+            self._finish(t, s, s.last_op or "lost", out)
             return
         if s.last_op:  # 捏著選過（move）或換過頁（page）：放開只是結束
             self._finish(t, s, s.last_op, out)
@@ -394,9 +458,10 @@ class Navigator:
 
     def _point(self, t: float, samples: Mapping[str, HandSample], out: list[NavEvent]) -> None:
         h = self.point_hand
-        keep = h is not None and h in samples and (samples[h].pointing or samples[h].closing)
+        keep = h is not None and h in samples and not samples[h].paused and (samples[h].pointing or samples[h].closing)
         if not keep:
-            h = next((x for x in self._order() if x in samples and samples[x].pointing and self.allowed(x)), None)
+            h = next((x for x in self._order() if x in samples and samples[x].pointing and not samples[x].paused
+                      and self.allowed(x)), None)
             if h != self.point_hand:
                 self._stop_point()
                 self.point_hand = h

@@ -101,6 +101,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   球那一排的最後一站是內建的「收起」（`orbs.js` 的 `hideOrb`，不在設定檔裡、不佔 1～9）；焦點移到哪裡就捲到哪裡只在 `orbs.js` 的 `reveal()`；
   一次捏結束（`end`）算不算操作過工具列（要不要把那隻手的武裝作廢）只在 `runtime.NAV_END_TAKES`；
   **哪一次捏算導覽**（停著捏住才算，滑動途中手指靠在一起的不算）只在 `gestures/navgate.py`（runtime 在 tracker 與 navigator 之間過它）；
+  **手在不在、能不能接手**（接手中／暫停／關、對位、握拳、拖曳寬限、手在忙、遠的手、擁有權、讓位）只在 `gestures/presence.py`（P1：用手選、空中滑鼠經過 `filter_samples`、手勢經過 `skip_reason` 問它，數字寫死；docs/presence.md）；
   手勢觸發了卻沒執行的原因只在 `runtime.SKIP_WHY`（記一行 INFO、紀錄看得到）；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   **媒體控制**只在 `media/`（控制哪一個、Windows 的媒體控制 → 退回快捷鍵 → 媒體鍵）＋`platform/media_smtc.py`（WinRT，PyWinRT 4.x）
@@ -166,7 +167,7 @@ packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.p
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
 .github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
-docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、
+docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、presence.md（手的狀態）、
                               packs.md（擴充組）、plans/（v0.4.0 的計畫）、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
