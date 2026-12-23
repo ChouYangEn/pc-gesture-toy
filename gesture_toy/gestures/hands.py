@@ -8,7 +8,8 @@
 - **哪隻手**：MediaPipe 的 handedness（camera.py 已經照 mirror 換成你的手）；兩隻手說成同一邊、或沒說的話，
   用畫面上的左右位置分（鏡像的畫面：你的左手在左邊）。
 - **捏**：拇指尖到食指尖的距離（手掌大小的倍數，平滑過）低於 ``pinch_on`` 算捏住、高於 ``pinch_off`` 才算放開，
-  中間不變（hysteresis：不會在門檻上抖）。事件 ``pinch_start``／``pinch_end``；``pinch_end`` 帶這一次捏的量測
+  中間不變（hysteresis：不會在門檻上抖）。快捏快放的人放開時手指常常只鬆到中間（P14 的 A7「lazy」）：捏住 ``LOOSEN_WITHIN``
+  秒內、比捏得最緊的時候又張開 ``LOOSEN`` 個手掌（而且離 ``pinch_on`` 夠遠）也算放開。事件 ``pinch_start``／``pinch_end``；``pinch_end`` 帶這一次捏的量測
   （``held`` 捏了幾秒、``moved`` 手掌中心最遠動了幾個手掌、``settled`` 捏之前手在畫面裡幾秒），
   runtime 拿它們問 ``navigator.is_snap``：手勢盒只在「快速捏一下」的放開時執行（跟工具列同一條規則）。
 - **指標**：食指尖（平滑過）。手指開始往拇指靠（比 ``pinch_off`` 近）時指標先定住，捏的那一下才不會把指標拖走。
@@ -33,6 +34,9 @@ from .strokes import ema_weight
 
 HANDS = ("left", "right")
 FLIP_NEAR = 0.6     # 換了左右的手離上一格那隻手幾個手掌以內＝同一隻手（說反了）
+LOOSEN = 0.15       # 快捏快放：捏住之後拇指尖到食指尖比最近的時候又張開這麼多（手掌的倍數）＝放開了
+LOOSEN_FLOOR = 0.05  # 而且至少比 pinch_on 遠這麼多（在門檻上抖不算）
+LOOSEN_WITHIN = 0.6  # 只看捏住這麼短之內的（快捏快放；捏住拖曳、選到一半照原本的 pinch_off，提早放開很貴）
 FLIP_ACCEPT = 0.3   # 新的名字連續這麼久才換過去（不是閃一下）
 
 
@@ -65,6 +69,7 @@ class HandState:
     press: tuple[float, tuple[float, float], float] | None = None  # 這一次捏：(開始時間, 手掌中心, 捏之前在畫面裡幾秒)
     moved: float = 0.0                  # 這一次捏，手掌中心離開始的地方最遠幾個手掌
     veto: str = ""                      # 這一次捏不算（presence 說的原因）：放開時不是「快速捏一下」
+    tightest: float = 9.0               # 這一次捏，拇指尖到食指尖最近多少（平滑過）
     flip_times: deque = field(default_factory=lambda: deque(maxlen=16))  # 這隻手被說反的時間
 
 
@@ -198,11 +203,14 @@ class HandTracker:
             st.moved = max(st.moved, math.hypot(hub[0] - ax, hub[1] - ay) / size)
         if not st.pinching and st.ratio < c.pinch_on:
             st.pinching = True
-            st.press, st.moved, st.veto = (t, hub, t - st.seen_since), 0.0, ""
+            st.press, st.moved, st.veto, st.tightest = (t, hub, t - st.seen_since), 0.0, "", st.ratio
             events.append(Event("pinch_start", t, data={"hand": name, "pointer": st.pointer}))
-        elif st.pinching and st.ratio > c.pinch_off:
-            st.pinching = False
-            events.append(Event("pinch_end", t, data={"hand": name, **self._measure(t, st)}))
+        elif st.pinching:
+            st.tightest = min(st.tightest, st.ratio)
+            quick = st.press is not None and t - st.press[0] <= LOOSEN_WITHIN
+            if st.ratio > c.pinch_off or (quick and st.ratio > max(c.pinch_on + LOOSEN_FLOOR, st.tightest + LOOSEN)):
+                st.pinching = False
+                events.append(Event("pinch_end", t, data={"hand": name, **self._measure(t, st)}))
 
     @staticmethod
     def _measure(t: float, st: HandState) -> dict:
