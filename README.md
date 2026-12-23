@@ -130,7 +130,7 @@ start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟�
 ### 不想裝 Python：安裝程式
 
 1. GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → 下載 **GestureToy-Setup-X.Y.Z.exe**
-   （還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run → **Artifacts**）。
+   （還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run（`main` 或某個 PR 的）→ **Artifacts**）。
 2. 雙擊它。第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
 3. 安裝精靈（繁體中文）→ 可以勾「建立桌面圖示」「登入 Windows 時自動啟動 GestureToy」→ 安裝。**不需要系統管理員權限**，
    裝在你自己的 `%LOCALAPPDATA%\Programs\GestureToy`。

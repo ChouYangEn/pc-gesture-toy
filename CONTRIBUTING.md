@@ -84,8 +84,11 @@ python3 -m venv .venv
 ## 提 PR
 
 - 從最新的預設分支開一條分支，一個 PR 做一件事。
-- **`python -m pytest` 一定要全過**（PR 範本會問）。CI（`.github/workflows/windows.yml`）在 Windows 上跑測試、
-  `start.bat check` 與打包；它目前只在維護者的分支上跑，所以請在 PR 裡寫你在哪個系統上跑過。
+- **`python -m pytest` 一定要全過**（PR 範本會問）。CI（`.github/workflows/windows.yml`）在**每一個 PR** 上自動跑：
+  在真的 Windows 上跑測試、`start.bat check`、建 exe 與 `--selftest`、建安裝程式並實際裝／升級／解除安裝一次
+  （PR 的 run 不發 Release；建好的安裝程式在 run 的 artifact 裡，可以下載來試）。結果看 PR 下面的 check。
+  推到 `main` 才會發 prerelease；維護者也可以在 Actions 頁面按 **Run workflow** 手動跑。
+  請在 PR 裡寫你自己在哪個系統上跑過（CI 只有 Windows）。
 - 改到畫面：附截圖（dry-run＋範例設定，不要有你自己的資料）；改到手勢：寫你怎麼在真的鏡頭上試的（或還沒試）。
 - **commit 訊息用英文**，標題寫「為什麼」不是「改了什麼」（例：`Keep cooldowns per hand so one hand's gesture never
   blocks the other hand`），內文補細節。有 AI 參與就照實加 `Co-Authored-By:` 署名。
@@ -114,4 +117,6 @@ issues and PRs in English are welcome.
   and a "should fire" plus a "should not fire" synthetic sequence (`library/synth.py`) in `tests/test_library_*.py`.
   Or record your own in the settings screen, no code needed.
 - **PRs**: one change per PR, `pytest` must stay green, English commit titles that say *why*, AI assistance credited.
+  Every PR runs the Windows CI (tests, `start.bat check`, the exe and its `--selftest`, the installer with a real
+  install/upgrade/uninstall); PR runs never publish a release, only pushes to `main` do.
   Contributions are licensed under Apache-2.0. Security issues: see [SECURITY.md](SECURITY.md), not public issues.

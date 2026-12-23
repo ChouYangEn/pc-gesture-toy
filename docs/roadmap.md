@@ -34,5 +34,6 @@
 - **exe 與 GitHub Actions**（第 3 項）：PyInstaller one-folder、Windows 上跑測試與 `start.bat check`（用 `GESTURE_TOY_NONINTERACTIVE=1`）、
   打包、冒煙測試、上傳 artifact。v0.3.0 起改成 KaraStrum／MuSheefacT 那樣的 Inno Setup 安裝程式（`GestureToy-Setup-<版本>.exe`，
   per-user、開始功能表、解除安裝、升級前 `--stop`），CI 真的裝／升級／解除安裝一輪才發 Release（docs/build.md）。
+  repo 公開之後：CI 在 push 到 `main`、每一個 PR、手動按時跑整套；**只有 push 到 `main` 會發 prerelease**。
 - **手勢庫**（做完、接上了，見第 9 項）：更多靜態手勢（握拳、比讚、V…）、動態手勢（畫圈、推拉…）、自己錄的手勢。
   名字由 `gestures/registry.py` 從目錄登記（`pose.*`、`motion.*`、`two.*`、`custom.*`），綁定走同一個 `Config.resolve_binding`。

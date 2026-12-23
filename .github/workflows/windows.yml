@@ -1,6 +1,12 @@
 # Windows CI：測試、start.bat check、建 GestureToy.exe 並自我檢查、包成安裝程式並實際裝／升級／解除安裝一次、發 prerelease。
 # 說明：docs/build.md
 #
+# 什麼時候跑（repo 是公開的，Actions 分鐘數免費，但不要每推一次工作分支就跑一小時）：
+#   - push 到 main：整套，全部綠了才發 prerelease（tag 已經在就跳過）——**只有這裡會發**；
+#   - pull_request（任何目標分支、含 fork 來的）：整套，但不發（Release 那一步的 if 擋住；fork 的 token 本來就唯讀）；
+#   - workflow_dispatch（Actions 頁面按 Run workflow）：整套，不發。
+#   推到其他分支（含 claude/… 的工作分支）不跑：開 PR 或手動按。
+#
 # 只有一個 job。重要的步驟都是 continue-on-error：一步壞了下一步照做，
 # 最後的「Verdict」一次判定 job 的成敗——推一次就看得到全部的結果。
 # 每個結果都寫成 annotation（不用下載 log，API 就讀得到）＋ step summary（run 頁面上的表格）：
@@ -12,15 +18,17 @@ name: windows
 
 on:
   push:
-    branches: [claude/peaceful-heisenberg-vxnfbc]
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# 同一個 PR 又推了：舊的那次取消（只看最新的）。main 不取消：每一次 push 都跑完（Release 不會被砍在半路）
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   windows:
@@ -28,7 +36,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
-      contents: write  # 只有最後一步（gh release create）用到；其他步驟不碰 GitHub
+      contents: write  # 只有最後一步（gh release create，只在 push 到 main）用到；其他步驟不碰 GitHub。fork 的 PR 一律唯讀
     defaults:
       run:
         shell: pwsh
@@ -244,14 +252,16 @@ jobs:
           SUMMARY_SMOKE: ${{ steps.smoke_report.outputs.summary }}
         run: python packaging/ci_report.py verdict
 
-      # 全部綠了才發 Release（同一個 run，不另外花分鐘數）：預覽版——還沒在真的 webcam 上試過。
+      # 只有 push 到 main、而且全部綠了才發 Release（同一個 run，不另外花分鐘數）：預覽版（測試版）——還沒在真的 webcam 上試過。
+      # PR、手動按的 run 建一樣的安裝程式（artifact 下載得到），但不發。
       # 附件＝安裝檔＋它的 .sha256（跟 KaraStrum、MuSheefacT 一樣；沒有可攜 zip：參考專案也沒有，docs/build.md）。
       # tag＝v<pyproject.toml 的版本>、指到這次的 commit；那個 tag 已經存在就跳過（之後的 push 不會失敗、不會重複發）。
       # 要發新版：把 pyproject.toml 與 gesture_toy/__init__.py 的版本一起往上加。
       - name: Publish the GitHub prerelease
         id: release
         if: >-
-          ${{ success() && steps.tests.outcome == 'success' && steps.startbat.outcome == 'success'
+          ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && steps.tests.outcome == 'success' && steps.startbat.outcome == 'success'
           && steps.build.outcome == 'success' && steps.selftest.outcome == 'success'
           && steps.installer.outcome == 'success' && steps.smoke.outcome == 'success' }}
         env:

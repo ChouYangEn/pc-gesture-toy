@@ -304,7 +304,16 @@ GestureToy 怎麼對應：
 
 ## CI：`.github/workflows/windows.yml`
 
-觸發：推到 `claude/peaceful-heisenberg-vxnfbc`，或在 Actions 頁面按 **Run workflow**。一個 `windows-latest` job，依序：
+觸發（repo 是公開的，Actions 的分鐘數免費；還是不要每推一次工作分支就跑一小時）：
+
+| 事件 | 跑什麼 | 發 Release |
+|---|---|---|
+| push 到 `main` | 整套 | **會**（全部綠了、tag 還沒有才發） |
+| `pull_request`（任何目標分支、含 fork） | 整套；同一個 PR 又推了就取消舊的那次 | 不會（Release 那一步的 `if` 擋住；fork 的 token 本來就唯讀） |
+| `workflow_dispatch`（Actions 頁面按 **Run workflow**） | 整套 | 不會 |
+| 推到其他分支（含 `claude/…` 的工作分支） | 不跑：要看結果就開 PR 或手動按 | — |
+
+`main` 的 run 不互相取消（Release 不會被砍在半路）。一個 `windows-latest` job，依序：
 
 | 步驟 | 做什麼 |
 |---|---|
@@ -317,7 +326,7 @@ GestureToy 怎麼對應：
 | Install, run, upgrade and uninstall it | `packaging\smoke_test.ps1 -WithShortcuts`（runner 用完就丟，所以捷徑都真的建、真的檢查），一項一行 `[OK]`／`[XX]`：裝（檔案、登錄、三種捷徑）→ 裝好的 exe `--selftest` → 真的起來（首頁、`run\instance.json`、設定檔出現）→ **跑著的時候再裝一次**（安裝程式先 `--stop`、仍是同一筆登錄、程式資料夾沒有多檔）→ **跑著的時候解除安裝**（先 `--stop`；程式、登錄、捷徑都不見、設定與 log 保留、run 檔不見）→ 再裝一次、`/DELETEUSERDATA` 解除安裝（設定與本機資料也不見）。安裝／解除安裝的 log 一起放進 `ci-reports` |
 | Upload | 安裝程式本身（`archive: false`：下載下來就是那個 exe，不會再包一層 zip），冒煙測試過了才上傳 |
 | Verdict | 一行看完全部；任何一區不是 success（包括被跳過）就讓 job 失敗 |
-| Release | **前面全部 success 才跑**：tag `v<版本>` 已經存在就只留一個 notice 跳過；不存在就 `gh release create`（預覽版、指到這次的 commit、附上安裝程式與 `.sha256`） |
+| Release | **只在 push 到 `main`、而且前面全部 success 才跑**：tag `v<版本>` 已經存在就只留一個 notice 跳過；不存在就 `gh release create`（預覽版、指到這次的 commit、附上安裝程式與 `.sha256`） |
 
 - **刻意不設 `PYTHONUTF8`**：runner 的系統編碼是 cp1252，漏寫 `encoding=` 的中文讀寫會在這裡炸——跟擁有者的 cp950 一樣會出事的地方。
 - 重要的步驟都是 `continue-on-error`：一步壞了後面照做，**推一次就看得到全部的結果**，最後由 Verdict 判定。
@@ -327,7 +336,7 @@ GestureToy 怎麼對應：
 - 用 API 看結果（`<owner>/<repo>` 換成這個 repo）：
 
 ```bash
-gh api "repos/<owner>/<repo>/actions/runs?branch=claude/peaceful-heisenberg-vxnfbc&per_page=5" \
+gh api "repos/<owner>/<repo>/actions/runs?branch=main&per_page=5" \
   --jq '.workflow_runs[] | [.id, .head_sha[0:7], .status, .conclusion, .html_url] | @tsv'
 gh api repos/<owner>/<repo>/actions/runs/<run_id>/jobs \
   --jq '.jobs[] | .id as $j | .steps[] | [$j, .number, .name, .conclusion] | @tsv'
@@ -344,7 +353,8 @@ CI 驗不到的（要在擁有者的 Windows 上手動看）：真的鏡頭、�
 ## 發 Release：同一個 run 的最後一步
 
 - **不另外跑一次**：Release 是 windows.yml 的最後一步，用這個 run 剛建好、剛裝過一次的安裝程式，不多花 Windows 分鐘數。
-- **只有全部綠了才發**：測試、`start.bat check`、建置、`--selftest`、安裝程式、冒煙測試都 success（Verdict 也過了）。
+- **只有 push 到 `main`、而且全部綠了才發**：測試、`start.bat check`、建置、`--selftest`、安裝程式、冒煙測試都 success
+  （Verdict 也過了）。PR 與手動按的 run 建一樣的安裝程式（在 run 的 artifact 裡），但不發。
 - **版本只有一個地方**：`pyproject.toml` 的 `version`（`gesture_toy/__init__.py` 的 `__version__` 要一樣，
   `ci_report.py version` 與 `build.ps1` 不一樣就失敗）。tag＝`v<版本>`，指到這次的 commit（`$GITHUB_SHA`）。
   v0.2.0 是 zip 版；**v0.3.0 起是安裝程式**。
@@ -355,6 +365,7 @@ CI 驗不到的（要在擁有者的 Windows 上手動看）：真的鏡頭、�
 - 標題 `GestureToy vX.Y.Z (Windows x64)`；說明來自 `packaging/release-notes.md`（繁體中文：是什麼、下載→安裝→開始功能表、
   SmartScreen、升級、解除安裝、資料放哪裡、已知限制），`ci_report.py notes` 在後面補上安裝程式的 **SHA-256**、commit、這次 run 的連結與建置環境的版本。
 - 權限：job 有 `contents: write`，只有這一步用到（`GH_TOKEN` 是 runner 自己的 `secrets.GITHUB_TOKEN`）；不用第三方的 release action。
+  fork 來的 PR，GitHub 一律只給唯讀的 token。
 - 從 API 看有沒有發出去：
 
 ```bash

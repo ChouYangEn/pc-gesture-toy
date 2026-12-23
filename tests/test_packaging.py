@@ -295,7 +295,7 @@ def test_workflow_runs_tests_start_bat_the_exe_and_the_installer_on_windows():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "runs-on: windows-latest" in text
     assert f'python-version: "{CI_PYTHON}"' in text
-    assert "claude/peaceful-heisenberg-vxnfbc" in text and "workflow_dispatch" in text
+    assert "workflow_dispatch" in text
     assert 'cmd /d /c "start.bat check < nul"' in text  # stdin 接 nul：pause 不會卡住
     assert 'GESTURE_TOY_NONINTERACTIVE: "1"' in text  # start.bat 不問、不 pause
     assert "packaging/gesture_toy.spec" in text and "--selftest" in text
@@ -607,6 +607,20 @@ def test_workflow_publishes_a_prerelease_only_when_everything_passed():
                  "ci_report.py version", "ci_report.py notes packaging/release-notes.md $setup"):
         assert want in release, want
     assert "uses:" not in release  # 不用第三方的 release action
+
+
+def test_workflow_runs_on_main_prs_and_by_hand_but_releases_only_from_main():
+    """公開 repo：push 到 main、PR、手動按都跑整套；只有 push 到 main 會發 prerelease；推工作分支不跑。"""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    on = text[text.index("\non:\n"):text.index("\npermissions:")]
+    assert re.search(r"^  push:\n    branches: \[main\]$", on, re.M), on
+    assert re.search(r"^  pull_request:$", on, re.M) and re.search(r"^  workflow_dispatch:$", on, re.M)
+    assert "claude/" not in on and "branches-ignore" not in on and "paths" not in on
+    release = text[text.index("- name: Publish the GitHub prerelease"):]
+    cond = release[:release.index("env:")]
+    assert "github.event_name == 'push'" in cond and "github.ref == 'refs/heads/main'" in cond
+    # PR 又推了就取消舊的；main 的每一次都跑完（Release 不會被砍在半路）
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in text
 
 
 # ---------------------------------------------------------------- 安裝程式：packaging/gesture_toy.iss（Inno Setup）
