@@ -78,9 +78,10 @@ def test_camera_keeps_points_outside_the_frame_and_maps_hands():
     h = make_hand("open_palm", center=(0.5, 0.08), size=0.2)        # 手指出了上緣
     res = _fake_result([(h.landmarks, "Right"), (make_hand(center=(0.2, 0.5), hand="Left").landmarks, "Left")])
     got = camera.hands_from_result(res, 640, 480, mirror=True)
-    assert [g.handedness for g in got] == ["right", "left"]
+    assert [g.handedness for g in got] == ["left", "right"]         # 翻過的畫面裡 MediaPipe 說 Right＝你的左手
     assert min(y for _, y in got[0].points) < 0                     # 沒有夾回畫面裡
-    assert [g.handedness for g in camera.hands_from_result(res, 640, 480, mirror=False)] == ["left", "right"]
+    assert [g.handedness for g in camera.hands_from_result(res, 640, 480, mirror=False)] == ["right", "left"]
+    assert [g.handedness for g in camera.hands_from_result(res, 640, 480, mirror=True, swap=True)] == ["right", "left"]
     assert got[0].aspect == pytest.approx(4 / 3) and len(got[0].z) == 21
 
 
@@ -106,13 +107,15 @@ def test_both_hands_are_tracked_even_with_one_bound_gesture(tmp_path, platform):
 
 def _camera_sees(frames, mirror: bool):
     """手勢庫的合成手是「自拍視角」（＝mirror 開著、翻過之後的畫面）。mirror 關著時鏡頭看到的是沒翻的畫面：
-    x 左右相反，MediaPipe（它假設畫面是翻過的）說的左右手也剛好相反。都走 ``camera.hands_from_result``。"""
+    x 左右相反。MediaPipe 說的是送進去那張畫面裡看起來的手：翻過的畫面裡你的右手看起來是左手，沒翻的就是你的手
+    （2026-12-23 擁有者實機截圖確認）。都走 ``camera.hands_from_result``。"""
     out = []
     for f in frames:
         hands = []
         for h in f.hands:
             pts = h.landmarks if mirror else tuple((1.0 - x, y, z) for x, y, z in h.landmarks)
-            label = h.handedness if mirror else ("Left" if h.handedness == "Right" else "Right")
+            mine = h.handedness.capitalize()
+            label = ("Left" if mine == "Right" else "Right") if mirror else mine
             hands.append((pts, label))
         out.append((f.t, camera.hands_from_result(_fake_result(hands), 640, 480, mirror)))
     return out

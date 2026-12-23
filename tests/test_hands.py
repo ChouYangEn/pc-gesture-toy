@@ -25,8 +25,12 @@ def kinds(evs, kind):
 # ---------------------------------------------------------------- 左右手
 
 def test_handedness_respects_mirror():
-    assert handedness_label("Left", mirror=True) == "left" and handedness_label("Right", mirror=True) == "right"
-    assert handedness_label("Left", mirror=False) == "right" and handedness_label("Right", mirror=False) == "left"
+    # 翻過（自拍視角）的畫面裡你的右手看起來是左手：MediaPipe 說 Left＝你的右手（2026-12-23 擁有者實機截圖）
+    assert handedness_label("Left", mirror=True) == "right" and handedness_label("Right", mirror=True) == "left"
+    assert handedness_label("Left", mirror=False) == "left" and handedness_label("Right", mirror=False) == "right"
+    # [camera] swap_hands：驅動自己先鏡像過的鏡頭，再對調一次
+    assert handedness_label("Left", mirror=True, swap=True) == "left"
+    assert handedness_label("Left", mirror=False, swap=True) == "right"
     assert handedness_label("", True) == "" and handedness_label("Unknown", False) == ""
 
 

@@ -42,18 +42,20 @@ def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def handedness_label(category: str, mirror: bool) -> str:
+def handedness_label(category: str, mirror: bool, swap: bool = False) -> str:
     """MediaPipe 的 handedness（"Left"／"Right"）→ 你的哪一隻手（"left"／"right"）。
 
-    MediaPipe 假設畫面是**鏡像**的自拍畫面：我們 mirror = true 時先翻過再送進去，它說的就是對的；
-    mirror = false（沒翻）時它會剛好說反，要換過來。看不懂的回 ""。
+    HandLandmarker（Tasks API）說的是**送進去的那張畫面裡**看起來是哪一隻手：我們 mirror = true 時先翻過再送，
+    翻過的畫面裡你的右手看起來是左手，所以要換過來；mirror = false（沒翻）時它說的就是你的。
+    2026-12-23 擁有者實機截圖：手掌朝鏡頭，畫面左邊那隻（大拇指朝中間＝你的左手）被標成「右手」——舊的對應剛好反了。
+    ``swap``＝``[camera] swap_hands``：有些鏡頭的驅動自己先鏡像過，左右就又反一次，讓使用者手動對調。看不懂的回 ""。
     """
     c = (category or "").strip().lower()
     if c not in ("left", "right"):
         return ""
-    if mirror:
-        return c
-    return "right" if c == "left" else "left"
+    if mirror != swap:
+        return "right" if c == "left" else "left"
+    return c
 
 
 @dataclass(frozen=True)
