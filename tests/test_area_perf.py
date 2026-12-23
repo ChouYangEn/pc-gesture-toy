@@ -292,3 +292,124 @@ def test_stir_sees_a_hand_coming_in_but_not_camera_noise():
     assert not st.changed(base)  # 還沒有比較的對象：不提早
     st.remember(base)
     assert not st.changed(noisy) and st.changed(hand)
+
+
+# ---------------------------------------------------------------- 只看到一隻手時不必每一格都找第二隻
+
+def test_hand_search_uses_the_one_hand_model_between_second_hand_searches():
+    s = camera.HandSearch(every=6)
+    assert s.mode() == "two"                # 還沒看到手：用兩隻手的（找手）
+    pattern = []
+    for _ in range(13):
+        m = s.mode()
+        pattern.append(m[0])
+        s.ran(1, searched=m != "one")        # 一直只有一隻手
+    assert "".join(pattern) == "tooooobooooob"  # 每 6 格找一次第二隻手（b＝兩個都用）
+    s.ran(2, searched=True)
+    assert s.mode() == "two"                # 兩隻手：每一格都用兩隻手的
+    s.ran(1, edge=True, searched=True)
+    assert s.mode() == "two"                # 一隻手、但在畫面邊上：每一格都用兩隻手的（只追一隻的那個在邊上比較早跟丟）
+    s.ran(1, edge=False, searched=True)
+    assert s.mode() == "one"
+
+
+def test_at_edge_reads_the_palm_centre_of_the_first_hand():
+    def res(x, y):
+        return SimpleNamespace(hand_landmarks=[[SimpleNamespace(x=x, y=y)] * 21])
+    assert camera._at_edge(res(0.05, 0.5)) and camera._at_edge(res(0.5, 0.95))
+    assert not camera._at_edge(res(0.5, 0.5)) and not camera._at_edge(SimpleNamespace(hand_landmarks=[]))
+
+
+def _count_hands(result) -> int:
+    return len(result.hand_landmarks)
+
+
+def test_mediapipe_hands_falls_back_to_the_two_hand_model_in_the_same_frame(monkeypatch):
+    """只追一隻手的那個跟丟了（0 隻）：同一格馬上用兩隻手的再找一次；第二隻手出現（兩隻手的那個找到）：之後每一格都用它。
+    時間戳：每一個模型自己的嚴格遞增（MediaPipe 的 VIDEO 模式要求）。"""
+    import sys
+    import types
+
+    calls: list[tuple[int, int]] = []   # (哪一個模型的 num_hands, 時間戳)
+    script = {"hands": 1}
+
+    class Landmarker:
+        def __init__(self, n):
+            self.n, self.last = n, -1
+
+        def detect_for_video(self, image, ts):
+            assert ts > self.last
+            self.last = ts
+            calls.append((self.n, ts))
+            k = min(self.n, script["hands"])
+            pts = [SimpleNamespace(x=0.5, y=0.5, z=0.0)] * 21
+            return SimpleNamespace(hand_landmarks=[pts] * k,
+                                   handedness=[[SimpleNamespace(category_name="Right", score=0.9)]] * k)
+
+        def close(self):
+            pass
+
+    @__import__("dataclasses").dataclass
+    class BaseOptions:
+        model_asset_path: str | None = None
+        model_asset_buffer: bytes | None = None
+        cpu_num_threads: int | None = None
+
+    vision = SimpleNamespace(HandLandmarkerOptions=lambda **kw: kw, RunningMode={"VIDEO": "VIDEO"},
+                             HandLandmarker=SimpleNamespace(create_from_options=lambda o: Landmarker(o["num_hands"])))
+    mp = types.ModuleType("mediapipe")
+    mp.Image = lambda image_format, data: data
+    mp.ImageFormat = SimpleNamespace(SRGB=1)
+    tpy = types.ModuleType("mediapipe.tasks.python")
+    tpy.BaseOptions, tpy.vision = BaseOptions, vision
+    for name, mod in {"mediapipe": mp, "mediapipe.tasks": types.ModuleType("mediapipe.tasks"),
+                      "mediapipe.tasks.python": tpy}.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+    model = Path(__file__)  # 只會被讀成 bytes
+    from gesture_toy import config as configmod
+
+    hands = camera._MediaPipeHands(model, configmod.CameraSettings())
+    ts = 0
+    for _ in range(7):
+        ts += 33
+        hands.detect(None, ts)
+    assert [n for n, _ in calls] == [2, 1, 1, 1, 1, 1, 1, 2]  # 第 7 格：先追那一隻、再用兩隻手的找第二隻
+    calls.clear()
+    script["hands"] = 0                     # 跟丟了：只追一隻的那個 0 隻 → 同一格兩隻手的也找一次
+    ts += 33
+    hands.detect(None, ts)
+    hands.detect(None, ts + 33)            # 上一格 0 隻：直接用兩隻手的
+    assert calls == [(1, ts), (2, ts), (2, ts + 33)]
+    calls.clear()
+    script["hands"] = 1
+    ts += 66
+    for _ in range(3):
+        ts += 33
+        hands.detect(None, ts)
+    script["hands"] = 2                     # 第二隻手伸進來：只追一隻的那個看不到它，等兩隻手的那一格
+    got = []
+    for _ in range(8):
+        ts += 33
+        got.append(_count_hands(hands.detect(None, ts)))
+    seq = [n for n, _ in calls]
+    assert seq[:4] == [2, 1, 1, 1] and seq[-4:] == [2, 2, 2, 2] and seq.count(1) <= camera.SECOND_HAND_EVERY + 1
+    assert got[-3:] == [2, 2, 2] and all(g >= 1 for g in got)  # 從來沒有少看到手
+    calls.clear()
+    script["hands"] = 1
+    stale = {"miss": True}                  # 兩隻手的那個隔了幾格、手動了：它這一格 0 隻 → 照只追一隻的結果
+
+    def flaky(self, image, ts, _orig=Landmarker.detect_for_video):
+        if self.n == 2 and stale["miss"] and hands.search.mode() != "two":
+            calls.append((self.n, ts))
+            return SimpleNamespace(hand_landmarks=[], handedness=[])
+        return _orig(self, image, ts)
+    ts += 33
+    hands.detect(None, ts)                  # 兩隻 → 一隻（用兩隻手的）
+    monkeypatch.setattr(Landmarker, "detect_for_video", flaky)
+    seen = []
+    for _ in range(12):
+        ts += 33
+        seen.append(_count_hands(hands.detect(None, ts)))
+    assert seen == [1] * 12                 # 兩隻手的那個偶爾跟丟，也不會讓這一格少一隻手
+    one_hand = camera._MediaPipeHands(model, SimpleNamespace(**{**configmod.CameraSettings().__dict__, "num_hands": 1}))
+    assert one_hand._one is None            # [camera] num_hands = 1：本來就只有一個

@@ -398,8 +398,10 @@ class Presence:
         elif was_blocked:
             self._enter(t, tr, pinching)  # 張開了、離開鍵盤帶了：重新對位（還捏著的要先放開）
         if tr.phase == "settling":
-            if edge_distance((tr.norm,)) < EDGE_BLOCK:
-                tr.since = t  # 手掌中心在最邊上：還在進來（或要出去），不對位（預警帶 EDGE_WARN 只預警，不擋）
+            if edge_distance((tr.norm,)) < EDGE_BLOCK and (ctx.consumer == "mouse" or nearest_edge((tr.norm,)) == "bottom"):
+                # 手掌中心在最邊上：還在進來（或要出去），不對位——空中滑鼠四邊都這樣；用手選只有下緣（鍵盤、桌上的手），
+                # 左、右、上的最邊上照常對位（2026-12-23：左右兩欄的快速捏一下全部做不到）。預警帶 EDGE_WARN 只預警，不擋
+                tr.since = t
             elif t - tr.since >= (SETTLE if ctx.consumer == "mouse" else SETTLE_NAV):
                 tr.phase, tr.reanchor, tr.released = "present", False, False
                 tr.accepted = True

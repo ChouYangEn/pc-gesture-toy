@@ -174,7 +174,8 @@ tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright；v0.4.0 的種子）、build-installer.bat（自己建 exe 與安裝程式）、
                               perf_report.py（量哪裡花時間：Python 管線、手勢要幾秒、鏡頭排隊的模型、選配的 MediaPipe 推論）、
-                              acceptance_report.py（v0.4.0 的驗收表：A1～A18 每一條過了沒、量到的數字；docs/acceptance.md）
+                              acceptance_report.py（v0.4.0 的驗收表：A1～A18 每一條過了沒、量到的數字；docs/acceptance.md）、
+                              area_perf_compare.py（偵測範圍與效能：同一份輸入跑過每一個 commit 的整條管線，比較、熱圖、擋住的原因）
 packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單（notices.py＋
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
@@ -195,6 +196,7 @@ python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給
 python -m gesture_toy --selftest out.txt  # 檢查這一份程式（exe：GestureToy.exe --selftest out.txt）
 python -m gesture_toy --perf 20        # 開鏡頭 20 秒、印效能報告（dry-run；跟設定「效能」頁的「複製效能報告」同一份）
 python tools/perf_report.py            # 開發用：量哪裡花時間（--infer 加上 MediaPipe；數字在 docs/research.md「效能」）
+python tools/area_perf_compare.py --repo <舊的 checkout> --repo .   # 偵測範圍與效能跟舊版比（--infer 加上真的 MediaPipe；--quick 小份）
 python -m gesture_toy --stop           # 請同一個資料夾在跑的那一份結束（安裝程式用；docs/security.md）
 tools\build-installer.bat              # 在 Windows 上建 dist\GestureToy-Setup-<版本>.exe（docs/build.md）
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1   # 試裝、跑、升級、解除安裝（不碰真的設定）
@@ -224,6 +226,12 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 - 效能：`tests/test_perf_budget.py`（Python 管線的預算、門檻照秒數算：15／30 fps＋時間戳抖動、只處理最新的一格（假的鏡頭、
   假的 cv2／mediapipe）、沒手時省一點、給網頁的快照節流、報告沒有個人資料、`--perf`、叫出來時先擺視窗再搶焦點）。
   **鏡頭的時間戳是拍到的時間**、平滑照時間算（`strokes.ema_weight`）、新的門檻一律用秒不用格數（鏡頭在暗的地方會掉到 15 fps）。
+- **偵測範圍與效能不准退步**（2026-12-23 擁有者：「螢幕偵測的範圍越改越小，然後效能越改越差」）：`tests/test_area_perf.py` 釘住
+  預設設定、沒有校正時往上滑／快速捏一下／空中滑鼠在畫面上做得出來的格子數（每一個都 ≥ v0.3.0）、比較像真人的往上滑走整個 runtime
+  第一次就成功的次數、每一格 Python 的預算（用同一台機器的一段固定 Python 換算）、MediaPipe 拿到的畫面最寬 `camera.INFER_WIDTH`
+  （整個視野縮小、不裁切）、空中滑鼠關著時每一格不問平台、網頁沒連上時不叫醒 server 的 loop、閒置時畫面一動就馬上處理。
+  **加任何「手在不在、能不能接手」的規則、任何掛在每一格上的東西之前**先跑 `python tools/area_perf_compare.py --repo <改之前> --repo .`
+  看「擋住的原因」那張表；數字真的要變（新的安全規則必須擋掉某一塊）先跟擁有者說，再改測試的數字、在 docs/research.md 寫為什麼。
 - 偵測器：`tests/test_detector.py` 用 `gestures/synthetic.py` 產生的關鍵點序列（武裝、逾時、四個方向、慢慢飄、抖動、
   掉格、模糊消失、跳動、冷卻）；`tests/test_hands.py` 用 `frames2` 測兩隻手、捏的 hysteresis、指標、雙手張開、左右手、
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
