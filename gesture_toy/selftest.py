@@ -301,6 +301,10 @@ def check_optional(r: Report) -> None:
         try:
             mod = importlib.import_module(module)
         except Exception as exc:  # noqa: BLE001
+            if os.name != "nt" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+                # Linux／容器沒有桌面：pystray 這類 GUI 套件一 import 就要連顯示器，失敗是預期的，不算這一份程式壞掉
+                r.add(INFO, f"{package} needs a desktop session to import; none here ({exc!r}).")
+                continue
             r.add(FAIL, f"{package} is included but does not import: {exc!r}")
             continue
         r.add(OK, f"{package} {_version(mod, package)} imports")
