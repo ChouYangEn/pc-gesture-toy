@@ -336,8 +336,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForFunction(() => /Spotify：快轉/.test(document.querySelector('.m-card .m-note').textContent));
       await page.selectOption('.m-card .m-select', 'auto');
       await page.click('#o-veil', { position: await veilSpot(page), force: true });
-      await settled(page, 400);
-      ok(!(await page.isVisible('.m-card')), 'the card goes away with the stack');
+      // 等畫面真的變了（機器忙的時候收起來比 400 ms 慢；整套跑的時候偶爾抓到還看得到）
+      const gone = await page.waitForSelector('.m-card', { state: 'hidden', timeout: 5000 }).then(() => true, () => false);
+      ok(gone, 'the card goes away with the stack');
     });
 
     await step('orbs: arrow keys move focus between orbs and the status orb', async () => {
