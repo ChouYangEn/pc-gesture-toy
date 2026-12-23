@@ -134,6 +134,12 @@ BUILTIN_ACTIONS: dict[str, Action] = {
     "ui.show": Action("ui.show", "ui", "叫出選單", icon="arrow-up", op="show", category="GestureToy"),
     "ui.hide": Action("ui.hide", "ui", "收起選單", icon="arrow-down", op="hide", category="GestureToy"),
     "ui.toggle": Action("ui.toggle", "ui", "切換選單", icon="grid", op="toggle", category="GestureToy"),
+    "ui.lock": Action("ui.lock", "ui", "手勢鎖（暫停／繼續）", icon="lock", op="lock", category="GestureToy",
+                      hint="鎖著的時候手勢不做任何事；同一個手勢再比一次就解開"),
+    "ui.box": Action("ui.box", "ui", "手勢盒", icon="box", op="box", category="GestureToy",
+                     hint="用食指指、捏一下就執行"),
+    "ui.practice": Action("ui.practice", "ui", "練習場", icon="target", op="practice", category="GestureToy",
+                          hint="練習手勢：看得到偵測到什麼，不會真的執行"),
 }
 
 
@@ -168,6 +174,11 @@ class CameraSettings:
 
 
 @dataclass(frozen=True)
+class GestureBoxSettings:
+    menu: str = ""  # 手勢盒裡放哪一顆球（選單）的項目；空的＝「媒體」，沒有就首頁的第一個選單
+
+
+@dataclass(frozen=True)
 class Config:
     app: AppSettings
     camera: CameraSettings
@@ -176,6 +187,16 @@ class Config:
     actions: dict[str, Action]  # 依設定檔順序；含內建的 ui.*
     launcher: tuple[str, ...]
     source: Path | None = None
+    gesture_box: GestureBoxSettings = GestureBoxSettings()
+
+    def box_menu(self) -> str:
+        """手勢盒用哪一個選單。"""
+        m = self.gesture_box.menu
+        if m in self.actions and self.actions[m].type == "menu":
+            return m
+        if "media" in self.actions and self.actions["media"].type == "menu":
+            return "media"
+        return next((i for i in self.launcher if i in self.actions and self.actions[i].type == "menu"), "")
 
     def action(self, action_id: str) -> Action | None:
         return self.actions.get(action_id)
@@ -210,6 +231,7 @@ class Config:
                 "arm_window": self.detector.arm_window,
             },
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
+            "gesture_box": {"menu": self.box_menu()},
             "layout": self.app.layout,
             "window": self.app.window,
             "source": self.source.name if self.source else "",
@@ -490,7 +512,7 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
 
 def from_dict(data: dict, source: Path | None = None) -> Config:
     p = _P()
-    _unknown(data, ("app", "camera", "gestures", "launcher", "actions"), "設定檔最上層", p)
+    _unknown(data, ("app", "camera", "gestures", "gesture_box", "launcher", "actions"), "設定檔最上層", p)
 
     def section(name: str) -> dict:
         v = data.get(name, {})
@@ -546,6 +568,12 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
             else:
                 bindings[g] = aid
 
+    box_tbl = section("gesture_box")
+    _unknown(box_tbl, ("menu",), "[gesture_box]", p)
+    box = GestureBoxSettings(menu=_get(box_tbl, "menu", str, "", "[gesture_box]", p))
+    if box.menu and (box.menu not in all_actions or all_actions[box.menu].type != "menu"):
+        p.add("[gesture_box].menu", f"要是一個選單（type = \"menu\"）的 id，現在是 {box.menu!r}")
+
     launcher_tbl = section("launcher")
     _unknown(launcher_tbl, ("items",), "[launcher]", p)
     if "items" in launcher_tbl:
@@ -560,7 +588,7 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     if p:
         raise ConfigError(list(p), source)
     return Config(app=app, camera=camera, detector=detector, bindings=bindings,
-                  actions=all_actions, launcher=launcher, source=source)
+                  actions=all_actions, launcher=launcher, source=source, gesture_box=box)
 
 
 def expand_path(raw: str) -> str:

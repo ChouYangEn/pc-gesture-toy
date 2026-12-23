@@ -118,7 +118,7 @@ def test_bindings_and_sections(store):
                                                           "swipe_up": None}},
               {"op": "set_section", "section": "gestures", "values": {"arm_hold": 0.4}})
     assert cfg.bindings == {"swipe_left": "desktop-prev", "swipe_right": "desktop-next", "swipe_down": "media",
-                            "right.swipe_left": "snip"}
+                            "right.swipe_left": "snip", "both_palms": "ui.lock"}
     assert cfg.detector.arm_hold == 0.4
     assert cfg.resolve_binding("swipe_left", "right") == "snip"
     assert cfg.resolve_binding("swipe_left", "left") == "desktop-prev"

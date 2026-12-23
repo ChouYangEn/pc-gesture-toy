@@ -30,6 +30,13 @@ _FIST = [
     (0.48, -0.85), (0.52, -1.08), (0.5, -0.92), (0.48, -0.75),
 ]
 
+# 捏：拇指尖碰食指尖（其他手指張開）
+_PINCH = list(_OPEN)
+_PINCH[1:5] = [(-0.35, -0.25), (-0.55, -0.6), (-0.6, -0.9), (-0.58, -1.12)]
+_PINCH[5:9] = [(-0.3, -0.95), (-0.42, -1.3), (-0.55, -1.35), (-0.6, -1.18)]
+
+POSES = {"open": _OPEN, "fist": _FIST, "pinch": _PINCH}
+
 ASPECT = 4 / 3
 
 
@@ -40,9 +47,14 @@ def _centroid(pts: list[tuple[float, float]]) -> tuple[float, float]:
 
 def hand(cx: float, cy: float, size: float = 0.15, *, pose: str = "open",
          angle: float = 0.0, aspect: float = ASPECT, jitter: float = 0.0,
-         rng: random.Random | None = None) -> HandFrame:
-    """在畫面上 (cx, cy)（正規化座標，手掌中心）放一隻手。``size`` 是手掌大小（畫面高度的倍數）。"""
-    base = _OPEN if pose == "open" else _FIST
+         rng: random.Random | None = None, handedness: str = "") -> HandFrame:
+    """在畫面上 (cx, cy)（正規化座標，手掌中心）放一隻手。``size`` 是手掌大小（畫面高度的倍數）。
+
+    ``handedness="left"`` 畫的是左手（左右翻過來：大拇指在另一邊）。
+    """
+    base = POSES[pose]
+    if handedness == "left":
+        base = [(-x, y) for x, y in base]
     ox, oy = _centroid(base)
     ca, sa = math.cos(angle), math.sin(angle)
     rng = rng or random
@@ -56,7 +68,7 @@ def hand(cx: float, cy: float, size: float = 0.15, *, pose: str = "open",
             px += rng.gauss(0, jitter)
             py += rng.gauss(0, jitter)
         pts.append((px / aspect, py))
-    return HandFrame(tuple(pts), aspect=aspect)
+    return HandFrame(tuple(pts), aspect=aspect, handedness=handedness)
 
 
 def frames(segments: list[tuple], fps: float = 30.0, t0: float = 0.0,
@@ -84,8 +96,39 @@ def frames(segments: list[tuple], fps: float = 30.0, t0: float = 0.0,
     return out
 
 
-def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, HandFrame | None]]:
-    """``--fake-camera`` 用的無限迴圈：停住→上滑、停住→右滑、停住→左滑、隨手晃（不該觸發）。"""
+def frames2(segments: list[tuple], fps: float = 30.0, t0: float = 0.0, size: float = 0.15,
+            jitter: float = 0.0, seed: int = 7, label: bool = True) -> list[tuple[float, list[HandFrame]]]:
+    """兩隻手的腳本。每段是 ``(秒數, {"left": (起點, 終點, 姿勢) 或 None, "right": …})``。
+
+    ``label=False``：不給 handedness（測「照位置分左右手」）。
+    """
+    rng = random.Random(seed)
+    out: list[tuple[float, list[HandFrame]]] = []
+    t = t0
+    dt = 1.0 / fps
+    for dur, spec in segments:
+        n = max(1, round(dur * fps))
+        for i in range(n):
+            k = i / max(1, n - 1) if n > 1 else 1.0
+            hs = []
+            for name in ("left", "right"):
+                seg = spec.get(name)
+                if seg is None:
+                    continue
+                start, end, pose = seg
+                end = end if end is not None else start
+                cx = start[0] + (end[0] - start[0]) * k
+                cy = start[1] + (end[1] - start[1]) * k
+                h = hand(cx, cy, size, pose=pose, jitter=jitter, rng=rng, handedness=name)
+                hs.append(h if label else HandFrame(h.points, h.aspect))
+            out.append((t, hs))
+            t += dt
+    return out
+
+
+def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, list[HandFrame]]]:
+    """``--fake-camera`` 用的無限迴圈：停住→上滑、停住→右滑、停住→左滑、隨手晃（不該觸發），
+    再來是兩隻手：右手捏兩下、雙手張開停住（手勢鎖）、放下、再一次（解開）。每一格是一串手（0～2 隻）。"""
     script = [
         (1.2, None, None, "open"),
         (0.4, (0.5, 0.95), (0.5, 0.62), "fist"),     # 手從下面舉起來（沒武裝，不算）
@@ -103,9 +146,25 @@ def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, HandFrame | None]]:
         (2.5, (0.3, 0.55), (0.6, 0.45), "fist"),     # 握拳慢慢晃：不該觸發
         (0.8, None, None, "open"),
     ]
+    both = {"left": ((0.3, 0.55), None, "open"), "right": ((0.7, 0.55), None, "open")}
+    two = [
+        (0.8, {"left": ((0.32, 0.6), None, "fist"), "right": ((0.66, 0.55), None, "open")}),
+        (0.5, {"left": ((0.32, 0.6), None, "fist"), "right": ((0.66, 0.55), (0.6, 0.5), "open")}),
+        (0.5, {"left": ((0.32, 0.6), None, "fist"), "right": ((0.6, 0.5), None, "pinch")}),   # 捏
+        (0.5, {"left": ((0.32, 0.6), None, "fist"), "right": ((0.6, 0.5), (0.68, 0.45), "open")}),
+        (0.5, {"left": ((0.32, 0.6), None, "fist"), "right": ((0.68, 0.45), None, "pinch")}),  # 再捏
+        (0.4, {"left": ((0.32, 0.6), None, "fist"), "right": ((0.68, 0.45), None, "open")}),
+        (1.6, both),                                                                        # 雙手張開停住 → 鎖
+        (0.8, {}),
+        (1.6, both),                                                                        # 再一次 → 解開
+        (0.8, {}),
+    ]
     t = 0.0
     while True:
         seq = frames(script, fps=fps, t0=t, jitter=0.002, seed=int(t) + 1)
-        for item in seq:
-            yield item
+        for tt, h in seq:
+            yield tt, ([h] if h is not None else [])
         t = seq[-1][0] + 1.0 / fps
+        seq2 = frames2(two, fps=fps, t0=t, jitter=0.002, seed=int(t) + 3)
+        yield from seq2
+        t = seq2[-1][0] + 1.0 / fps

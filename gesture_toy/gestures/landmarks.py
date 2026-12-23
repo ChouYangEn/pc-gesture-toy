@@ -42,12 +42,27 @@ def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
+def handedness_label(category: str, mirror: bool) -> str:
+    """MediaPipe 的 handedness（"Left"／"Right"）→ 你的哪一隻手（"left"／"right"）。
+
+    MediaPipe 假設畫面是**鏡像**的自拍畫面：我們 mirror = true 時先翻過再送進去，它說的就是對的；
+    mirror = false（沒翻）時它會剛好說反，要換過來。看不懂的回 ""。
+    """
+    c = (category or "").strip().lower()
+    if c not in ("left", "right"):
+        return ""
+    if mirror:
+        return c
+    return "right" if c == "left" else "left"
+
+
 @dataclass(frozen=True)
 class HandFrame:
     """一格畫面裡的一隻手。``points`` 是 21 個 MediaPipe 正規化座標 (x, y)。"""
 
     points: tuple[tuple[float, float], ...]
     aspect: float = 4 / 3  # 畫面寬 ÷ 高
+    handedness: str = ""   # "left"／"right"（已經照 mirror 換算成你的手）；"" ＝不知道
 
     def __post_init__(self) -> None:
         if len(self.points) != 21:
@@ -69,6 +84,17 @@ class HandFrame:
     def palm_size(self) -> float:
         """手腕到中指根部的距離：拿來當尺，人離鏡頭遠近都一樣用。"""
         return _dist(self.p(WRIST), self.p(MIDDLE_MCP))
+
+    @property
+    def index_tip(self) -> tuple[float, float]:
+        """食指指尖（正規化座標，給手勢盒的指標）。"""
+        return self.points[INDEX_TIP]
+
+    @property
+    def pinch_ratio(self) -> float:
+        """拇指尖到食指尖的距離（手掌大小的倍數）：小＝捏住。"""
+        size = self.palm_size
+        return _dist(self.p(THUMB_TIP), self.p(INDEX_TIP)) / size if size > 1e-4 else 9.0
 
     def finger_extended(self, name: str) -> bool:
         _mcp, pip, _dip, tip = FINGERS[name]

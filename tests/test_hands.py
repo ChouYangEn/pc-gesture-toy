@@ -1,0 +1,170 @@
+"""兩隻手、捏、指標、雙手張開、左右手的判斷（mirror）、沒滑成的原因。全部用合成的手。
+
+規矩照 test_detector.py：每個新規則都有一個「該觸發」和一個「不該觸發」的序列。
+"""
+
+from __future__ import annotations
+
+from gesture_toy.gestures.detector import DetectorConfig, GestureDetector
+from gesture_toy.gestures.hands import HandTracker, assign
+from gesture_toy.gestures.landmarks import HandFrame, handedness_label
+from gesture_toy.gestures.synthetic import frames, frames2, hand
+
+
+def feed(tr, seq):
+    out = []
+    for t, hs in seq:
+        out += tr.update(t, hs)
+    return out
+
+
+def kinds(evs, kind):
+    return [e for e in evs if e.kind == kind]
+
+
+# ---------------------------------------------------------------- 左右手
+
+def test_handedness_respects_mirror():
+    assert handedness_label("Left", mirror=True) == "left" and handedness_label("Right", mirror=True) == "right"
+    assert handedness_label("Left", mirror=False) == "right" and handedness_label("Right", mirror=False) == "left"
+    assert handedness_label("", True) == "" and handedness_label("Unknown", False) == ""
+
+
+def test_assign_uses_labels_then_position():
+    l, r = hand(0.3, 0.5, handedness="left"), hand(0.7, 0.5, handedness="right")
+    assert assign([r, l]) == {"left": l, "right": r}
+    a, b = HandFrame(l.points), HandFrame(r.points)  # 沒有 handedness：照位置
+    assert assign([b, a], mirror=True) == {"left": a, "right": b}
+    assert assign([b, a], mirror=False) == {"left": b, "right": a}
+    same = [HandFrame(l.points, handedness="right"), r]  # 兩隻都說是右手：也照位置
+    assert assign(same, mirror=True)["left"].points == l.points
+    assert assign([HandFrame(r.points)]) == {"right": HandFrame(r.points)}  # 一隻不知道的手：當右手
+    assert assign([]) == {}
+
+
+# ---------------------------------------------------------------- 每隻手各自滑動
+
+def test_each_hand_swipes_on_its_own_and_events_say_which():
+    seq = frames2([
+        (1.0, {"left": ((0.3, 0.5), None, "open"), "right": ((0.75, 0.6), None, "fist")}),
+        (0.2, {"left": ((0.3, 0.5), (0.3, 0.12), "open"), "right": ((0.75, 0.6), None, "fist")}),
+        (0.4, {"right": ((0.75, 0.6), None, "fist")}),
+    ])
+    evs = feed(HandTracker(), seq)
+    g = kinds(evs, "gesture")
+    assert [(e.gesture, e.data["hand"]) for e in g] == [("swipe_up", "left")]
+    assert all(e.data["hand"] in ("left", "right") for e in evs if e.kind in ("armed", "arming"))
+
+
+def test_right_hand_swipe_left_is_reported_as_right():
+    seq = frames2([(1.0, {"right": ((0.7, 0.5), None, "open")}), (0.2, {"right": ((0.7, 0.5), (0.2, 0.5), "open")})])
+    g = kinds(feed(HandTracker(), seq), "gesture")
+    assert [(e.gesture, e.data["hand"]) for e in g] == [("swipe_left", "right")]
+
+
+# ---------------------------------------------------------------- 雙手張開停住
+
+def test_both_palms_held_fires_once_until_released():
+    hold = {"left": ((0.3, 0.5), None, "open"), "right": ((0.7, 0.5), None, "open")}
+    seq = frames2([(1.4, hold)])
+    tr = HandTracker()
+    evs = feed(tr, seq)
+    both = [e for e in kinds(evs, "gesture") if e.gesture == "both_palms"]
+    assert len(both) == 1 and both[0].data["hand"] == "both"
+    assert not [e for e in kinds(evs, "gesture") if e.gesture != "both_palms"]  # 不會接著變成滑動
+    more = feed(tr, frames2([(2.0, hold)], t0=seq[-1][0] + 1 / 30))
+    assert not [e for e in kinds(more, "gesture") if e.gesture == "both_palms"]  # 一直舉著：不會再來
+    t = seq[-1][0] + 2.1
+    feed(tr, frames2([(0.4, {})], t0=t))  # 放下
+    again = feed(tr, frames2([(1.4, hold)], t0=t + 0.5))
+    assert len([e for e in kinds(again, "gesture") if e.gesture == "both_palms"]) == 1
+
+
+def test_one_palm_or_moving_hands_is_not_both_palms():
+    one = frames2([(2.0, {"left": ((0.3, 0.5), None, "open"), "right": ((0.7, 0.5), None, "fist")})])
+    assert not [e for e in kinds(feed(HandTracker(), one), "gesture") if e.gesture == "both_palms"]
+    waving = frames2([(0.5, {"left": ((0.2, 0.5), (0.4, 0.5), "open"), "right": ((0.8, 0.5), (0.6, 0.5), "open")}),
+                      (0.5, {"left": ((0.4, 0.5), (0.2, 0.5), "open"), "right": ((0.6, 0.5), (0.8, 0.5), "open")})] * 2)
+    assert not [e for e in kinds(feed(HandTracker(), waving), "gesture") if e.gesture == "both_palms"]
+
+
+# ---------------------------------------------------------------- 捏與指標
+
+def test_pinch_starts_and_ends_with_hysteresis():
+    seq = frames2([(0.3, {"right": ((0.6, 0.5), None, "open")}), (0.3, {"right": ((0.6, 0.5), None, "pinch")}),
+                   (0.3, {"right": ((0.6, 0.5), None, "open")})])
+    evs = feed(HandTracker(), seq)
+    assert [e.kind for e in evs if e.kind.startswith("pinch")] == ["pinch_start", "pinch_end"]
+    assert kinds(evs, "pinch_start")[0].data["hand"] == "right"
+
+
+def _with_pinch(ratio: float) -> HandFrame:
+    """一隻張開的右手，拇指尖放在離食指尖剛好 ratio 個手掌的地方。"""
+    h = hand(0.5, 0.5, handedness="right")
+    pts = list(h.points)
+    ix, iy = pts[8]
+    pts[4] = (ix + ratio * h.palm_size / h.aspect, iy)
+    return HandFrame(tuple(pts), h.aspect, "right")
+
+
+def test_pinch_ratio_between_the_thresholds_does_not_flicker():
+    tr = HandTracker(DetectorConfig(pinch_on=0.35, pinch_off=0.55))
+    plan = [1.2] * 3 + [0.1] * 4 + [0.45] * 6 + [0.25] * 4 + [0.45] * 6 + [0.9] * 4 + [0.45] * 6
+    got = []
+    for i, r in enumerate(plan):
+        got += [e.kind for e in tr.update(i / 30, [_with_pinch(r)]) if e.kind.startswith("pinch")]
+    assert got == ["pinch_start", "pinch_end"]  # 在兩個門檻中間晃：不會一直開開關關
+
+
+def test_lost_hand_ends_a_pinch():
+    seq = frames2([(0.3, {"right": ((0.6, 0.5), None, "pinch")}), (0.2, {})])
+    evs = feed(HandTracker(), seq)
+    assert [e.kind for e in evs if e.kind.startswith("pinch")] == ["pinch_start", "pinch_end"]
+    assert kinds(evs, "pinch_end")[0].data["reason"] == "lost"
+
+
+def test_pointer_follows_the_index_tip_smoothly_and_freezes_while_pinching():
+    tr = HandTracker(DetectorConfig(pointer_smoothing=0.5))
+    tr.update(0, [hand(0.3, 0.5, handedness="right")])
+    p0 = tr.hands["right"].pointer
+    tr.update(1 / 30, [hand(0.6, 0.5, handedness="right")])
+    p1 = tr.hands["right"].pointer
+    tip = hand(0.6, 0.5, handedness="right").index_tip
+    assert p0[0] < p1[0] < tip[0]  # 往那邊走，但平滑過（還沒到）
+    for i in range(10):
+        tr.update((2 + i) / 30, [hand(0.6, 0.5, handedness="right")])
+    settled = tr.hands["right"].pointer
+    for i in range(3):  # 捏下去（平滑過的距離要幾格才會低於門檻）
+        tr.update(0.5 + i / 30, [hand(0.62, 0.52, pose="pinch", handedness="right")])
+        assert tr.hands["right"].pointer == settled  # 捏的那幾格指標不動
+    info = tr.hand_info()
+    assert info[0]["hand"] == "right" and info[0]["pinch"] is True and len(info[0]["points"]) == 21
+    assert set(info[0]) == {"hand", "points", "pointer", "pinch", "open"}  # 只有座標，沒有影像
+
+
+# ---------------------------------------------------------------- 沒滑成的原因（練習場的提示）
+
+def _armed_then(moves):
+    seq = frames([(1.0, (0.5, 0.5), None, "open")] + moves + [(2.4, None, None, "open")])
+    d = GestureDetector()
+    evs = []
+    for t, h in seq:
+        evs += d.update(t, h)
+    return [e for e in evs if e.kind in ("miss", "gesture")]
+
+
+def test_slow_swipe_is_reported_as_too_slow():
+    got = _armed_then([(1.2, (0.5, 0.5), (0.5, 0.1), "open")])  # 距離夠，但慢慢地
+    assert [(e.kind, e.reason) for e in got] == [("miss", "too_slow")]
+    assert got[0].data["distance"] >= 1.0
+
+
+def test_short_and_diagonal_swipes_are_reported():
+    assert [(e.kind, e.reason) for e in _armed_then([(0.2, (0.5, 0.5), (0.5, 0.36), "open")])] == [("miss", "too_short")]
+    assert [(e.kind, e.reason) for e in _armed_then([(0.2, (0.5, 0.5), (0.72, 0.28), "open")])] == [("miss", "diagonal")]
+
+
+def test_holding_still_after_arming_is_not_a_miss():
+    assert _armed_then([(1.0, (0.5, 0.5), None, "open")]) == []
+    ok = _armed_then([(0.2, (0.5, 0.5), (0.5, 0.1), "open")])
+    assert [(e.kind, e.gesture) for e in ok] == [("gesture", "swipe_up")]  # 真的滑成了：沒有 miss

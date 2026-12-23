@@ -262,7 +262,7 @@ class WebviewShell:
         self.window = webview.create_window(
             WINDOW_TITLE, self.url, x=round(r.left * k), y=round(r.top * k),
             width=round(r.width * k), height=round(r.height * k),
-            frameless=True, on_top=True, resizable=False, easy_drag=False, background_color="#05060C",
+            frameless=True, on_top=True, resizable=False, easy_drag=False, background_color="#05060C", text_select=True,
         )
         self.window.events.closed += lambda: self._stop.set()
         try:

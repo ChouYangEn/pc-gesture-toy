@@ -47,6 +47,12 @@ swipe_up = "ui.show"
 swipe_left = "desktop-prev"
 swipe_right = "desktop-next"
 # swipe_down = "media"      # 綁到 menu＝叫出啟動器並直接打開那一顆球（放下手也很像下滑，預設不綁）
+both_palms = "ui.lock"      # 雙手張開停住 1 秒＝手勢鎖：暫停所有手勢（隱私、不想被誤觸），再比一次解開
+# "right.swipe_up" = "media"   # 只綁右手（左手的上滑還是叫出選單）
+# 其他內建：ui.box（手勢盒：用食指指、捏一下）、ui.practice（練習場）
+
+[gesture_box]
+menu = "media"              # 手勢盒裡放哪一顆球的項目（要是 type = "menu" 的 id）
 
 [launcher]
 # 首頁的順序（動作 id）。layout = "orbs" 時每一個是右邊的一顆球：menu 的球點了往左展開選項，

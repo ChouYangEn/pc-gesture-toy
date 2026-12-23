@@ -26,7 +26,8 @@ def problems(text: str) -> list[str]:
 
 def test_example_config_loads(example_config):
     cfg = example_config
-    assert cfg.bindings == {"swipe_up": "ui.show", "swipe_left": "desktop-prev", "swipe_right": "desktop-next"}
+    assert cfg.bindings == {"swipe_up": "ui.show", "swipe_left": "desktop-prev", "swipe_right": "desktop-next",
+                            "both_palms": "ui.lock"}
     assert cfg.actions["desktop-next"].keys == ("ctrl", "win", "right")
     assert cfg.actions["repo-status"].argv == ("git", "status", "--short", "--branch")
     assert cfg.camera.enabled is False  # 預設不開鏡頭
@@ -279,4 +280,4 @@ def test_public_view_has_no_surprises(example_config):
     pub = example_config.public()
     assert pub["launcher"] == list(example_config.launcher)
     assert pub["actions"]["desktop-next"]["keycaps"] == ["Ctrl", "Win", "→"]
-    assert {b["gesture"] for b in pub["bindings"]} == {"swipe_up", "swipe_left", "swipe_right"}
+    assert {b["gesture"] for b in pub["bindings"]} == {"swipe_up", "swipe_left", "swipe_right", "both_palms"}

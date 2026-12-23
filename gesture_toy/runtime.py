@@ -19,7 +19,7 @@ from .config import Config, ConfigError
 from .events import EventHub
 from .gestures.camera import CameraWorker, FakeCameraWorker, camera_support
 from .gestures import registry
-from .gestures.detector import GestureDetector
+from .gestures.hands import HANDS, HandTracker
 from .gestures.landmarks import HandFrame
 from .platform import Platform, PlatformError
 
@@ -37,9 +37,9 @@ class _Sink:
     def __init__(self, rt: "Runtime", gen: int) -> None:
         self.rt, self.gen = rt, gen
 
-    def on_frame(self, t: float, hand: HandFrame | None) -> None:
+    def on_frame(self, t: float, hands) -> None:
         if self.gen == self.rt._camera_gen:
-            self.rt._on_frame(t, hand)
+            self.rt._on_frame(t, hands)
 
     def on_status(self, state: str, message: str = "") -> None:
         if self.gen == self.rt._camera_gen:
@@ -65,7 +65,8 @@ class Runtime:
         self.camera_state: dict[str, Any] = {"state": "off", "message": ""}
 
         self._det_lock = threading.Lock()
-        self.detector = GestureDetector(cfg.detector)
+        self.detector = HandTracker(cfg.detector, mirror=cfg.camera.mirror)  # 最多兩隻手，各自一個偵測器
+        self.locked = False  # 手勢鎖：雙手張開停住（ui.lock）切換；鎖著時手勢不執行任何動作
         self._last_detector_push = 0.0
         self._last_landmark_push = 0.0
         self._hand_visible = False
@@ -121,6 +122,8 @@ class Runtime:
                                                               "dock": self.config.app.dock},
             "platform": {"name": self.platform.name, "dry_run": self.platform.dry_run},
             "hotkey_error": self.hotkey_error,
+            "locked": self.locked,
+            "panel": self.panel,
         }
 
     def start(self) -> None:
@@ -243,15 +246,34 @@ class Runtime:
 
     def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False,
                        hand: str | None = None) -> str | None:
+        """一個手勢（不管是鏡頭看到的還是模擬的）→ 查綁定 → 執行。
+
+        - 練習場開著時：只告訴網頁「看到了什麼」，**不執行**（練習的時候不該真的切桌面）。
+        - 手勢鎖著時：只有綁到 ui.lock 的手勢（預設是雙手張開停住）會執行，其他都不做。
+        """
         action_id = self.config.resolve_binding(gesture, hand)
         action = self.config.action(action_id) if action_id else None
+        practice = self.panel == "practice"
+        locked = self.locked and action_id != "ui.lock"
         self.hub.publish({
-            "type": "gesture", "gesture": gesture, "action": action_id,
+            "type": "gesture", "gesture": gesture, "hand": hand, "action": action_id,
             "label": action.label if action else "", "source": source, "blur": blur,
+            "practice": practice, "locked": locked,
         })
-        if action_id:
+        if action_id and not practice and not locked:
             self.executor.submit(self.run_action, action_id, source)
         return action_id
+
+    def ui_lock(self, source: str = "ui") -> None:
+        """手勢鎖：開／關。鎖著的時候鏡頭還開著（才看得到解鎖的手勢），但手勢不做任何事。"""
+        self.locked = not self.locked
+        log.info("手勢鎖：%s（來源 %s）", "鎖上" if self.locked else "解開", source)
+        self.hub.publish({"type": "lock", "locked": self.locked, "source": source})
+
+    def ui_panel(self, panel: str, source: str = "ui") -> None:
+        """叫出啟動器並打開一個大畫面（練習場、手勢盒）。"""
+        self.ui_show(source=source)
+        self.hub.publish({"type": "ui", "op": "panel", "panel": panel, "source": source})
 
     # ------------------------------------------------------------ 鏡頭
 
@@ -267,7 +289,7 @@ class Runtime:
             self._camera_gen += 1
             sink = _Sink(self, self._camera_gen)
             with self._det_lock:
-                self.detector = GestureDetector(self.config.detector)
+                self.detector = HandTracker(self.config.detector, mirror=self.config.camera.mirror)
             if self.fake_camera:
                 self._camera = FakeCameraWorker(sink)
             else:
@@ -291,32 +313,44 @@ class Runtime:
         self.camera_state = {"state": state, "message": message}
         self.hub.publish({"type": "camera", **self.camera_state})
 
-    def _on_frame(self, t: float, hand: HandFrame | None) -> None:
+    def _on_frame(self, t: float, hands) -> None:
+        """鏡頭的一格：0～2 隻手（舊的寫法：一隻手或 None 也收）。"""
+        if hands is None:
+            hands = []
+        elif isinstance(hands, HandFrame):
+            hands = [hands]
         with self._det_lock:
-            events = self.detector.update(t, hand)
+            events = self.detector.update(t, hands)
             snap = self.detector.snapshot(t)
+            info = self.detector.hand_info() if self.config.camera.preview or self.panel != "none" else []
         for ev in events:
+            hand = ev.data.get("hand")
             if ev.kind == "gesture":
-                self.handle_gesture(ev.gesture, "gesture", blur=bool(ev.data.get("blur")))
+                self.handle_gesture(ev.gesture, "gesture", blur=bool(ev.data.get("blur")),
+                                    hand=hand if hand in HANDS else None)
+            elif ev.kind in ("pinch_start", "pinch_end"):
+                self.hub.publish({"type": "pinch", "hand": hand, "down": ev.kind == "pinch_start"})
+            elif ev.kind == "miss":
+                self.hub.publish({"type": "miss", "hand": hand, "reason": ev.reason,
+                                  "distance": ev.data.get("distance"), "seconds": ev.data.get("seconds")})
         if events or t - self._last_detector_push >= DETECTOR_PUSH_INTERVAL:
             self._last_detector_push = t
-            self.hub.publish({"type": "detector", **snap,
-                              "events": [e.kind for e in events]})
-        if not self.config.camera.preview:
-            return
-        if hand is None:
+            self.hub.publish({"type": "detector", **snap, "locked": self.locked,
+                              "events": [e.kind for e in events],
+                              "hand_events": [{"kind": e.kind, "hand": e.data.get("hand")} for e in events]})
+        if not info:
             if self._hand_visible:
                 self._hand_visible = False
-                self.hub.publish({"type": "landmarks", "points": None})
-        elif t - self._last_landmark_push >= LANDMARK_PUSH_INTERVAL:
+                self.hub.publish({"type": "landmarks", "points": None, "hands": []})
+            return
+        if t - self._last_landmark_push >= LANDMARK_PUSH_INTERVAL or len(info) != getattr(self, "_n_hands", 0):
             self._last_landmark_push = t
             self._hand_visible = True
-            # 只送 21 個點（x 已換成畫面高度單位前的正規化座標），從來不送影像
-            self.hub.publish({
-                "type": "landmarks",
-                "points": [[round(x, 4), round(y, 4)] for x, y in hand.points],
-                "aspect": round(hand.aspect, 4),
-            })
+            self._n_hands = len(info)
+            lead = next((h for h in info if h["hand"] == snap.get("lead")), info[0])
+            # 只送座標（每隻手 21 個點、指標、有沒有捏），從來不送影像
+            self.hub.publish({"type": "landmarks", "points": lead["points"], "hands": info,
+                              "aspect": round(hands[0].aspect, 4) if hands else 4 / 3})
 
     # ------------------------------------------------------------ 設定熱重載
 

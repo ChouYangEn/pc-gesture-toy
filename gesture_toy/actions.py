@@ -30,6 +30,8 @@ class UiController(Protocol):
     def ui_show(self, menu: str | None = None, source: str = "ui") -> None: ...
     def ui_hide(self, source: str = "ui") -> None: ...
     def ui_toggle(self, source: str = "ui") -> None: ...
+    def ui_lock(self, source: str = "ui") -> None: ...
+    def ui_panel(self, panel: str, source: str = "ui") -> None: ...
 
 
 @dataclass
@@ -121,6 +123,10 @@ class Dispatcher:
                 self.ui.ui_show(source=source)
             elif a.op == "hide":
                 self.ui.ui_hide(source=source)
+            elif a.op == "lock":
+                self.ui.ui_lock(source=source)
+            elif a.op in ("box", "practice"):
+                self.ui.ui_panel(a.op, source=source)
             else:
                 self.ui.ui_toggle(source=source)
             return self._result(a, source, True, "", ui={"op": a.op})

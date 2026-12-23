@@ -49,6 +49,10 @@ class DetectorConfig:
     blur_ratio: float = 0.6        # 高速中消失時，走了幾成距離就算
     smoothing: float = 0.6         # 判斷「停住」時手掌中心的指數平滑（新值的權重；1 = 不平滑）
     require_thumb: bool = True     # 張開手掌要不要連大拇指也打開
+    pinch_on: float = 0.35         # 拇指尖到食指尖 < 手掌的幾倍＝捏住（手勢盒的「點」）
+    pinch_off: float = 0.55        # > 幾倍＝放開（兩個門檻中間不變：不會抖）
+    pointer_smoothing: float = 0.45  # 手勢盒的指標（食指尖）平滑：新值的權重（1＝不平滑）
+    both_hold: float = 1.0         # 雙手張開要停住幾秒（雙手手勢）
 
     LIMITS: ClassVar[dict[str, tuple[float, float]]] = {
         "arm_hold": (0.1, 3.0),
@@ -62,12 +66,20 @@ class DetectorConfig:
         "lost_grace": (0.0, 1.0),
         "blur_ratio": (0.1, 1.0),
         "smoothing": (0.05, 1.0),
+        "pinch_on": (0.05, 1.5),
+        "pinch_off": (0.1, 2.0),
+        "pointer_smoothing": (0.05, 1.0),
+        "both_hold": (0.3, 5.0),
     }
+
+
+# 武裝了但沒滑成（給練習場的提示）：太慢、太短、斜的
+MISS_REASONS = ("too_slow", "too_short", "diagonal")
 
 
 @dataclass(frozen=True)
 class Event:
-    kind: str  # arming | cancel | armed | disarmed | gesture
+    kind: str  # arming | cancel | armed | disarmed | gesture | miss（武裝了卻沒滑成，reason 說為什麼）
     t: float
     gesture: str = ""
     reason: str = ""
@@ -92,6 +104,9 @@ class GestureDetector:
         self._track: deque[tuple[float, float, float]] = deque()
         self._cooldown_until = 0.0
         self.last_gesture: Event | None = None
+        self._origin: tuple[float, float] | None = None  # 武裝那一刻手在哪（原始位置）
+        self._far = (0.0, 0.0, 0.0)  # 武裝之後離起點最遠的那一下：(dx, dy, 花了幾秒)
+        self._armed_at = 0.0
 
     # ------------------------------------------------------------ 對外
 
@@ -102,8 +117,11 @@ class GestureDetector:
         if self.state == "cooldown" and t >= self._cooldown_until:
             self.state = "idle"
         if self.state == "armed" and t > self._armed_until:
+            miss = self._miss()
             self._to_idle()
             events.append(Event("disarmed", t, reason="timeout"))
+            if miss:
+                events.append(Event("miss", t, reason=miss, data=self._miss_data()))
 
         if hand is None:
             self._on_missing(t, events)
@@ -148,6 +166,10 @@ class GestureDetector:
             self._track.append((t, raw[0], raw[1]))
             while self._track and t - self._track[0][0] > max(c.swipe_time, 0.1) + 0.5:
                 self._track.popleft()
+            if self._origin is not None:
+                dx, dy = raw[0] - self._origin[0], raw[1] - self._origin[1]
+                if math.hypot(dx, dy) > math.hypot(self._far[0], self._far[1]):
+                    self._far = (dx, dy, t - self._armed_at)
             g = self._find_swipe(t, raw[0], raw[1], ratio=1.0)
             if g:
                 self._fire(t, g, events)
@@ -208,6 +230,9 @@ class GestureDetector:
             self._armed_until = t + c.arm_window
             self._hold.clear()
             self._track = deque([(t, raw[0], raw[1])])
+            self._origin = raw
+            self._armed_at = t
+            self._far = (0.0, 0.0, 0.0)
             events.append(Event("armed", t, data={"palm": round(self._palm_ref, 4)}))
 
     def _on_missing(self, t: float, events: list[Event]) -> None:
@@ -230,7 +255,11 @@ class GestureDetector:
                 events.append(Event("cancel", t, reason="lost"))
             elif self.state == "armed":
                 # 手離開畫面：軌跡作廢，免得從旁邊再進來被當成滑動（武裝本身留到時間到）
+                miss = self._miss() if self._track else None
                 self._track.clear()
+                if miss:
+                    events.append(Event("miss", t, reason=miss, data=self._miss_data()))
+                self._far = (0.0, 0.0, 0.0)
 
     def _find_swipe(self, t: float, x: float, y: float, ratio: float) -> str | None:
         c = self.cfg
@@ -270,6 +299,25 @@ class GestureDetector:
         axis_v = {"swipe_right": vx, "swipe_left": -vx, "swipe_down": vy, "swipe_up": -vy}[g]
         return g if axis_v >= need else None
 
+    def _miss(self) -> str | None:
+        """武裝了、手也動了，卻沒滑成：為什麼（給練習場的提示）。動得太少（不到門檻一半）就不算有在試。"""
+        c = self.cfg
+        dx, dy, _dt = self._far
+        ax, ay = abs(dx), abs(dy)
+        thr = self._threshold()
+        if max(ax, ay) < thr * 0.5:
+            return None
+        if max(ax, ay) < c.axis_ratio * min(ax, ay):
+            return "diagonal"
+        if max(ax, ay) >= thr:
+            return "too_slow"  # 距離夠了，但沒有在 swipe_time 之內滑完
+        return "too_short"
+
+    def _miss_data(self) -> dict:
+        dx, dy, dt = self._far
+        thr = self._threshold()
+        return {"distance": round(max(abs(dx), abs(dy)) / thr, 2) if thr else 0.0, "seconds": round(dt, 2)}
+
     def _fire(self, t: float, gesture: str, events: list[Event], blur: bool = False) -> None:
         ev = Event("gesture", t, gesture=gesture, data={"blur": blur})
         self.last_gesture = ev
@@ -279,3 +327,4 @@ class GestureDetector:
         self._hold.clear()
         self._hold_sizes.clear()
         self._track.clear()
+        self._far = (0.0, 0.0, 0.0)

@@ -43,8 +43,11 @@ def test_landmarks_are_points_only_never_images(runtime, events):
     lm = [e for e in events if e["type"] == "landmarks" and e.get("points")]
     assert lm
     for e in lm:
-        assert set(e) <= {"type", "points", "aspect", "ts"}
+        assert set(e) <= {"type", "points", "hands", "aspect", "ts"}
         assert len(e["points"]) == 21 and all(len(p) == 2 for p in e["points"])
+        for h in e["hands"]:  # 每隻手也只有座標：21 個點、指標、有沒有捏、是不是張開
+            assert set(h) == {"hand", "points", "pointer", "pinch", "open"}
+            assert len(h["points"]) == 21 and all(isinstance(v, float) for p in h["points"] for v in p)
 
 
 def test_preview_off_sends_no_landmarks(example_config, platform, tmp_path, monkeypatch):
@@ -189,3 +192,43 @@ def test_downloaded_model_with_wrong_hash_is_discarded(tmp_path, monkeypatch):
     assert "SHA-256" in str(exc.value)
     assert not (tmp_path / modelmod.MODEL_NAME).exists()
     assert not list(tmp_path.glob("*.part"))
+
+
+def test_two_hands_bindings_lock_and_practice(runtime, platform, events):
+    from gesture_toy.gestures.synthetic import frames2
+
+    # 右手左揮 → 跟不分手的一樣（right.swipe_left 沒綁）
+    t = 0.0
+    seq = frames2([(1.0, {"right": ((0.7, 0.5), None, "open")}), (0.2, {"right": ((0.7, 0.5), (0.2, 0.5), "open")}),
+                   (0.3, {})], t0=t)
+    feed(runtime, seq)
+    g = [e for e in events if e["type"] == "gesture"]
+    assert g[-1]["gesture"] == "swipe_left" and g[-1]["hand"] == "right" and g[-1]["action"] == "desktop-prev"
+    assert wait_for(lambda: ("hotkey", ("ctrl", "win", "left")) in platform.calls)
+    # 雙手張開停住 → 手勢鎖（預設綁 ui.lock）
+    hold = {"left": ((0.3, 0.5), None, "open"), "right": ((0.7, 0.5), None, "open")}
+    t = seq[-1][0] + 1.0
+    feed(runtime, frames2([(1.4, hold), (0.5, {})], t0=t))
+    assert wait_for(lambda: runtime.locked)
+    assert any(e["type"] == "lock" and e["locked"] for e in events)
+    n = sum(1 for c in platform.calls if c[0] == "hotkey")
+    runtime.handle_gesture("swipe_right", "simulate")  # 鎖著：不執行
+    assert [e for e in events if e["type"] == "gesture"][-1]["locked"] is True
+    runtime.ui_lock("ui")
+    # 練習場：只報告，不執行
+    runtime.set_panel("practice")
+    runtime.handle_gesture("swipe_right", "simulate")
+    last = [e for e in events if e["type"] == "gesture"][-1]
+    assert last["practice"] is True and last["action"] == "desktop-next"
+    import time as _t
+    _t.sleep(0.1)
+    assert sum(1 for c in platform.calls if c[0] == "hotkey") == n
+
+
+def test_pinch_events_reach_the_page(runtime, events):
+    from gesture_toy.gestures.synthetic import frames2
+
+    feed(runtime, frames2([(0.3, {"right": ((0.6, 0.5), None, "open")}), (0.3, {"right": ((0.6, 0.5), None, "pinch")}),
+                           (0.3, {"right": ((0.6, 0.5), None, "open")})]))
+    pinches = [(e["hand"], e["down"]) for e in events if e["type"] == "pinch"]
+    assert pinches == [("right", True), ("right", False)]

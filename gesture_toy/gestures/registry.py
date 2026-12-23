@@ -86,5 +86,7 @@ for _info in (
     GestureInfo("swipe_down", "下滑", "滑動", "張開手掌停住 → 往下滑（放下手也很像，預設不綁）", "arrow-down"),
     GestureInfo("swipe_left", "左揮", "滑動", "張開手掌停住 → 往左揮", "arrow-left"),
     GestureInfo("swipe_right", "右揮", "滑動", "張開手掌停住 → 往右揮", "arrow-right"),
+    GestureInfo("both_palms", "雙手張開停住", "雙手", "兩隻手都張開、停住 1 秒（預設：手勢鎖，暫停／繼續）", "hands",
+                two_hands=True),
 ):
     register(_info)

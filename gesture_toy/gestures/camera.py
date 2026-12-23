@@ -18,15 +18,18 @@ import time
 from pathlib import Path
 from typing import Protocol
 
-from .landmarks import HandFrame
+from .landmarks import HandFrame, handedness_label
 from .model import ensure_model
 from .synthetic import demo_loop
 
 log = logging.getLogger(__name__)
 
 
+MAX_HANDS = 2
+
+
 class FrameSink(Protocol):
-    def on_frame(self, t: float, hand: HandFrame | None) -> None: ...
+    def on_frame(self, t: float, hands: list[HandFrame]) -> None: ...
     def on_status(self, state: str, message: str = "") -> None: ...
 
 
@@ -88,7 +91,7 @@ class CameraWorker(threading.Thread):
         options = vision.HandLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=str(model)),
             running_mode=vision.RunningMode.VIDEO,
-            num_hands=1,
+            num_hands=MAX_HANDS,
             min_hand_detection_confidence=s.min_detection_confidence,
             min_hand_presence_confidence=s.min_detection_confidence,
             min_tracking_confidence=s.min_tracking_confidence,
@@ -126,11 +129,13 @@ class CameraWorker(threading.Thread):
                 last_ts = ts
                 result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
                 del frame, rgb  # 影像到此為止，只留下關鍵點
-                hand = None
-                if result.hand_landmarks:
-                    pts = tuple((float(p.x), float(p.y)) for p in result.hand_landmarks[0])
-                    hand = HandFrame(pts, aspect=w / h if h else 4 / 3)
-                self.sink.on_frame(now, hand)
+                hands = []
+                for i, lms in enumerate(result.hand_landmarks or []):
+                    pts = tuple((float(p.x), float(p.y)) for p in lms)
+                    cats = result.handedness[i] if result.handedness and i < len(result.handedness) else []
+                    side = handedness_label(cats[0].category_name if cats else "", s.mirror)
+                    hands.append(HandFrame(pts, aspect=w / h if h else 4 / 3, handedness=side))
+                self.sink.on_frame(now, hands)
         finally:
             cap.release()
             if landmarker is not None:
@@ -158,5 +163,5 @@ class FakeCameraWorker(threading.Thread):
             delay = start + t - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            self.sink.on_frame(start + t, hand)
+            self.sink.on_frame(start + t, hand)  # 一格：一串手（0～2 隻）
         self.sink.on_status("off")

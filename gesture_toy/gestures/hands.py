@@ -1,0 +1,177 @@
+"""兩隻手：每隻手一個 :class:`GestureDetector`（武裝、滑動），加上捏（手勢盒的「點」）、指標、雙手手勢。
+
+純 Python、不碰鏡頭，用合成的手測（tests/test_hands.py）。
+
+- **哪隻手**：MediaPipe 的 handedness（camera.py 已經照 mirror 換成你的手）；兩隻手說成同一邊、或沒說的話，
+  用畫面上的左右位置分（鏡像的畫面：你的左手在左邊）。
+- **捏**：拇指尖到食指尖的距離（手掌大小的倍數，平滑過）低於 ``pinch_on`` 算捏住、高於 ``pinch_off`` 才算放開，
+  中間不變（hysteresis：不會在門檻上抖）。事件 ``pinch_start``／``pinch_end``。
+- **指標**：食指尖（平滑過）。手指開始往拇指靠（比 ``pinch_off`` 近）時指標先定住，捏的那一下才不會把指標拖走。
+- **雙手張開停住**（``both_palms``）：兩隻手都張開、都停住 ``both_hold`` 秒＝一次；兩隻手要先放下（不是張開）
+  才會有下一次。觸發後兩隻手的偵測器都重來，不會接著變成滑動。
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+from .detector import DetectorConfig, Event, GestureDetector
+from .landmarks import HandFrame
+
+HANDS = ("left", "right")
+
+
+def assign(hands: list[HandFrame], mirror: bool = True) -> dict[str, HandFrame]:
+    """最多兩隻手 → {"left": …, "right": …}。"""
+    hands = [h for h in hands if h is not None][:2]
+    if not hands:
+        return {}
+    if len(hands) == 1:
+        h = hands[0]
+        return {h.handedness or "right": h}
+    a, b = hands
+    if a.handedness and b.handedness and a.handedness != b.handedness:
+        return {a.handedness: a, b.handedness: b}
+    # 說不清楚：照畫面上的位置。鏡像的畫面裡你的左手在左邊；沒鏡像就反過來
+    first, second = sorted(hands, key=lambda h: h.palm_center[0])
+    return {"left": first, "right": second} if mirror else {"left": second, "right": first}
+
+
+@dataclass
+class HandState:
+    detector: GestureDetector
+    pinching: bool = False
+    ratio: float | None = None          # 平滑過的捏的距離
+    pointer: tuple[float, float] | None = None
+    seen: bool = False
+    open: bool = False
+
+
+@dataclass
+class TwoHands:
+    since: float | None = None
+    anchor: dict = field(default_factory=dict)  # 開始停住時兩隻手的手掌中心
+    ready: bool = True                  # 放下之後才能再一次
+    cooldown_until: float = 0.0
+    events: list = field(default_factory=list)
+
+
+class HandTracker:
+    def __init__(self, cfg: DetectorConfig | None = None, mirror: bool = True) -> None:
+        self.cfg = cfg or DetectorConfig()
+        self.mirror = mirror
+        self.hands = {h: HandState(GestureDetector(self.cfg)) for h in HANDS}
+        self.both = TwoHands()
+        self.last: dict[str, HandFrame] = {}
+
+    # ------------------------------------------------------------ 對外
+
+    def update(self, t: float, hands: list[HandFrame] | HandFrame | None) -> list[Event]:
+        if isinstance(hands, HandFrame):
+            hands = [hands]
+        got = assign(list(hands or []), self.mirror)
+        self.last = got
+        events: list[Event] = []
+        for name in HANDS:
+            st = self.hands[name]
+            frame = got.get(name)
+            for ev in st.detector.update(t, frame):
+                events.append(_with_hand(ev, name))
+            st.seen = frame is not None
+            st.open = bool(frame and frame.is_open_palm(self.cfg.require_thumb))
+            self._pinch(t, name, st, frame, events)
+        self._both(t, events)
+        return events
+
+    def snapshot(self, t: float) -> dict:
+        snaps = {h: self.hands[h].detector.snapshot(t) for h in HANDS}
+        order = {"armed": 4, "cooldown": 3, "arming": 2, "idle": 1}
+        lead = max(HANDS, key=lambda h: (order.get(snaps[h]["state"], 0), snaps[h]["hand"], h == "right"))
+        out = dict(snaps[lead])
+        out["lead"] = lead
+        out["hands"] = snaps
+        if self.both.since is not None:
+            out["both"] = round(min(1.0, (t - self.both.since) / self.cfg.both_hold), 3)
+        return out
+
+    def hand_info(self) -> list[dict]:
+        """給網頁的：每隻手的 21 個點、指標、有沒有捏、是不是張開（只有座標，沒有影像）。"""
+        out = []
+        for name, frame in self.last.items():
+            st = self.hands[name]
+            out.append({
+                "hand": name,
+                "points": [[round(x, 4), round(y, 4)] for x, y in frame.points],
+                "pointer": [round(st.pointer[0], 4), round(st.pointer[1], 4)] if st.pointer else None,
+                "pinch": st.pinching,
+                "open": st.open,
+            })
+        return out
+
+    # ------------------------------------------------------------ 捏、指標
+
+    def _pinch(self, t: float, name: str, st: HandState, frame: HandFrame | None, events: list[Event]) -> None:
+        c = self.cfg
+        if frame is None:
+            if st.pinching:
+                st.pinching = False
+                events.append(Event("pinch_end", t, data={"hand": name, "reason": "lost"}))
+            st.ratio = None
+            st.pointer = None
+            return
+        r = frame.pinch_ratio
+        st.ratio = r if st.ratio is None else 0.5 * r + 0.5 * st.ratio
+        closing = min(r, st.ratio) < c.pinch_off  # 看原始值：平滑過的會慢一拍，指標會先被拖走
+        tip = frame.index_tip
+        if st.pointer is None:
+            st.pointer = tip
+        elif not closing:  # 手指往拇指靠的時候先定住指標
+            a = c.pointer_smoothing
+            st.pointer = (a * tip[0] + (1 - a) * st.pointer[0], a * tip[1] + (1 - a) * st.pointer[1])
+        if not st.pinching and st.ratio < c.pinch_on:
+            st.pinching = True
+            events.append(Event("pinch_start", t, data={"hand": name, "pointer": st.pointer}))
+        elif st.pinching and st.ratio > c.pinch_off:
+            st.pinching = False
+            events.append(Event("pinch_end", t, data={"hand": name}))
+
+    # ------------------------------------------------------------ 雙手
+
+    def _both(self, t: float, events: list[Event]) -> None:
+        c = self.cfg
+        b = self.both
+        if not any(self.hands[h].open for h in HANDS):
+            b.ready = True
+        both_open = all(self.hands[h].open for h in HANDS) and len(self.last) == 2
+        if not both_open or not b.ready or t < b.cooldown_until:
+            b.since = None
+            return
+        centers = {h: self.last[h].palm_center for h in HANDS}
+        moved = b.since is not None and any(
+            math.hypot(centers[h][0] - b.anchor[h][0], centers[h][1] - b.anchor[h][1])
+            > c.still_tolerance * 2 * self.last[h].palm_size for h in HANDS)
+        if b.since is None or moved:  # 開始停住（或動了：重新計時）
+            b.since = t
+            b.anchor = centers
+            return
+        if t - b.since >= c.both_hold:
+            b.since = None
+            b.ready = False
+            b.cooldown_until = t + c.cooldown
+            for h in HANDS:  # 兩隻手重來：停住的手不會接著被當成滑動
+                d = self.hands[h].detector
+                d.reset()
+                d.state = "cooldown"
+                d._cooldown_until = t + c.cooldown
+            ev = Event("gesture", t, gesture="both_palms", data={"hand": "both"})
+            events.append(ev)
+
+
+def _with_hand(ev: Event, hand: str) -> Event:
+    return Event(ev.kind, ev.t, ev.gesture, ev.reason, {**ev.data, "hand": hand})
+
+
+def palm_distance(a: HandFrame, b: HandFrame) -> float:
+    (ax, ay), (bx, by) = a.palm_center, b.palm_center
+    return math.hypot(ax - bx, ay - by)
