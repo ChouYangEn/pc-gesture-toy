@@ -101,8 +101,8 @@ def test_presence_event_shape_is_pinned():
 def test_extension_table_is_pinned():
     names = [row[0] for row in hooks.EXTENSIONS]
     prefixes = [row[2] for row in hooks.EXTENSIONS]
-    assert names == ["presence", "system", "kits", "controls", "myfiles", "history", "calibrate"]
-    assert [row[3] for row in hooks.EXTENSIONS] == ["P1", "P3", "P5", "P10", "P9", "P11", "P12"]
+    assert names == ["presence", "system", "kits", "controls", "myfiles", "history", "calibrate", "wizard"]
+    assert [row[3] for row in hooks.EXTENSIONS] == ["P1", "P3", "P5", "P10", "P9", "P11", "P12", "P8"]
     assert len(set(names)) == len(names) and len(set(prefixes)) == len(prefixes)
     assert not set(names) & hooks.CORE_KEYS and not set(prefixes) & hooks.CORE_PREFIXES
     for name, module, prefix, _owner in hooks.EXTENSIONS:

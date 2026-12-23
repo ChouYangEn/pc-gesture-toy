@@ -136,6 +136,7 @@ EXTENSIONS: tuple[tuple[str, str, str, str], ...] = (
     ("myfiles", "gesture_toy.myfiles", "myfiles", "P9"),               # 我的東西：連結與檔案（@files、票）
     ("history", "gesture_toy.history", "history", "P11"),              # 紀錄與隱私、導覽、[lock] 的位置
     ("calibrate", "gesture_toy.lab.calibrate", "calibrate", "P12"),    # 校正與空中滑鼠的教學
+    ("wizard", "gesture_toy.wizard", "wizard", "P8"),                  # 新增工具的精靈：範本、推薦的手勢（只算、不寫）
 )
 
 # public_state 已經用掉的 key、核心路由已經用掉的前綴：擴充的名字不能撞

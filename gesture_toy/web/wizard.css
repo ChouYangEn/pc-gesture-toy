@@ -1,1 +1,194 @@
-/* 新增一個工具的精靈（**P8** 負責；P0 只放了空殼）。只寫自己的 class（前綴 .wiz-），不改別的檔的樣式。 */
+/* 新增一個工具的精靈（P8，web/wizard.js）。只寫自己的 class（前綴 .wiz-），不改別的檔的樣式。
+   440 px 放得下：一張卡、四步，每一步一個問題；按鈕、輸入框用設定畫面的那一套（.btn、.set-input、.set-seg）。 */
+
+.wiz-ico { display: inline-flex; flex: none; width: 16px; height: 16px; }
+.wiz-ico svg { width: 100%; height: 100%; }
+
+/* ---- 疊層與卡片（#parts-layer 本身不擋滑鼠，這一層自己擋） ---- */
+.wiz-wrap {
+  position: fixed; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding: 12px 8px;
+  background: rgba(3, 4, 10, .66); backdrop-filter: blur(6px); pointer-events: auto;
+}
+.wiz {
+  width: min(440px, 100%); max-height: calc(100vh - 24px); display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 20px; background: var(--panel-strong); border: 1px solid var(--line-strong);
+  box-shadow: 0 30px 60px -30px rgba(0, 0, 0, .9), 0 0 0 1px rgba(34, 211, 238, .08);
+  animation: wiz-in .22s var(--ease-out);
+}
+@keyframes wiz-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+.wiz-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 8px 8px; border-bottom: 1px solid var(--line); }
+.wiz-title { flex: 1 1 auto; min-width: 0; margin: 0 0 0 4px; font-size: 16px; font-weight: 650; }
+.wiz-x {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer;
+}
+.wiz-x svg { width: 16px; height: 16px; }
+.wiz-x:hover { color: var(--text); background: rgba(255, 255, 255, .08); }
+.wiz-x:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.wiz-x[hidden] { display: none; }
+.wiz-dots { display: flex; gap: 5px; margin: 0 4px; padding: 0; list-style: none; }
+.wiz-dots li { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, .16); transition: background .2s, transform .3s var(--ease-spring); }
+.wiz-dots li.is-done { background: rgba(34, 211, 238, .5); }
+.wiz-dots li.is-now { background: var(--cyan); transform: scale(1.3); }
+.wiz-body { overflow: auto; padding: 10px 14px 14px; display: grid; gap: 10px; align-content: start; }
+.wiz-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+.wiz-foot[hidden] { display: none; }
+.wiz-foot .btn-primary { order: 2; }
+
+.wiz-q { margin: 2px 0 0; font-size: 14.5px; font-weight: 600; color: var(--text); line-height: 1.5; }
+.wiz-or { margin: 4px 0 -4px; font-size: 12px; color: var(--muted); }
+.wiz-sec { margin: 6px 0 -2px; font-size: 11px; letter-spacing: .12em; font-weight: 650; color: var(--faint); }
+.wiz-help { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.wiz-label { color: var(--muted); font-size: 12px; }
+.wiz-field { display: grid; gap: 4px; }
+.wiz-field .set-seg { margin-top: 0; }
+.wiz-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.wiz-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 8px 11px; border-radius: 12px; font-size: 12.5px; line-height: 1.55;
+  color: #cfe9ff; border: 1px solid rgba(34, 211, 238, .28); background: rgba(34, 211, 238, .06); }
+.wiz-note .wiz-ico { margin-top: 2px; width: 14px; height: 14px; color: var(--cyan); }
+.wiz-note.is-warn { color: #fde6a8; border-color: rgba(251, 191, 36, .35); background: rgba(251, 191, 36, .07); }
+.wiz-note.is-warn .wiz-ico { color: var(--amber); }
+.wiz-problems { margin: 0; padding: 8px 12px 8px 28px; border-radius: 12px; font-size: 12.5px; line-height: 1.6; color: #ffd2da;
+  border: 1px solid rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .08); }
+.wiz-problems li.is-warn, .wiz-problems li.is-block { color: #fde6a8; }
+
+/* ---- 第 1 步 ---- */
+.wiz-input { min-height: 46px; font-size: 15px; border-radius: 14px; }
+.wiz-hint { margin: -4px 2px 0; font-size: 12px; color: var(--muted); }
+.wiz-hint:empty { display: none; }
+.wiz-hint.is-ok { color: var(--lime); }
+.wiz-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.wiz-kind { justify-content: flex-start; min-height: 40px; padding: 0 12px; border-radius: 13px; font-size: 13px; white-space: normal; text-align: left; line-height: 1.3; }
+.wiz-kind .wiz-ico { color: var(--cyan); }
+.wiz-quick { display: grid; gap: 6px; }
+.wiz-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.wiz-chips:empty { display: none; }
+.wiz-chip { gap: 5px; }
+.wiz-chip .wiz-ico { width: 13px; height: 13px; }
+.wiz-same { display: grid; gap: 6px; padding: 12px; border-radius: 14px; border: 1px solid rgba(34, 211, 238, .4); background: rgba(34, 211, 238, .07); }
+.wiz-same b { font-size: 14px; }
+.wiz-same small { color: var(--muted); font-size: 12.5px; }
+
+.wiz-rec {
+  display: flex; align-items: center; justify-content: center; min-height: 64px; padding: 10px; border-radius: 16px; cursor: pointer;
+  font: inherit; color: var(--text); background: rgba(0, 0, 0, .3); border: 1px dashed rgba(34, 211, 238, .55);
+}
+.wiz-rec:focus { outline: none; border-style: solid; border-color: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, .2); }
+.wiz-rec-wait { color: var(--muted); font-size: 13px; }
+.wiz-keys { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.wiz-keys kbd { font: 600 14px var(--mono); padding: 3px 9px; border-radius: 8px; color: var(--text); background: rgba(255, 255, 255, .08);
+  border: 1px solid rgba(255, 255, 255, .16); border-bottom-width: 2px; }
+
+.wiz-group { display: grid; gap: 6px; }
+.wiz-items { display: grid; gap: 6px; }
+.wiz-item {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center;
+  justify-content: stretch; min-height: 44px; padding: 6px 12px; border-radius: 13px; text-align: left; white-space: normal; height: auto;
+}
+.wiz-item > b { grid-column: 2; font-size: 13.5px; font-weight: 600; }
+.wiz-item > small { grid-column: 2; color: var(--muted); font-size: 11.5px; font-weight: 400; overflow-wrap: anywhere; }
+.wiz-item-icon { grid-row: 1 / span 2; display: inline-flex; width: 20px; height: 20px; color: var(--cyan); }
+.wiz-item-icon svg { width: 100%; height: 100%; }
+.wiz-item > .wiz-tag { grid-column: 3; grid-row: 1 / span 2; }
+.wiz-tag { font-style: normal; font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; color: #0b0d1a; background: var(--cyan); }
+.wiz-tag.is-warn { background: var(--amber); }
+.wiz-argv { display: grid; gap: 6px; }
+.wiz-argv-row { display: flex; gap: 6px; align-items: center; }
+.wiz-argv-row .set-input { flex: 1 1 auto; }
+.wiz-argv > .btn { justify-self: start; }
+
+/* ---- 第 2 步 ---- */
+.wiz-name { display: flex; gap: 10px; align-items: center; }
+.wiz-orb {
+  --c: var(--violet);
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border-radius: 50%;
+  color: #fff; cursor: pointer; border: 1px solid color-mix(in srgb, var(--c) 70%, white 10%);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 70%, white 25%), color-mix(in srgb, var(--c) 55%, #0b0d1a));
+  box-shadow: 0 10px 24px -12px var(--c);
+}
+.wiz-orb:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.wiz-orb-icon { display: inline-flex; width: 22px; height: 22px; font-size: 20px; }
+.wiz-orb-icon svg { width: 100%; height: 100%; }
+.wiz-name-input { font-size: 15px; font-weight: 600; }
+.wiz-look { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.wiz-swatch { --c: #888; width: 22px; height: 22px; padding: 0; border-radius: 50%; cursor: pointer; background: var(--c);
+  border: 2px solid rgba(255, 255, 255, .15); }
+.wiz-swatch.is-on { border-color: #fff; box-shadow: 0 0 0 2px var(--c); }
+.wiz-swatch:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.wiz-what { margin: -2px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.wiz-file { display: grid; gap: 6px; }
+.wiz-path { font: 11.5px/1.5 var(--mono); color: #c9ccf5; overflow-wrap: anywhere; }
+
+/* ---- 第 3 步 ---- */
+.wiz-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.wiz-pick {
+  display: grid; justify-items: center; align-content: start; gap: 2px; height: auto; min-height: 104px; padding: 10px 8px; border-radius: 16px;
+  white-space: normal; text-align: center; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .12); position: relative;
+}
+.wiz-pick:hover { border-color: rgba(34, 211, 238, .55); background: rgba(34, 211, 238, .07); }
+.wiz-pick-glyph { font-size: 30px; line-height: 1.15; }
+.wiz-pick > b { font-size: 13.5px; font-weight: 650; }
+.wiz-pick > small { color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.4; }
+.wiz-pick > .wiz-tag { position: absolute; top: 7px; right: 7px; }
+.wiz-used { display: grid; gap: 4px; }
+.wiz-used-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 6px; align-items: center; font-size: 13px; }
+.wiz-used-row .wiz-why { grid-column: 2 / span 2; color: var(--muted); font-size: 11.5px; }
+.wiz-glyph { font-size: 18px; text-align: center; }
+.wiz-used-text { min-width: 0; overflow-wrap: anywhere; color: #d7dbff; }
+.wiz-all { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.wiz-other {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 6px; align-items: center; justify-content: stretch; height: auto;
+  min-height: 40px; padding: 5px 9px; border-radius: 12px; text-align: left; white-space: normal; font-size: 12.5px;
+}
+.wiz-other > small { grid-column: 2; color: var(--muted); font-size: 10.5px; font-weight: 400; line-height: 1.35; }
+.wiz-other.is-warn { border-color: rgba(251, 191, 36, .4); }
+.wiz-other.is-blocked { opacity: .5; }
+.wiz-recbox { display: grid; gap: 4px; padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(251, 191, 36, .5); background: rgba(251, 191, 36, .06); }
+.wiz-recbox small { color: var(--muted); font-size: 12px; }
+
+/* ---- 第 4 步 ---- */
+.wiz-stage { position: relative; height: 190px; border-radius: 16px; overflow: hidden; background: rgba(0, 0, 0, .35); border: 1px solid var(--line); }
+.wiz-canvas { width: 100%; height: 100%; display: block; }
+.wiz-meter { height: 8px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, .08); }
+.wiz-meter-fill { display: block; height: 100%; transform-origin: left center; transform: scaleX(0);
+  background: linear-gradient(90deg, var(--cyan), var(--lime)); transition: transform .08s linear; }
+.wiz-live { margin: -4px 2px 0; min-height: 16px; font-size: 12px; color: var(--muted); }
+.wiz-result { display: flex; gap: 8px; align-items: flex-start; margin: 0; font-size: 13.5px; line-height: 1.5; }
+.wiz-result:empty { display: none; }
+.wiz-result.is-ok { color: var(--lime); }
+.wiz-result.is-miss { color: #fde6a8; }
+.wiz-result .wiz-ico { margin-top: 2px; }
+
+/* ---- 入口 ---- */
+.wiz-addrow {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; margin-top: 6px; padding: 0 14px; border-radius: 999px;
+  font: inherit; font-size: 13px; color: var(--cyan); cursor: pointer; background: none; border: 1px dashed rgba(34, 211, 238, .5);
+}
+.wiz-addrow:hover { background: rgba(34, 211, 238, .08); }
+.wiz-addrow:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.wiz-entry {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: center; width: 100%; padding: 12px 14px;
+  font: inherit; color: var(--text); text-align: left; cursor: pointer; border: 1px dashed rgba(34, 211, 238, .45);
+}
+.wiz-entry:disabled { opacity: .5; cursor: not-allowed; }
+.wiz-entry b { font-size: 14px; }
+.wiz-entry small { grid-column: 2; color: var(--muted); font-size: 12px; }
+.wiz-entry-ico { grid-row: 1 / span 2; display: inline-flex; width: 26px; height: 26px; color: var(--cyan); }
+.wiz-entry-ico svg { width: 100%; height: 100%; }
+.wiz-menu-add { margin-top: 6px; }
+
+/* ---- 存好之後的「復原」（toast 的位置，但有一顆按鈕） ---- */
+.wiz-undo {
+  position: fixed; left: 50%; top: 12px; transform: translateX(-50%); width: min(420px, calc(100% - 20px));
+  display: flex; gap: 8px; align-items: center; padding: 8px 8px 8px 14px; border-radius: 16px; pointer-events: auto;
+  font-size: 13px; color: var(--text); background: var(--panel-strong); border: 1px solid rgba(52, 211, 153, .45);
+  box-shadow: 0 20px 40px -20px rgba(0, 0, 0, .9); animation: wiz-in .22s var(--ease-out);
+}
+.wiz-undo > span:not(.wiz-ico) { flex: 1 1 auto; min-width: 0; }
+.wiz-undo > .wiz-ico { color: var(--green); }
+
+@media (prefers-reduced-motion: reduce) {
+  .wiz, .wiz-undo { animation: none; }
+  .wiz-dots li, .wiz-meter-fill { transition: none; }
+}

@@ -750,5 +750,47 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
+  // 13) 新增一個工具的精靈（P8，440 px）：「我的」那一疊最下面的「＋ 新增到這裡」、四步（貼網址 → 名字 → 推薦的手勢 → 試一次）
+  if (anyOf('wizard-entry.jpg', 'wizard-1.jpg', 'wizard-2.jpg', 'wizard-3.jpg', 'wizard-4.jpg')) {
+  app = await startApp(8858, ['--camera', 'off']);
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.o-slot');
+  await page.waitForTimeout(900);
+  if (await page.$('.modal .kit-chooser')) await page.click('.modal-actions >> text=開始用');  // 第一次的選擇：照預設
+  await page.waitForTimeout(400);
+  await post(page, '/api/camera', { on: false });
+  await page.keyboard.press('Escape');
+  await page.click('.o-slot[data-id="my"] .o-orb');
+  await page.waitForSelector('#o-stack-foot .wiz-addrow');
+  await page.mouse.move(60, 820);
+  await page.waitForTimeout(700);
+  await shot(page, 'wizard-entry.jpg');
+  await page.click('#o-stack-foot .wiz-addrow');
+  await page.waitForSelector('.wiz-input');
+  await page.waitForTimeout(400);
+  await shot(page, 'wizard-1.jpg');
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'https://example.com/notes');
+    document.querySelector('.wiz-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await page.waitForSelector('.wiz[data-step="2"]');
+  await page.fill('.wiz-name-input', 'example.com 筆記');
+  await page.waitForTimeout(300);
+  await shot(page, 'wizard-2.jpg');
+  await page.click('.wiz-foot .btn-primary');
+  await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+  await page.waitForTimeout(300);
+  await shot(page, 'wizard-3.jpg');
+  await page.click('.wiz-pick >> nth=0');
+  await page.waitForSelector('.wiz[data-step="4"]');
+  await page.click('.wiz .btn >> text=模擬一次');
+  await page.waitForSelector('.wiz-result.is-ok');
+  await page.waitForTimeout(300);
+  await shot(page, 'wizard-4.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
+
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -401,6 +401,26 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
   （會吃掉每個程式的打字）、Windows 保留的（Ctrl+Alt+Del、Win+L）、動作送的就是它自己的快捷鍵（會一直觸發自己）。
   註冊不了（別的程式先拿走了）不重試到成功、不搶：說一句中文、等人按「重試」。
 
+### 新增工具的精靈（P8，`wizard.py`、`gestures/registry.py` 的 `recommend`，`/api/wizard/`）
+
+精靈**沒有自己寫設定檔的路**：存檔照舊是核心的 `POST /api/settings/apply`（一批 ops：`put_action`＋放進球＋`set_bindings`，
+同一個驗證器、要版本、先備份；任何一個不合格整批不寫），存之前問 P10 的 `POST /api/controls/check`（只算不寫）。
+「試一次」不執行：那一步網頁告訴 server 開著的是練習場（`/api/ui/panel`，手勢只回報、不執行；「模擬一次」也一樣），沒存之前那個手勢也還沒綁。
+
+- `GET /api/wizard/start`：只讀。常用的範本（`wizard.TEMPLATES`：按鍵一樣的動作已經有了就用那一個）、內建工具組的每一項、設定檔能不能寫。
+  不收參數、不寫檔、不執行。
+- `POST /api/wizard/plan`：`{"action": 草稿或動作 id, "hand": "any|left|right"}` **只算不寫**：草稿（網址、路徑、按鍵、指令）只拿來
+  比對「已經有一樣的嗎」、取名字與 id、問 `registry.recommend` 推薦哪幾個手勢。只收認得的欄位、有長度上限；**不執行、不開、不讀那個路徑**。
+- `GET /api/wizard/foreground`：只讀、不收參數。「加我剛剛在用的程式」：P3 記的叫出啟動器之前最前面的那個程式（沒有就問平台、
+  不是我們自己的視窗），**只回執行檔的路徑與名字，不回視窗標題**（那是你正在看的文件名字）；不記錄、不寫檔、不進 log、不執行它。
+  讀不到（系統管理員的視窗、商店的 app）就說「改用『選一個程式』」。選了之後跟手動選的一樣：只寫進設定檔（`type = "open"`）。
+- `POST /api/wizard/tried`：`{"gesture": "pose.ok", "ok": true}`：試一次成了沒有 → `usage.json` 的 `gestures.<手勢>` 加一次
+  （只有手勢 id 與次數；手勢名稱過 `registry` 的白名單、不收 `left.`／`right.`；`[privacy] usage = false` 時不記）。先寫 `.tmp` 再換過去。
+- **有後果的動作只配要準備的手勢**（`registry.prep_problem`：要先張開手掌武裝、或要停 0.8 秒以上，而且誤觸風險不是高）：
+  內建工具組標 `danger` 的、送 Alt+F4／Ctrl+W／Delete／Enter／Win+L 這類鍵的、貼上／復原／剪下。精靈不推薦、也不讓你選別的；
+  靜態手勢可以「調成停 1 秒」（`set_gesture_params`，跟「操作與按鍵」的「鈍」同一個數字）。
+- 拖進來、貼上（Ctrl+V）的網址或路徑**只填進精靈的輸入框**，人按下一步、完成才存；拖檔案拿不到完整路徑時退回「選檔案」（核心的選檔視窗）。
+
 ### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
 
 （還沒有路由。）**沒有任何端點收路徑**：選檔視窗回傳一次性的票、用票複製；`@files/…` 解析後一定在 `paths.files_dir()` 裡（v040-experience.md 7.6）。

@@ -48,6 +48,10 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 |---|---|---|---|
 | ![筆](docs/screenshots/sidebar-pen.jpg) | ![要不要裝](docs/screenshots/camera-install.jpg) | ![安裝中](docs/screenshots/camera-install-progress.jpg) | ![手勢盒](docs/screenshots/gesture-box.jpg) |
 
+| 新增一個工具：一疊最下面「＋ 新增到這裡」 | ① 貼網址、按快捷鍵、選檔案 | ② 名字、放在哪裡 | ③ 推薦的手勢（還沒用掉、不容易誤觸） | ④ 試一次（不會真的開） |
+|---|---|---|---|---|
+| ![新增到這裡](docs/screenshots/wizard-entry.jpg) | ![第 1 步](docs/screenshots/wizard-1.jpg) | ![第 2 步](docs/screenshots/wizard-2.jpg) | ![第 3 步](docs/screenshots/wizard-3.jpg) | ![第 4 步](docs/screenshots/wizard-4.jpg) |
+
 | 設定 → 手勢：內建＋自己錄的 | 一個手勢：綁動作、分左右手、門檻 | 誤觸風險高的先問一次 |
 |---|---|---|
 | ![手勢目錄](docs/screenshots/settings-gestures.jpg) | ![綁定](docs/screenshots/settings-gesture.jpg) | ![揮手的提醒](docs/screenshots/settings-gesture-risk.jpg) |

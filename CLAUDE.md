@@ -139,7 +139,8 @@ gesture_toy/
   hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS
   （v0.4.0 各包的模組，P0 先放空殼）system.py（P3：鎖定、全螢幕、系統管理員）、kits.py（P5：內建工具組、after_run）、
                 kitsend.py（P6：工具組的鍵送給誰——從啟動器按先讓開、還焦點；滑鼠側鍵 mouse.*；只有一個桌面時說一聲）、
-                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）
+                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）、
+                wizard.py（P8：新增工具的精靈：範本、一樣的動作、/api/wizard/；推薦哪幾個手勢是 registry.recommend，衝突只問 controls）
   perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
