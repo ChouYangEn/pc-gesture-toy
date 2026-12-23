@@ -2,3 +2,6 @@
 fastapi>=0.110
 tomlkit>=0.12
 uvicorn>=0.29
+# Windows：原生視窗（WebView2，永遠在最上層、收成右邊一條）與系統匣。沒有的話退回瀏覽器視窗
+pywebview>=5.0; sys_platform == "win32"
+pystray>=0.19; sys_platform == "win32"

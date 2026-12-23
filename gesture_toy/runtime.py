@@ -84,6 +84,7 @@ class Runtime:
             model_path=lambda: self.config.camera.model_path, on_done=self.camera_on,
         )
 
+        self.shell = None    # 原生視窗的外殼（shell/webview.py）；None＝瀏覽器視窗（下面的老路）
         self.panel = "none"  # 網頁現在開著哪個大畫面：none｜settings｜practice｜box（外殼看這個決定要不要自動收起）
 
         self.ui_visible = True
@@ -116,6 +117,8 @@ class Runtime:
             "gesture_registry": registry.public(),
             "notice": self.notice,
             "settings": {"writable": self.store.writable()[0] if self.store else False},
+            "shell": self.shell.public() if self.shell else {"name": "browser", "mode": "expanded",
+                                                              "dock": self.config.app.dock},
             "platform": {"name": self.platform.name, "dry_run": self.platform.dry_run},
             "hotkey_error": self.hotkey_error,
         }
@@ -137,6 +140,8 @@ class Runtime:
 
     def open_window(self) -> str:
         app = self.config.app
+        if self.shell is not None:
+            return self.shell.name  # 原生視窗一開始就在了
         if app.browser == "none":
             return "none"
         used = self.platform.launch_browser(
@@ -167,6 +172,10 @@ class Runtime:
 
     def ui_show(self, menu: str | None = None, source: str = "ui") -> None:
         self.ui_visible = True
+        if self.shell is not None:
+            self.shell.expand(source)  # 先把視窗擺回來，網頁再播「升起來」
+            self.hub.publish({"type": "ui", "op": "show", "menu": menu, "source": source})
+            return
         self.hub.publish({"type": "ui", "op": "show", "menu": menu, "source": source})
         if self.platform.supports_windows:
             if not self.platform.focus_window(WINDOW_TITLE):
@@ -183,6 +192,9 @@ class Runtime:
     def ui_hide(self, source: str = "ui") -> None:
         self.ui_visible = False
         self.hub.publish({"type": "ui", "op": "hide", "source": source})
+        if self.shell is not None:
+            self.shell.collapse(source)  # 網頁先沉下去，外殼再縮成一條／藏到系統匣
+            return
         self.platform.minimize_window(WINDOW_TITLE)
 
     def set_panel(self, panel: str) -> None:
@@ -192,7 +204,9 @@ class Runtime:
             shell.set_panel(panel)
 
     def ui_toggle(self, source: str = "ui") -> None:
-        if self.platform.supports_windows:
+        if self.shell is not None:
+            visible = self.shell.is_visible()
+        elif self.platform.supports_windows:
             visible = self.platform.is_window_foreground(WINDOW_TITLE)
         else:
             visible = self.ui_visible
@@ -344,6 +358,8 @@ class Runtime:
             log.info("[app] 的 port／browser／window 要重新啟動才會生效（layout、sidebar_width 馬上生效）")
         if new.app.summon_hotkey != old.app.summon_hotkey:
             self._register_hotkey()
+        if self.shell is not None and hasattr(self.shell, "config_changed"):
+            self.shell.config_changed()
         running = self._camera is not None
         if new.camera != old.camera or new.detector != old.detector:
             if new.camera.enabled != old.camera.enabled:

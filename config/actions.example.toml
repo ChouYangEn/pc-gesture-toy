@@ -17,6 +17,13 @@ sidebar_width = 440         # sidebar 的寬度（跟 Windows 的縮放無關，
 layout = "orbs"             # orbs＝右邊一排球、點了往左展開選項 | grid＝舊的方塊格（配 window = "app" 最好看）
 open_on_start = true        # 啟動時就把視窗開出來
 summon_hotkey = ["ctrl", "alt", "space"]   # 全域快捷鍵：叫出／收起選單。不要就寫 []
+# 原生視窗（Windows，WebView2）：永遠在最上層，收起時縮成右邊的一條光，滑鼠碰螢幕右邊停一下就展開
+shell = "auto"              # auto（Windows 上用原生視窗）| webview | browser（以前的 Edge／Chrome app 視窗）
+dock = "edge"               # 收起時：edge＝縮成右邊一條 | tray＝藏到系統匣 | minimize＝縮到工作列
+edge_reveal = true          # 滑鼠碰螢幕右邊就展開
+edge_dwell = 0.25           # 要在右邊停多久（秒）
+collapse_delay = 0.8        # 滑鼠離開多久後收起（秒；只有 dock = "edge" 會自動收）
+tray = true                 # 系統匣圖示（顯示／設定／鏡頭／結束）
 
 [camera]
 enabled = false             # 預設不開鏡頭；網頁右上角也能開關

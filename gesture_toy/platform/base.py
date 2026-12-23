@@ -88,6 +88,27 @@ class Platform(ABC):
         """把標題是 ``title`` 的視窗貼到主螢幕工作區的右邊（寬 ``width`` DIP、整個高度）。找不到回 False。"""
         return False
 
+    # ---- 收在右邊的外殼（gesture_toy/shell/webview.py）----
+    def cursor_pos(self) -> tuple[int, int] | None:
+        """滑鼠在哪（實體像素）。不支援回 None。"""
+        return None
+
+    def primary_screen(self):
+        """主螢幕：（整個螢幕、工作區、DPI），座標是實體像素。不支援回 None。"""
+        return None
+
+    def window_rect(self, title: str):
+        """標題是 ``title`` 的視窗在哪（實體像素）；找不到回 None。"""
+        return None
+
+    def place_window(self, title: str, rect) -> bool:
+        """把視窗搬到 ``rect``（實體像素），不搶焦點。"""
+        return False
+
+    def set_tool_window(self, title: str) -> bool:
+        """讓視窗不出現在工作列與 Alt+Tab（系統匣模式）。"""
+        return False
+
     # ---- 全域快捷鍵 ----
     def start_hotkey_listener(
         self, keys: Sequence[str], callback: Callable[[], None]

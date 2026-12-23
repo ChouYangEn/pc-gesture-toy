@@ -44,6 +44,8 @@ USER_TYPES = ("hotkey", "command", "url", "open", "menu")
 BROWSERS = ("auto", "edge", "chrome", "default", "none")
 WINDOW_MODES = ("sidebar", "app", "fullscreen")  # sidebar＝貼在主螢幕右邊、整個高度
 LAYOUTS = ("orbs", "grid")                       # orbs＝右邊一排球；grid＝舊的方塊格
+SHELLS = ("auto", "webview", "browser")          # 畫面住在哪種視窗（→ gesture_toy/shell）
+DOCKS = ("edge", "tray", "minimize")             # 收起時：縮成右邊一條｜藏到系統匣｜縮到工作列
 
 COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
 TYPE_FIELDS = {
@@ -144,6 +146,12 @@ class AppSettings:
     layout: str = "orbs"
     open_on_start: bool = True
     summon_hotkey: tuple[str, ...] = ("ctrl", "alt", "space")
+    shell_mode: str = "auto"  # 設定檔裡寫 [app] shell（欄位不叫 shell：免得跟 subprocess 的 shell= 搞混）
+    dock: str = "edge"
+    edge_reveal: bool = True
+    edge_dwell: float = 0.25
+    collapse_delay: float = 0.8
+    tray: bool = True
 
 
 @dataclass(frozen=True)
@@ -318,7 +326,7 @@ def _keys(names: tuple[str, ...], where: str, p: _P, allow_empty: bool = False) 
 
 
 def _app(tbl: dict, p: _P) -> AppSettings:
-    _unknown(tbl, [f.name for f in fields(AppSettings)], "[app]", p)
+    _unknown(tbl, [f.name for f in fields(AppSettings) if f.name != "shell_mode"] + ["shell"], "[app]", p)
     hotkey = _str_list(tbl, "summon_hotkey", "[app]", p, AppSettings.summon_hotkey)
     if hotkey:
         hotkey = _keys(hotkey, "[app].summon_hotkey", p)
@@ -330,6 +338,12 @@ def _app(tbl: dict, p: _P) -> AppSettings:
         layout=_get(tbl, "layout", str, "orbs", "[app]", p, choices=LAYOUTS),
         open_on_start=_get(tbl, "open_on_start", bool, True, "[app]", p),
         summon_hotkey=hotkey,
+        shell_mode=_get(tbl, "shell", str, "auto", "[app]", p, choices=SHELLS),
+        dock=_get(tbl, "dock", str, "edge", "[app]", p, choices=DOCKS),
+        edge_reveal=_get(tbl, "edge_reveal", bool, True, "[app]", p),
+        edge_dwell=_get(tbl, "edge_dwell", float, 0.25, "[app]", p, lo=0.0, hi=3.0),
+        collapse_delay=_get(tbl, "collapse_delay", float, 0.8, "[app]", p, lo=0.1, hi=10.0),
+        tray=_get(tbl, "tray", bool, True, "[app]", p),
     )
 
 

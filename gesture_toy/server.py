@@ -334,6 +334,12 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         await run_in_threadpool(rt.ui_hide, "ui")
         return {"ok": True}
 
+    @app.post("/api/ui/show", dependencies=guarded)
+    async def ui_show() -> dict:
+        """收成一條時點它：展開（跟快捷鍵同一條路）。沒有參數。"""
+        await run_in_threadpool(rt.ui_show, None, "ui")
+        return {"ok": True}
+
     @app.post("/api/ui/panel", dependencies=guarded)
     async def ui_panel(request: Request) -> dict:
         """網頁開了哪個大畫面（固定的幾種）。開著設定、練習場時外殼不自動收起；練習場時手勢不執行動作。"""

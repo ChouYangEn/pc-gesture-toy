@@ -40,6 +40,15 @@ SW_MINIMIZE = 6
 SW_RESTORE = 9
 
 SPI_GETWORKAREA = 0x0030
+SM_CXSCREEN = 0
+SM_CYSCREEN = 1
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_APPWINDOW = 0x00040000
+SWP_NOMOVE = 0x0002
+SWP_FRAMECHANGED = 0x0020
+SW_HIDE = 0
+SW_SHOWNOACTIVATE = 4
 MONITOR_DEFAULTTOPRIMARY = 1
 MDT_EFFECTIVE_DPI = 0
 DWMWA_EXTENDED_FRAME_BOUNDS = 9
@@ -192,6 +201,15 @@ class _Win32Api:
         u.IsZoomed.restype = w.BOOL
         u.MonitorFromPoint.argtypes = (w.POINT, w.DWORD)
         u.MonitorFromPoint.restype = w.HMONITOR
+        u.GetCursorPos.argtypes = (POINTER(w.POINT),)
+        u.GetCursorPos.restype = w.BOOL
+        u.GetSystemMetrics.argtypes = (ctypes.c_int,)
+        u.GetSystemMetrics.restype = ctypes.c_int
+        # 64 位元是 GetWindowLongPtrW；32 位元的 user32 沒有這個名字，只有 GetWindowLongW
+        self.get_window_long = (_optional(u, "GetWindowLongPtrW", ctypes.c_ssize_t, (w.HWND, ctypes.c_int))
+                                or _optional(u, "GetWindowLongW", ctypes.c_long, (w.HWND, ctypes.c_int)))
+        self.set_window_long = (_optional(u, "SetWindowLongPtrW", ctypes.c_ssize_t, (w.HWND, ctypes.c_int, ctypes.c_ssize_t))
+                                or _optional(u, "SetWindowLongW", ctypes.c_long, (w.HWND, ctypes.c_int, ctypes.c_long)))
         self.set_thread_dpi_context = _optional(u, "SetThreadDpiAwarenessContext",  # Windows 10 1607+
                                                 ctypes.c_void_p, (ctypes.c_void_p,))
         self.get_dpi_for_monitor = None
@@ -437,6 +455,52 @@ class WindowsPlatform(Platform):
             if abs(visible.right - work.right) > 1:
                 r = browsers.with_invisible_frame(browsers.flush_right(visible, work), outer, visible)
                 u.SetWindowPos(hwnd, None, r.left, r.top, 0, 0, flags | SWP_NOSIZE)
+        return True
+
+    # ---- 收在右邊的外殼 ----
+    def cursor_pos(self) -> tuple[int, int] | None:
+        pt = self.api.w.POINT()
+        with self._per_monitor_dpi():
+            if not self.api.user32.GetCursorPos(ctypes.byref(pt)):
+                return None  # 鎖定畫面、UAC 的安全桌面時拿不到
+        return (pt.x, pt.y)
+
+    def primary_screen(self):
+        u = self.api.user32
+        with self._per_monitor_dpi() as aware:
+            work, dpi = self._work_area(aware)
+            screen = browsers.Rect(0, 0, u.GetSystemMetrics(SM_CXSCREEN), u.GetSystemMetrics(SM_CYSCREEN))
+        return screen, work, dpi
+
+    def window_rect(self, title: str):
+        hwnd = self.find_window(title)
+        if hwnd is None:
+            return None
+        with self._per_monitor_dpi() as aware:
+            _outer, visible = self._rects(hwnd, aware)
+        return visible
+
+    def place_window(self, title: str, rect) -> bool:
+        hwnd = self.find_window(title)
+        if hwnd is None:
+            return False
+        with self._per_monitor_dpi():
+            self.api.user32.SetWindowPos(hwnd, None, rect.left, rect.top, rect.width, rect.height,
+                                         SWP_NOZORDER | SWP_NOACTIVATE)
+        return True
+
+    def set_tool_window(self, title: str) -> bool:
+        hwnd = self.find_window(title)
+        api = self.api
+        if hwnd is None or not api.get_window_long or not api.set_window_long:
+            return False
+        ex = api.get_window_long(hwnd, GWL_EXSTYLE)
+        api.set_window_long(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
+        # 換了樣式要藏起來再顯示，工作列才會把按鈕拿掉
+        api.user32.ShowWindow(hwnd, SW_HIDE)
+        api.user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        api.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
         return True
 
     # ---- 全域快捷鍵 ----

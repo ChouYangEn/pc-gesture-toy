@@ -294,6 +294,53 @@ def check_browser(r: Report, cfg: configmod.Config, *, system: str = os.name, en
                   "Fix: run  .venv\\Scripts\\python -m gesture_toy --list-profiles  and use a name from the left column.")
 
 
+WEBVIEW2_CLIENT = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+
+def webview2_version() -> str | None:
+    """WebView2 Runtime 的版本（Windows 11 內建；Windows 10 通常跟 Edge 一起裝了）。找不到回 None。"""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    places = [(winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\" + WEBVIEW2_CLIENT),
+              (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\" + WEBVIEW2_CLIENT),
+              (winreg.HKEY_CURRENT_USER, "Software\\" + WEBVIEW2_CLIENT)]
+    for hive, key in places:
+        try:
+            with winreg.OpenKey(hive, key) as k:
+                v, _ = winreg.QueryValueEx(k, "pv")
+        except OSError:
+            continue
+        if v and v != "0.0.0.0":
+            return str(v)
+    return None
+
+
+def check_shell(r: Report, cfg: configmod.Config, *, system: str = os.name,
+                has_webview: Callable[[], bool] | None = None,
+                runtime_version: Callable[[], str | None] = webview2_version) -> None:
+    """原生視窗（永遠在最上層、收成右邊一條、系統匣）能不能用；不能就說會退回瀏覽器視窗。"""
+    if system != "nt":
+        return
+    if cfg.app.shell_mode == "browser":
+        r.add(INFO, "[app] shell = \"browser\": the launcher uses an Edge/Chrome app window.")
+        return
+    found = has_webview() if has_webview else importlib.util.find_spec("webview") is not None
+    if not found:
+        r.add(WARN, "pywebview is not installed: the launcher falls back to a browser window "
+                    "(no always-on-top strip, no tray icon).", "Fix: run start.bat again (it installs requirements.txt).")
+        return
+    ver = runtime_version()
+    if ver is None:
+        r.add(WARN, "The WebView2 Runtime was not found: the launcher falls back to a browser window.",
+              "Fix: install the Evergreen WebView2 Runtime from Microsoft (it ships with Windows 11).")
+        return
+    dock = {"edge": "collapses to a glowing strip at the right edge", "tray": "hides to the tray",
+            "minimize": "minimizes to the taskbar"}[cfg.app.dock]
+    r.add(OK, f"Launcher window: native (WebView2 {ver}), always on top, {dock}")
+
+
 def probe_port(port: int, timeout: float = 1.0) -> str:
     """這個 port：``free``（沒人在聽）、``gesturetoy``（是我們自己）、``other``（別的程式）。
 
@@ -344,6 +391,7 @@ def run(*, config_path: Path | None = None, camera: bool = False, fix: bool = Fa
 
         check_model(r, cfg, home or home_dir())
     if cfg:
+        check_shell(r, cfg)
         check_browser(r, cfg)
     check_port(r, port or (cfg.app.port if cfg else configmod.AppSettings.port))
     say("")

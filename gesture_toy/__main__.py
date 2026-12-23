@@ -202,6 +202,22 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.app.summon_hotkey:
         _say(f"全域快捷鍵：{' + '.join(cfg.app.summon_hotkey)}　｜　Ctrl+C 結束")
 
+    from .shell import choose
+
+    if choose(cfg.app.shell_mode, platform.supports_windows) == "webview" and not args.no_browser \
+            and cfg.app.browser != "none":
+        # 原生視窗：永遠在最上層、收成右邊一條、系統匣。主執行緒給 GUI，server 在背景
+        from .shell.webview import WebviewShell
+
+        shell = WebviewShell(rt, rt.url)
+        rt.shell = shell
+        _say("視窗：原生（WebView2）· 收起時" + {"edge": "縮成右邊一條", "tray": "藏到系統匣",
+                                                 "minimize": "縮到工作列"}[cfg.app.dock] + " · 系統匣可以結束")
+        try:
+            return shell.run(server)
+        finally:
+            _say("GestureToy 已結束")
+
     if cfg.app.open_on_start and not args.no_browser:
         def open_when_ready() -> None:
             for _ in range(100):

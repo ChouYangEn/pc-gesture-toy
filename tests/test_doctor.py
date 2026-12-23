@@ -364,3 +364,24 @@ def test_doctor_end_to_end(monkeypatch, tmp_path, capsys):
     bad.write_text("[app]\nport = 1\n", encoding="utf-8")
     assert cli.main(["--doctor", "--config", str(bad)]) == 1
     assert "problem(s) found" in capsys.readouterr().out
+
+
+def test_shell_check(example_config):
+    from dataclasses import replace
+
+    r, out = report()
+    doctor.check_shell(r, example_config, system="posix")
+    assert out == []
+    r, out = report()
+    doctor.check_shell(r, example_config, system="nt", has_webview=lambda: True, runtime_version=lambda: "131.0.1")
+    assert out[0].startswith("[OK] Launcher window: native (WebView2 131.0.1)") and "strip" in out[0]
+    r, out = report()
+    doctor.check_shell(r, example_config, system="nt", has_webview=lambda: True, runtime_version=lambda: None)
+    assert out[0].startswith("[!!] The WebView2 Runtime was not found") and not r.failed
+    r, out = report()
+    doctor.check_shell(r, example_config, system="nt", has_webview=lambda: False)
+    assert out[0].startswith("[!!] pywebview is not installed")
+    r, out = report()
+    cfg = replace(example_config, app=replace(example_config.app, shell_mode="browser"))
+    doctor.check_shell(r, cfg, system="nt")
+    assert out[0].startswith("[--]")

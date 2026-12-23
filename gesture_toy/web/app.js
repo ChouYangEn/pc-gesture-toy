@@ -156,6 +156,7 @@
 
   function setCamera(c) {
     S.camera = c;
+    document.body.dataset.cam = ['off', 'error', 'unavailable'].includes(c.state) ? 'off' : 'on';
     if (!camOn()) { S.points = null; }
     if (c.state === 'error' && c.message) toast('err', '鏡頭：' + c.message);
     renderStatus();
@@ -575,6 +576,11 @@
       layout.hide();
     }
   }
+  // 原生視窗收成右邊的一條光（[app] dock = "edge"）：整頁只剩那一條，點它就展開
+  function setStrip(on) {
+    document.body.classList.toggle('is-strip', !!on);
+    if (on) { S.visible = false; document.body.classList.remove('is-shown'); document.body.classList.add('is-hidden'); }
+  }
   function hide() {
     if (!S.visible) return;
     setVisible(false);
@@ -644,6 +650,7 @@
     S.detAt = performance.now();
     applyConfig(st.config);
     setCamera(st.camera);
+    if (st.shell && st.shell.mode === 'strip') setStrip(true);
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
@@ -661,8 +668,10 @@
       case 'action': onAction(ev); break;
       case 'camera_install': onCameraInstall(ev); break;
       case 'ui':
-        if (ev.op === 'show') setVisible(true, { menu: ev.menu });
+        if (ev.op === 'show') { setStrip(false); setVisible(true, { menu: ev.menu }); }
         else if (ev.op === 'hide') setVisible(false);
+        else if (ev.op === 'strip') setStrip(true);
+        else if (ev.op === 'settings') openSettings();
         break;
       case 'config':
         $('#banner').hidden = true;
@@ -766,6 +775,7 @@
     setInterval(() => { if (layout) layout.feed(); }, 5000);
     if (!token) { showLock(); return; }
     $('#drawer-close').addEventListener('click', closeDrawer);
+    $('#edge-strip').addEventListener('click', () => api('/api/ui/show', {}).catch(() => {}));
     $('#banner-close').addEventListener('click', () => { $('#banner').hidden = true; });
     document.addEventListener('keydown', onKey);
     api('/api/state').then((st) => {

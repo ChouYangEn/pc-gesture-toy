@@ -27,6 +27,9 @@ class DryRunPlatform(Platform):
     def __init__(self) -> None:
         self.calls: list[tuple] = []
         self.window_visible = True
+        self.cursor: tuple[int, int] | None = None  # 測試可以改它（假的滑鼠）
+        self.screen = (browsers.Rect(0, 0, 1920, 1080), browsers.Rect(0, 0, 1920, 1040), 96)
+        self.rects: dict[str, browsers.Rect] = {}
 
     def _record(self, *call) -> None:
         self.calls.append(call)
@@ -93,6 +96,24 @@ class DryRunPlatform(Platform):
 
     def dock_window(self, title: str, width: int) -> bool:
         self._record("dock", title, width)
+        return True
+
+    def cursor_pos(self) -> tuple[int, int] | None:
+        return self.cursor
+
+    def primary_screen(self):
+        return self.screen
+
+    def window_rect(self, title: str):
+        return self.rects.get(title)
+
+    def place_window(self, title: str, rect) -> bool:
+        self._record("place", title, (rect.left, rect.top, rect.right, rect.bottom))
+        self.rects[title] = rect
+        return True
+
+    def set_tool_window(self, title: str) -> bool:
+        self._record("tool_window", title)
         return True
 
     def start_hotkey_listener(
