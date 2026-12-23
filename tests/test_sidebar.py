@@ -372,6 +372,12 @@ out.pauseHow = {
   twoResume: I.pauseHow(cfg(2), true), twoPause: I.pauseHow(cfg(2), false), oneResume: I.pauseHow(cfg(1), true),
   oneKeys: I.pauseHow(cfg(1, ['Ctrl', 'Alt', 'P']), true), twoKeys: I.pauseHow(cfg(2, ['Ctrl', 'Alt', 'P']), false), none: I.pauseHow(null, true),
 };
+out.system = {
+  fromEvent: ['session', 'secure', 'game', ''].map((code) => I.systemPause({ session: 'active', fullscreen: 'none', paused: !!code, code })),
+  fromState: [I.systemPause({ session: 'locked', fullscreen: 'none' }), I.systemPause({ session: 'active', fullscreen: 'game' }), I.systemPause(null)],
+  ind: ['session', 'secure', 'game'].map((code) => I.of({ system: { paused: true, code }, locked: true, presence: { state: 'engaged', mode: 'mouse', edge: 'left' } }, false)),
+  say: I.SYSTEM_SAY,
+};
 out.waiting = [I.camWaiting({ state: 'off', message: '鏡頭被別的程式用著' }), I.camWaiting({ state: 'off', message: '' }),
   I.camWaiting({ state: 'watching', message: 'x' }), I.camWaiting({ state: 'error', message: 'x' }), I.camWaiting(null)];
 process.stdout.write(JSON.stringify(out));
@@ -403,7 +409,7 @@ def test_one_palette_for_the_web_and_the_cursor_halo():
 def test_the_halo_hook_covers_every_overlay_state():
     assert set(indicator.HALO_COLOR) == set(overlay.STATES)
     assert indicator.rgb("engaged") == (0x22, 0xD3, 0xEE)
-    assert indicator.rgb("dragging") == indicator.rgb("engaged") and indicator.rgb("blocked") == indicator.rgb("off")
+    assert indicator.rgb("dragging") == indicator.rgb("engaged") and indicator.rgb("warn") == indicator.rgb("paused")
     assert indicator.halo_state(None) is None and indicator.halo_state({"state": "off"}) is None
     assert indicator.halo_state({"state": "engaged", "edge": "nowhere"}) == "engaged"  # 不認得的邊＝沒有預警
     for case in PRESENCE_CASES:
@@ -595,3 +601,32 @@ def test_a_camera_waiting_to_retry_is_not_drawn_as_off(ind):
     assert 'body[data-camwait="true"] .edge-strip span' in app_css
     assert app_css.index('body[data-cam="off"] .edge-strip span') < app_css.index('body[data-camwait="true"] .edge-strip span')
     assert '[data-state="waiting"]' in (WEB / "orbs.css").read_text(encoding="utf-8")
+
+
+def test_the_cursor_halo_draws_with_the_same_palette():
+    """P3 的光圈（overlay.STYLE）跟網頁的狀態球、那條光是同一套顏色：每一種光圈的顏色＝indicator.rgb(那一種)。"""
+    for state, (_how, color, _r, _w) in overlay.STYLE.items():
+        assert color == indicator.rgb(state), state
+
+
+def test_system_pauses_are_shown_on_the_indicator(ind):
+    """P3：鎖定、UAC（安全畫面）、全螢幕遊戲讓手勢全部暫停——狀態球、那條光說是哪一種，好了自己繼續。"""
+    sysd = ind["system"]
+    assert sysd["fromEvent"] == ["session", "secure", "game", ""]
+    assert sysd["fromState"] == ["session", "", ""]  # /api/state 只有 {session, fullscreen}：遊戲要等事件
+    assert [i["state"] for i in sysd["ind"]] == ["paused"] * 3
+    assert [i["word"] for i in sysd["ind"]] == ["鎖定中", "UAC", "遊戲中"]
+    assert all(i["edge"] == "" and i["locked"] and i["from"] == "system" for i in sysd["ind"])
+    assert sysd["say"] == {"session": "電腦鎖定中", "secure": "系統對話框（UAC）開著", "game": "全螢幕遊戲中：手勢暫停"}
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "if (ind.system) return { label: '暫停中', sub: ind.say" in orbs
+    nav = NAV_JS.read_text(encoding="utf-8")
+    stop = nav[nav.index("const STOP_WORD = {"):nav.index("};", nav.index("const STOP_WORD = {"))]
+    assert "session:" in stop  # 空中滑鼠因為電腦鎖定停了（P3 的 air_mouse_stop("session")）
+
+
+def test_the_thin_strip_drops_what_does_not_fit():
+    """全螢幕影片時那一條只有 4 DIP（P3）：直排的那一行字放不下就不畫（原因在 title），其他跟著變細。"""
+    css = (WEB / "app.css").read_text(encoding="utf-8")
+    thin = css[css.index("@media (max-width: 8px)"):css.index("@media (prefers-reduced-motion: reduce)")]
+    assert ".edge-say { display: none; }" in thin and ".edge-fill" in thin

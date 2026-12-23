@@ -33,26 +33,40 @@
     too_short: '差一點：再滑遠一點', too_slow: '太慢了：快一點滑', diagonal: '斜掉了：直直地滑', exited_early: '太早出畫面了',
   };
   const WHY_TEXT = { playing: '因為正在播放', last: '上次用的' };
+  // 系統讓手勢全部暫停（P3 的 system 事件：code＝session｜secure｜game）：狀態球的小字、說明那一行
+  const SYSTEM_WORD = { session: '鎖定中', secure: 'UAC', game: '遊戲中' };
+  const SYSTEM_SAY = { session: '電腦鎖定中', secure: '系統對話框（UAC）開著', game: '全螢幕遊戲中：手勢暫停' };
   const HAND_SOURCES = ['gesture', 'simulate'];   // 用手叫出來的（「試試」也算）
   const SAY_MS = 1500;
+
+  // 系統讓手勢全部暫停的原因（P3）：system 事件帶 paused＋code；/api/state 的 system 只有 {session, fullscreen}，
+  // 那時候只認得出「鎖定、睡眠」（遊戲要不要暫停看設定，等事件來）
+  function systemPause(sys) {
+    if (!sys) return '';
+    if (sys.paused !== undefined) return sys.paused ? (SYSTEM_SAY[sys.code] ? sys.code : 'session') : '';
+    return sys.session && sys.session !== 'active' ? 'session' : '';
+  }
 
   // 手的狀態 → 全 app 同一個指示。S＝app.js 的狀態；navPinch＝正在捏著選（P1 還沒送 presence 時的退路）
   function indicatorOf(S, navPinch) {
     const p = (S && S.presence) || {};
     const air = (S && S.air) || {};
+    const sys = systemPause(S && S.system);
     let state = 'off';
     let mode = '';
     let from = 'none';
-    if (S && S.locked) { state = 'paused'; from = 'lock'; }  // 暫停全部手勢：手回來也不會自己繼續
+    if (sys) { state = 'paused'; from = 'system'; }        // 鎖定、UAC、全螢幕遊戲：系統好了自己繼續
+    else if (S && S.locked) { state = 'paused'; from = 'lock'; }  // 暫停全部手勢：手回來也不會自己繼續
     else if (p.state === 'engaged' || p.state === 'paused') {
       state = p.state;
       mode = IND_MODES.includes(p.mode) ? p.mode : '';
       from = 'presence';
     } else if (air.active) { state = air.paused ? 'paused' : 'engaged'; mode = 'mouse'; from = 'air'; }
     else if (navPinch) { state = 'engaged'; mode = 'nav'; from = 'nav'; }
-    const edge = state !== 'off' && from !== 'lock' && IND_EDGES.includes(p.edge) ? p.edge || '' : '';
-    const word = state === 'paused' ? '暫停中' : state === 'engaged' ? IND_WORD[mode] || '接手中' : '';
-    return { state, mode: state === 'off' ? '' : mode, word, edge, locked: from === 'lock', occupied: !!p.occupied, from };
+    const edge = state !== 'off' && from !== 'lock' && from !== 'system' && IND_EDGES.includes(p.edge) ? p.edge || '' : '';
+    const word = sys ? SYSTEM_WORD[sys] : state === 'paused' ? '暫停中' : state === 'engaged' ? IND_WORD[mode] || '接手中' : '';
+    return { state, mode: state === 'off' ? '' : mode, word, edge, locked: !!(S && S.locked), occupied: !!p.occupied, from,
+      system: sys, say: sys ? SYSTEM_SAY[sys] : '' };
   }
 
   // core.status() → 收起時那條光：準備中（填到哪）／準備好（綠，剩下的時間）／看到手
@@ -111,7 +125,8 @@
   }
 
   const IND = window.GTIndicator = {
-    of: indicatorOf, stripOf, pickOpenAt, camWaiting, pauseHow, MISS_SAY, WHY_TEXT, HAND_SOURCES, IND_STATES, bump: bumpNode,
+    of: indicatorOf, stripOf, pickOpenAt, camWaiting, pauseHow, systemPause, MISS_SAY, WHY_TEXT, SYSTEM_SAY, HAND_SOURCES, IND_STATES,
+    bump: bumpNode,
     current: indicatorOf({}, false),
     // 延遲（ms）：feedback＝事件的時間戳（server 送出）→ 畫面有反應（那條光、球）；usable＝叫出的手勢 → 啟動器可以操作
     // （焦點在、看得到、點得到：6.4「動畫可以繼續播但輸入馬上有效」）；settled＝那一顆也到位了（差 < 12 px）。
@@ -129,6 +144,7 @@
   const STOP_WORD = {
     idle: '很久沒看到手', both_palms: '雙手張開停住', esc: 'Esc', hotkey: '快捷鍵', lock: '手勢暫停了',
     ui: '', disabled: '設定裡關掉了', shutdown: '', recording: '正在錄手勢', camera: '鏡頭關了',
+    session: '電腦鎖定了', secure: '系統對話框（UAC）開著', game: '全螢幕遊戲中',
   };
   const AIR_HINT = { frame: '快出畫面了', region: '到邊了：放下手再回來可以接著移' };
 
@@ -432,16 +448,18 @@
       const ind = indicatorOf(S, navPinch);
       IND.current = ind;
       const wait = camWaiting(S.camera);
-      const key = [ind.state, ind.mode, ind.edge, ind.locked, ind.occupied, wait].join('|');
+      const key = [ind.state, ind.mode, ind.edge, ind.locked, ind.occupied, ind.system, wait].join('|');
       if (key === sig && !force) return ind;
       sig = key;
       setData(body, 'camwait', wait ? 'true' : 'false'); // 那條光：等鏡頭（app.css），不是關著的暗
+      setData(body, 'system', ind.system);               // 系統讓手勢暫停（鎖定、UAC、遊戲）
       [strip(), $('#air-banner'), $('#nav-hint'), body].forEach((n) => {
         setData(n, 'presence', ind.state);
         setData(n, 'mode', ind.mode);
         setData(n, 'edge', ind.edge);
         setData(n, 'locked', ind.locked ? 'true' : 'false');
       });
+      if (strip()) strip().title = ind.say ? 'GestureToy · ' + ind.say : 'GestureToy';
       const b = strip();
       if (b) b.setAttribute('aria-label', '展開 GestureToy' + (ind.word ? '（' + ind.word + '）' : wait ? '（等鏡頭再試）' : ''));
       const L = core.layout();
@@ -581,7 +599,7 @@
           default: break;
         }
         const ind = paint(ev.type === 'config' || ev.type === 'packs');
-        if (ev.type === 'presence' || ev.type === 'lock') mark(ev);
+        if (ev.type === 'presence' || ev.type === 'lock' || ev.type === 'system') mark(ev);
         if (ev.type === 'presence' && ind.state === 'engaged') interacted();
         shownBefore = !!S.visible;
       },

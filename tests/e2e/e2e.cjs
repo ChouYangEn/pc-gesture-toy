@@ -1500,6 +1500,21 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await clearToasts(page);
     });
 
+    await step('P4 system pauses (P3): locked computer, UAC, full-screen game show on the indicator and lift by themselves', async () => {
+      await watching();
+      for (const [code, word, say] of [['session', '鎖定中', '電腦鎖定中'], ['secure', 'UAC', '系統對話框（UAC）開著'], ['game', '遊戲中', '全螢幕遊戲中：手勢暫停']]) {
+        await inject(page, { type: 'system', session: code === 'session' ? 'locked' : 'active', fullscreen: code === 'game' ? 'game' : 'none',
+          secure: code === 'secure', paused: true, code, reason: '', ts: now() });
+        const got = await three();
+        ok(got.every((g) => g.p === 'paused'), code + ': paused in all three places');
+        ok((await page.textContent('#o-status-label')) === word && (await page.textContent('#o-hero-cam')).includes(say),
+          code + ': the orb says ' + word + ' and why (' + await page.textContent('#o-hero-cam') + ')');
+        ok((await page.getAttribute('#edge-strip', 'title')).includes(say), code + ': the strip says why on hover');
+      }
+      await inject(page, { type: 'system', session: 'active', fullscreen: 'none', secure: false, paused: false, code: '', reason: '', ts: now() });
+      ok((await three()).every((g) => g.p === 'off'), 'back to normal by itself');
+    });
+
     await step('P4 collapsed strip: hand seen, arming fills from the bottom, ready turns green, a swipe flashes, a miss says why', async () => {
       await settled(page, 400);  // 改 [camera] 會重開鏡頭（server 送 camera 事件）：等它過去再假裝鏡頭開著
       await watching();

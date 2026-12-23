@@ -6,12 +6,13 @@
 
 - 網頁（P4）：狀態球、收起時那條光、空中滑鼠的橫幅——``web/nav.js`` 的 ``GTIndicator.of()`` 算、part ``indicator`` 寫
   ``data-presence``，顏色是 ``web/app.css`` 的 ``--ind-*``。
-- 原生（P3）：游標旁的光圈（``platform/overlay.py``）。它在 Python 裡畫，所以顏色在這裡；
-  ``tests/test_sidebar.py`` 比對這裡的 :data:`COLORS` 跟 ``app.css`` 的 ``--ind-*`` 一模一樣、
+- 原生（P3）：游標旁的光圈（``platform/overlay.py``）。它在 Python 裡畫，所以 Python 這邊也要有同一套顏色；
+  ``tests/test_sidebar.py`` 比對這裡的 :data:`COLORS` 跟 ``app.css`` 的 ``--ind-*`` 一模一樣、光圈的 ``STYLE`` 用的也是它們、
   :func:`halo_state` 跟網頁的 ``GTIndicator.of()`` 對同一個 ``presence`` 事件說同一件事。
 
-P3 畫光圈時：``state = halo_state(presence_event)``（None＝不畫）→ ``overlay.show(x, y, state, label)``，
-顏色用 ``rgb(state)``。這支只有資料與純函式：不碰平台、不 import 別的模組。
+P3 的光圈（``platform/overlay.py`` 的 ``STYLE``）畫的顏色一定是 ``rgb(state)``：``tests/test_sidebar.py`` 比對。
+光圈之外要用同一套說法的（例如之後 S-A 把 presence 接到光圈上）：``halo_state(presence_event)``（None＝不畫）、``word()``。
+這支只有資料與純函式：不碰平台、不 import 別的模組。
 """
 
 from __future__ import annotations
@@ -23,8 +24,9 @@ COLORS: dict[str, str] = {
     "off": "#5b6088",      # 關：灰、暗
     "engaged": "#22d3ee",  # 接手中：青
     "paused": "#fbbf24",   # 暫停：琥珀
-    "warn": "#fb923c",     # 快出畫面了
+    "warn": "#fbbf24",     # 快出畫面了：琥珀（11.6「那條光閃琥珀色」）
     "ready": "#a3e635",    # 準備好了（可以滑了）：綠
+    "blocked": "#fb7185",  # 擋住了（系統管理員的視窗、沒認出是哪根手指）：紅
 }
 
 # 光圈的狀態（platform/overlay.py 的 STATES）→ 用哪一個顏色：按著、拖曳中、「更多」環都是「接手中」的青色
@@ -35,7 +37,7 @@ HALO_COLOR: dict[str, str] = {
     "pressed": "engaged",
     "dragging": "engaged",
     "ring": "engaged",
-    "blocked": "off",       # 「沒認出是哪根手指」：灰色閃一下
+    "blocked": "blocked",   # 系統管理員的視窗、「沒認出是哪根手指」
 }
 
 # 接手中的小字（＝web/nav.js 的 IND_WORD）

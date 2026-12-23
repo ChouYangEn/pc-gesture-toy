@@ -24,7 +24,8 @@
   --ind-off: #5b6088;      /* 關：灰、暗 */
   --ind-engaged: #22d3ee;  /* 接手中：青 */
   --ind-paused: #fbbf24;   /* 暫停（手不在、或暫停全部手勢）：琥珀 */
-  --ind-warn: #fb923c;     /* 快出畫面了 */
+  --ind-warn: #fbbf24;     /* 快出畫面了：琥珀（11.6「那條光閃琥珀色」；光圈也是） */
+  --ind-blocked: #fb7185;  /* 擋住了（系統管理員的視窗、沒認出是哪根手指）：光圈的紅 */
   --ind-ready: #a3e635;    /* 準備好了（可以滑了）：綠 */
   --ind: var(--ind-off);
   --radius: 18px;
@@ -651,6 +652,15 @@ body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gra
   .tiles { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
   .tile { min-height: 112px; padding: 11px; }
   .tile-foot { display: none; }
+}
+/* 全螢幕影片、簡報時那一條變細（P3：4 DIP）：塞不下的直排字不畫（原因還在 title），填滿、⏸ 跟著變細。
+   全螢幕遊戲而且手勢暫停中，那一條整個藏起來（P3 的外殼），這裡不用管 */
+@media (max-width: 8px) {
+  .edge-strip span, .edge-fill { width: 2px; margin-left: -1px; }
+  .edge-strip[data-hand="true"] span { width: 3px; margin-left: -1.5px; }
+  .edge-say { display: none; }
+  .edge-strip[data-locked="true"]::before { width: 3px; margin-left: -1.5px; border-left-width: 1px; border-right-width: 1px; }
+  .edge-strip.is-fired span { width: 4px; margin-left: -2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

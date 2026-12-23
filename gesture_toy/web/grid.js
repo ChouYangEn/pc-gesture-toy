@@ -231,10 +231,10 @@
       const st = lastSt;
       if (!st) return;
       const waiting = visState(st) === 'waiting';
-      const label = ind.state === 'paused' ? '暫停中' : ind.state === 'engaged' ? '接手中：' + ind.word : waiting ? '等鏡頭' : st.label;
+      const label = ind.system ? ind.say : ind.state === 'paused' ? '暫停中' : ind.state === 'engaged' ? '接手中：' + ind.word : waiting ? '等鏡頭' : st.label;
       if ($('#orb-state').textContent !== label) $('#orb-state').textContent = label;
       if (performance.now() < sayUntil) return;
-      const sub = ind.state === 'paused' ? (ind.locked ? IND_().pauseHow(S.config, true).replace('點狀態球', '點這顆球') : '手回到鏡頭前就繼續')
+      const sub = ind.system ? '好了就自己繼續' : ind.state === 'paused' ? (ind.locked ? IND_().pauseHow(S.config, true).replace('點狀態球', '點這顆球') : '手回到鏡頭前就繼續')
         : waiting ? S.camera.message + ' · 會自己再試' : st.sub;
       if ($('#orb-sub').textContent !== sub) $('#orb-sub').textContent = sub;
     }

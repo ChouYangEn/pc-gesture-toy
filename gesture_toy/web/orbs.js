@@ -990,6 +990,7 @@
     }
     // 時鐘下面那一列、狀態那一疊的標題：一個指示（暫停中／接手中）＞等鏡頭＞鏡頭的狀態
     function statusText(st) {
+      if (ind.system) return { label: '暫停中', sub: ind.say + ' · 好了就自己繼續' }; // 鎖定、UAC、全螢幕遊戲（P3）
       if (ind.state === 'paused') {
         return { label: '暫停中', sub: ind.locked ? '手勢不做任何事 · ' + IND_().pauseHow(S.config, true) : '手回到鏡頭前就繼續' };
       }
