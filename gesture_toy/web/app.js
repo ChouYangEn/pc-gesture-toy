@@ -410,6 +410,7 @@ window.GTNum = function (v) {
 
   // ---------------------------------------------------------------- toast／抽屜
   // 字一定完整顯示（會換行，不截斷）：指令、路徑被切掉就沒用了。字越多停越久，點一下就收掉。
+  // kind：ok｜err｜info｜skip（沒送出：黃色，不是錯誤；契約 4.3）
   // opts.ms＝停多久；opts.closable＝有 ✕、點擊穿過提示本身（只有 ✕ 吃點擊，不擋底下的按鈕）
   function toast(kind, text, opts) {
     const o = opts || {};
@@ -435,8 +436,8 @@ window.GTNum = function (v) {
     } else {
       el.addEventListener('click', leave);
     }
-    const base = kind === 'err' ? 4200 : 2200;
-    setTimeout(leave, o.ms || Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
+    const long = kind === 'err' || kind === 'skip'; // 要讀原因的：停久一點
+    setTimeout(leave, o.ms || Math.min(14000, (long ? 4200 : 2200) + String(text).length * (long ? 70 : 30)));
   }
 
   // ---------------------------------------------------------------- 對話框
@@ -726,14 +727,6 @@ window.GTNum = function (v) {
       layout.hide();
     }
   }
-  // 收成一條的時候手勢觸發了：那一條馬上亮一下（看得到「認到了」，不用等視窗展開或動作做完）
-  function flashStrip() {
-    if (!document.body.classList.contains('is-strip')) return;
-    const st = $('#edge-strip');
-    st.classList.remove('is-fired');
-    void st.offsetWidth;
-    st.classList.add('is-fired');
-  }
   // 原生視窗收成右邊的一條光（[app] dock = "edge"）：整頁只剩那一條，點它就展開
   function setStrip(on) {
     document.body.classList.toggle('is-strip', !!on);
@@ -777,8 +770,7 @@ window.GTNum = function (v) {
       if (!S.feed.length) pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'));
       return;
     }
-    S.flashUntil = performance.now() + 1200;
-    flashStrip();
+    S.flashUntil = performance.now() + 1200; // 收成一條時「認到了」的那一下亮光是 nav.js 的（P4：is-fired）
     const src = ev.source === 'simulate' ? '（模擬）' : ev.blur ? '（模糊補判）' : '';
     pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'), src,
       { pendingAction: ev.action || null });
@@ -800,10 +792,16 @@ window.GTNum = function (v) {
   function onAction(ev) {
     // 選單／顯示收起本身就看得到；沒做成的（例如上一次還在執行）照樣要說
     if ((ev.action_type === 'menu' || ev.action_type === 'ui') && ev.ok) return;
+    // 有後果的項目從啟動器按了第一下（計畫 1.9，hooks.AskAgain：confirm＝幾秒內再按）：「再按一次確認」＋倒數寫在那一列上，
+    // 不跳提示——球那一排的提示在最下面，會蓋住最下面那一列（偏偏就是要再按的那一列）。版面畫不了（看不到那一列）才退回提示
+    if (ev.confirm > 0 && !replaying() && layout && layout.confirm && layout.confirm(ev.action_id, ev.confirm)) return;
     if (claimParts('quietAction', ev)) return; // v0.4.0（P11，log.js）：「不要記下我用過這個」——提示不說名字、不進紀錄
     const ok = !!ev.ok;
+    const skip = !ok && !!ev.skipped; // 沒送出（契約 4.3）：故意不送，不是錯誤——黃色的「沒送出：原因」
+    const kind = ok ? 'ok' : skip ? 'skipped' : 'err';
+    const icon = ok ? 'check' : skip ? 'spark' : 'x';
     if (replaying()) {
-      if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');
+      if (!S.feed.some((f) => f.text === ev.label)) pushFeed(kind, icon, ev.label, ev.message || '');
       return;
     }
     const src = { gesture: '手勢', hotkey: '快捷鍵', simulate: '模擬', ui: '' }[ev.source] || '';
@@ -814,11 +812,13 @@ window.GTNum = function (v) {
       g.sub = [g.sub, ev.message].filter(Boolean).join(' · ');
       if (layout) layout.feed();
     } else {
-      pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, [src, ev.message].filter(Boolean).join(' · '));
+      pushFeed(kind, icon, ev.label, [src, skip ? '沒送出' : '', ev.message].filter(Boolean).join(' · '));
     }
     if (ev.source !== 'ui' && layout && layout.actionDone) layout.actionDone(ev.action_id, ok);
     if (ev.output !== null && ev.output !== undefined && ev.action_type === 'command') {
       openDrawer(ev.label, ev.exit_code, ev.output);
+    } else if (skip) {
+      toast('skip', ev.label + ' · ' + (ev.confirm > 0 ? ev.message : '沒送出：' + (ev.message || '這次沒有送出')));
     } else {
       toast(ok ? 'ok' : 'err', ev.label + (ev.message ? ' · ' + ev.message : ''));
     }

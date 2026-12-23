@@ -479,7 +479,7 @@
     function flash(cls, ms) {
       const b = strip();
       if (!b) return;
-      // 滑成了：app.js 收成一條時的 flashStrip 寫了兩次、後面那個（黃光＝沒執行）贏，成功也閃黃光——這裡換回「往外閃」
+      // 滑成了＝「往外閃」（is-fired）只在這裡；app.js 的 flashStrip 只管「看到了卻沒執行」的黃光（is-refused）
       b.classList.remove('is-fired', 'is-miss', 'is-refused');
       void b.offsetWidth;
       b.classList.add(cls);

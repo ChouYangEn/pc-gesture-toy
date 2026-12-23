@@ -141,7 +141,7 @@
       } else if (ev.ok) {
         toast('ok', '已開啟');
       } else {
-        toast('err', (ev.skipped ? '沒送出' : '沒做成') + (ev.message ? '：' + ev.message : ''));
+        toast(ev.skipped ? 'skip' : 'err', (ev.skipped ? '沒送出' : '沒做成') + (ev.message ? '：' + ev.message : ''));   // 沒送出＝黃色
       }
       return true;
     }

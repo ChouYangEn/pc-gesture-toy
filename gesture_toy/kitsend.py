@@ -55,7 +55,7 @@ def _system(rt: Any) -> Any:
 def target(rt: Any) -> Any:
     """鍵會送到哪個視窗（``platform.base.Foreground``；不知道＝None）：現在最前面的、不是 GestureToy 自己的；
     GestureToy 自己在最前面（啟動器開著）＝叫出之前在最前面的那一個。標題、路徑只在記憶體，不進 log。"""
-    pick = getattr(_system(rt), "_target", None)   # P3：system.SystemExt._target（同一條規則，不抄第二份）
+    pick = getattr(_system(rt), "target", None)   # P3：system.SystemExt.target（同一條規則，不抄第二份）
     if callable(pick):
         return pick()
     return rt.platform.last_foreground()

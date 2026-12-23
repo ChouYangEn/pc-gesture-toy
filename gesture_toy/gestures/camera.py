@@ -34,6 +34,7 @@
   （中間不閃「starting」；視訊會議結束、睡眠回來就自己接上，網頁說一聲「鏡頭開好了」）；按鏡頭開關（或 C）＝現在就試
   （:meth:`CameraWorker.retry_now`）。``retry = false``＝0.3.0 的樣子：停下來（狀態 ``error``），按鏡頭開關才重試。
   手部模型找不到、驗不過、建不起來不自動重試（要人處理；也不為它一直連網）：狀態 ``error``。
+  準備的時候（載入模型檔、OpenCV）丟的別的例外一樣是人話＋重試（``_prepare``；以前是英文原文＋「出錯了」）。
 - 太暗、鏡頭太慢：狀態那一句的最後多一段提示（``capture.Hints``；亮度每秒算一次、算完就丟）。
 
 OpenCV／MediaPipe 是選配：沒裝的話 :func:`camera_support` 會說為什麼，其他功能照常。
@@ -52,7 +53,7 @@ from typing import Protocol
 
 from .capture import FrameSlot, Hints, Pacer, Processor, brightness
 from .landmarks import HandFrame, handedness_label
-from .model import ensure_model
+from .model import ModelError, ensure_model
 from .synthetic import demo_loop
 
 log = logging.getLogger(__name__)
@@ -425,27 +426,23 @@ class CameraWorker(threading.Thread):
         except ModelTrouble as exc:  # 手部模型建不起來：要人處理
             self._say("error", f"{exc}。{MODEL_HINT}")
             return
-        except Exception as exc:  # noqa: BLE001 — 模型找不到、驗不過、下載失敗（訊息本來就是中文）：一定要回報到 UI
-            log.exception("鏡頭執行緒失敗")
+        except ModelError as exc:  # 模型找不到、驗不過、下載失敗（訊息本來就是中文）：要人處理，不自動重試
+            log.error("手部模型：%s", exc)
             self._say("error", str(exc))
+            return
+        except Exception:  # noqa: BLE001 — 意料之外（照理到不了這裡）：一定要回報到 UI，但只說人話（英文只進 log）
+            log.exception("鏡頭執行緒失敗")
+            self._say("error", f"鏡頭出了意料之外的錯（細節寫在 log）。{GIVE_UP_HINT}")
             return
         self._say("off")
 
     def _run(self) -> None:
         s = self.settings
-        self._say("starting", "載入手部模型…")
-        self._model = ensure_model(self.model_dir, s.model_path)  # 找不到、下載失敗：不自動重試（不為它一直連網）
-        if self.stopping:
-            return
-        if self._cv2 is None:
-            import cv2  # 選配套件：只在真的開鏡頭時才載入
-
-            self._cv2 = cv2
         try:
-            self._ready_hands()  # 先建好（打開鏡頭之後馬上就能看）；建不起來＝ModelTrouble
             while not self.stopping:
                 try:
-                    self._look()
+                    if self._prepare():
+                        self._look()
                     return  # 被叫停了（關鏡頭、換設定）
                 except CameraTrouble as exc:
                     if not s.retry:
@@ -454,6 +451,30 @@ class CameraWorker(threading.Thread):
                         return
         finally:
             self._drop_hands()
+
+    def _prepare(self) -> bool:
+        """手部模型檔、OpenCV、MediaPipe（第一次；重試時沿用）。被叫停回 False。
+
+        要人處理的往上丟：模型拿不到（:class:`~.model.ModelError`：找不到、下載失敗，不為它一直連網）、MediaPipe 建不起來
+        （:class:`ModelTrouble`）。**其他任何例外**（在這裡丟的 OpenCV、檔案系統…）跟 ``_session`` 裡的一樣：一句人話
+        （英文只進 log）、照 ``[camera] retry`` 走（驗收 A11）——以前這條路把例外的英文原文直接放上畫面、狀態「出錯了」、不重試。"""
+        try:
+            if self._model is None:
+                self._say("starting", "載入手部模型…")
+                self._model = ensure_model(self.model_dir, self.settings.model_path)
+            if self.stopping:
+                return False
+            if self._cv2 is None:
+                import cv2  # 選配套件：只在真的開鏡頭時才載入
+
+                self._cv2 = cv2
+        except ModelError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._log_once(exc, "準備鏡頭時出錯")
+            raise CameraTrouble("準備鏡頭時出了意料之外的錯（細節寫在 log）") from exc
+        self._ready_hands()  # 先建好（打開鏡頭之後馬上就能看）；建不起來＝ModelTrouble
+        return True
 
     def _look(self) -> None:
         """打開、一直看到被叫停。暫時性的失敗照 ``retry_delays`` 很快再試幾次（狀態寫「幾秒後自動重試」）；

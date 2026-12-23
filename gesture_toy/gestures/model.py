@@ -26,6 +26,15 @@ MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1
 MODEL_NAME = "hand_landmarker.task"
 
 
+class ModelError(RuntimeError):
+    """拿不到能用的手部模型（下載失敗、SHA-256 對不上、``[camera] model_path`` 指的檔不在）：訊息是給人看的中文、要人處理——
+    鏡頭執行緒不自動重試（不為它一直連網）。**別的例外不是這種**：``camera.CameraWorker`` 當成意料之外的錯（人話＋重試，A11）。"""
+
+
+class ModelFileMissing(ModelError, FileNotFoundError):
+    """``[camera] model_path`` 指的檔不在（也是 ``FileNotFoundError``）。"""
+
+
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -52,7 +61,7 @@ def ensure_model(cache_dir: Path, custom_path: str = "",
     if custom_path:
         p = Path(os.path.expandvars(os.path.expanduser(custom_path)))
         if not p.is_file():
-            raise FileNotFoundError(f"[camera].model_path 指的檔案不存在：{p}")
+            raise ModelFileMissing(f"[camera].model_path 指的檔案不存在：{p}")
         return p
     target = cache_dir / MODEL_NAME
     if target.is_file() and sha256_of(target) == MODEL_SHA256:
@@ -75,11 +84,11 @@ def ensure_model(cache_dir: Path, custom_path: str = "",
                     progress(got, total)
         got = sha256_of(tmp)
         if got != MODEL_SHA256:
-            raise RuntimeError(f"模型檔的 SHA-256 對不上（拿到 {got}），不使用")
+            raise ModelError(f"模型檔的 SHA-256 對不上（拿到 {got}），不使用")
         os.replace(tmp, target)
     except Exception as exc:
         tmp.unlink(missing_ok=True)
-        raise RuntimeError(
+        raise ModelError(
             f"手部模型下載失敗：{exc}\n"
             f"可以手動下載 {MODEL_URL}\n放到 {target}"
         ) from exc

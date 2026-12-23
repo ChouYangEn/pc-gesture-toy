@@ -60,6 +60,8 @@ class ActionResult:
     # v0.4.0（P0 的契約）：**沒送出**——不是錯誤，是故意不送（最前面不是瀏覽器、系統管理員的視窗、播放器不支援…；3.6）。
     # 一定跟 ok=False 一起；message 說為什麼。網頁畫成黃色（data-state="skipped"），啟動器不收、空中滑鼠不接手。
     skipped: bool = False
+    # 沒送出、在等人再按一次（``hooks.AskAgain``）：幾秒內再按才算（0＝不是這種）。網頁寫在那一列上、不跳提示
+    confirm: float = 0.0
 
     def public(self) -> dict[str, Any]:
         return asdict(self)

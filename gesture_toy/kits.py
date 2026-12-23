@@ -34,7 +34,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping
 
-from .hooks import Extension, settings_op
+from .hooks import AskAgain, Extension, settings_op
 
 if TYPE_CHECKING:  # 只給型別看（config import 這支；這支不在模組最上面 import config／packs／settings）
     from .actions import ActionResult
@@ -1196,7 +1196,7 @@ class KitsExt(Extension):
                 armed = self._armed.pop(action.id, None)
                 if armed is None or now - armed > CONFIRM_WINDOW:
                     self._armed[action.id] = now
-                    return f"再按一次確認：{action.label}（{CONFIRM_WINDOW:g} 秒內）"
+                    return AskAgain(f"再按一次確認：{action.label}（{CONFIRM_WINDOW:g} 秒內）", CONFIRM_WINDOW)
         return None
 
     def _foreground(self, rule: ForegroundRule) -> str | None:

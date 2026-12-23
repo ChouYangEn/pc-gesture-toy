@@ -7,7 +7,7 @@
 # - **只送給簡報軟體、看 PDF 的程式與瀏覽器**（[kit.foreground]，同瀏覽器那一組的檢查）：PageDown、B 在別的程式裡是別的意思。
 #   不是、或讀不到最前面是什麼 → 不送，結果是「沒送出」＋原因。用別的程式放簡報的人：[kits.slides] any_app = true。
 # - 放映時通常是用手勢（啟動器收著，鍵直接送到放映的視窗）；從啟動器按會先收起、把焦點還給簡報才送（gesture_toy/kitsend.py）。
-# - 擴充組那邊的「簡報遙控（範例）」（config/packs/slides.toml）是同一組鍵的擴充組寫法範例；要用就開這一組。
+# - 擴充組那邊的「擴充組範例：簡報遙控」（config/packs/slides.toml）只是同一組鍵的擴充組**寫法範例**；要用就開這一組。
 
 [pack]
 id = "slides"

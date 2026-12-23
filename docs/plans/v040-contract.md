@@ -139,7 +139,7 @@ P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體�
 | `myfiles` | P9 | `op`（`progress`｜`done`｜`error`）、`id`（動作 id）、`done`／`total`（位元組）、`message` |
 | `quick` | 快選環（S） | `op`（`open`｜`dir`｜`close`）、`dir`（`QUICK_SLOTS` 之一）、`hand` |
 
-既有的事件多的欄位：`action` 多一個 `skipped`（bool；**沒送出**，見 4.3）；`gesture` 的 `suppressed`／`why` 也收各包的 code（`hooks.Extension.SKIP_WHY`）。
+既有的事件多的欄位：`action` 多一個 `skipped`（bool；**沒送出**，見 4.3）與 `confirm`（秒數：沒送出、要再按一次；整合時加的，見 4.3）；`gesture` 的 `suppressed`／`why` 也收各包的 code（`hooks.Extension.SKIP_WHY`）。
 `/api/state` 最上層多每一包的 `public()`（`presence`、`system` 現在就有：空殼回「關」與「active／none」）。
 
 ## 4. 平台層
@@ -173,6 +173,10 @@ P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體�
 
 `ActionResult.skipped`（`actions.py`）：**沒送出**——故意不送（最前面不是瀏覽器、系統管理員的視窗、播放器不支援…；3.6），一定跟 `ok=False` 一起，
 `message` 說為什麼。網頁畫成黃色（`data-state="skipped"`），啟動器不收、空中滑鼠不接手。`before_action` 回一句話時 runtime 就用它建這種結果。
+**整合時加的**（v0.4.0 的修正包）：網頁的提示是黃色的「沒送出：原因」（`toast('skip', …)`，跟紅色的錯誤分開；P11 不記名的那一種也一樣）。
+`before_action` 回 `hooks.AskAgain(一句話, 秒數)`＝沒送出、**要人再按一次**（1.9 有後果的項目）：結果多一個 `confirm`（秒數；其他的是 0），
+`action` 事件也帶著；網頁不跳提示（球那一排的提示在最下面，會蓋住要再按的最下面那一列），由版面的 `layout.confirm(id, 秒數)` 把
+「再按一次確認（3 秒）」＋倒數寫在那一列上（`orbs.js`；版面沒有這個方法、那一列看不到＝退回黃色提示）。
 
 ## 5. 設定的空殼
 
@@ -217,7 +221,8 @@ P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體�
    「加入這組」＝**複製**進你的設定（之後隨你改、不跟著更新）。工具組用**同一種檔案格式、同一個讀法**（`packs.parse`），差別只在用法：
    **開著＝每次啟動從出貨的檔讀**（`config/kits/<組>.toml`），你的設定只記 `[kits]`（開了哪幾組、hide／extra／order、`[kits.item.*]`）。
    「變成我自己的」＝就是擴充組的「加入這組」（整組複製、id 改成 `my-…`、關掉那一組）。內建的 `config/packs/slides.toml` 由 P6 換成
-   `config/kits/slides.toml`；`config/packs/` 留給匯入別人給的一組。設定畫面：「擴充組」那一頁留著（匯入），內建工具組在「我的球」（P5）。
+   `config/kits/slides.toml`；`config/packs/` 留給匯入別人給的一組。**整合時的決定**：`config/packs/slides.toml` 不拿掉，留著當擴充組的
+   **寫法範例**，名字改成「擴充組範例：簡報遙控」、說明指到「簡報」工具組（id `slides.*` 不改：0.3.0 加過的人再加一次要認得；docs/kits.md「簡報」）。設定畫面：「擴充組」那一頁留著（匯入），內建工具組在「我的球」（P5）。
 2. **媒體工具組直接收內建的 `media.*`**（P7）：已經有 `media.play_pause`、`next`、`prev`、`seek_back`、`seek_forward`、`faster`、`slower`、
    `speed_reset`、`target_next`、`press_skip`。`kit.media` 是那顆球的 id；項目不另外造 `kit.media.play` 的別名——同一件事只有一個 id（1.5 也這樣說）。
    計畫書 1.3 表裡的 `kit.media.*` 名字以這裡為準。音量、麥克風照樣：`sound.*` 內建動作（P7）。

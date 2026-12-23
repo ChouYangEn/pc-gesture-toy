@@ -29,6 +29,20 @@ if TYPE_CHECKING:  # 只給型別看：這支不 import runtime（runtime import
 log = logging.getLogger(__name__)
 
 
+class AskAgain(str):
+    """``before_action`` 回這個（而不是一般的一句話）＝沒送出、要人在 ``seconds`` 秒內**再按一次**（計畫 1.9 有後果的項目）。
+
+    結果多帶 ``ActionResult.confirm``＝秒數：網頁把「再按一次確認」＋倒數寫在**那一列上**（``layout.confirm``），不跳提示——
+    提示在球那一排會蓋住最下面那一列，偏偏那就是要再按的那一列。"""
+
+    seconds: float
+
+    def __new__(cls, text: str, seconds: float) -> "AskAgain":
+        obj = super().__new__(cls, text)
+        obj.seconds = float(seconds)
+        return obj
+
+
 class Extension:
     """一包 v0.4.0 的功能接進 runtime 的地方。``make(rt)`` 回傳一個這個的子類別。
 
@@ -45,7 +59,7 @@ class Extension:
     | ``on_frame(t, hands, visible)`` | 鏡頭每一格（手勢庫與畫面都算完、**不**拿著 ``_det_lock``） | 鏡頭 |
     | ``filter_samples(t, samples)`` | 用手選、空中滑鼠拿到每隻手之前：回傳要給它們的（拿掉手在忙／暫停的手） | 鏡頭 |
     | ``skip_reason(action_id, source, hand)`` | 手勢觸發、要執行之前：回一個 code＝不執行（``SKIP_WHY`` 寫人話） | 鏡頭／server |
-    | ``before_action(action, source)`` | 動作執行之前：回一句話＝**沒送出**（``ActionResult.skipped``，黃色、不是錯誤） | action |
+    | ``before_action(action, source)`` | 動作執行之前：回一句話＝**沒送出**（``ActionResult.skipped``，黃色、不是錯誤）；回 :class:`AskAgain`＝要再按一次 | action |
     | ``after_action(result, source)`` | 動作做完（成功、失敗、沒送出都會） | action |
     | ``on_ui(op, source)`` | 啟動器 ``show``／``hide`` 的一開始（還沒搶焦點、還沒收起） | 任何 |
     """

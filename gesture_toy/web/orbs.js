@@ -17,6 +17,7 @@
 //   layout.feed()                    動態紀錄變了
 //   layout.gesture(ev, meta)         手勢觸發了
 //   layout.actionStart(id) / actionDone(id, ok)
+//   layout.confirm(id, secs)         有後果的項目按了第一下（計畫 1.9）：那一列寫「再按一次確認」＋倒數；回 false＝畫不了（退回提示）
 //   layout.drawer(open)              輸出抽屜開關了
 //   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
 //   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
@@ -1005,6 +1006,30 @@
     function slotOf(id) { const o = orbs.find((x) => x.a.id === id); return o && o.slot; }
     function rowOf(id) { const r = rows.find((x) => x.a && x.a.id === id); return r && r.el; }
 
+    // 「再按一次確認（3 秒）」（計畫 1.9；server 的 hooks.AskAgain）：寫在那一列的說明的位置，每秒少一，時間到或做了就拿掉。
+    // 不用提示：這個版面的提示在最下面，會蓋住最下面那一列——偏偏要再按的就是它
+    const asks = new Map(); // 那一列 → {tag, timer}
+    function askAgain(node, secs) {
+      clearAsk(node);
+      const tag = el('small', 'o-row-ask');
+      tag.setAttribute('role', 'status');
+      let left = Math.max(1, Math.round(secs));
+      const paint = () => { tag.textContent = '再按一次確認（' + left + ' 秒）'; };
+      paint();
+      (node.querySelector('.o-row-text') || node).append(tag);
+      node.classList.add('is-asking');
+      const timer = setInterval(() => { left -= 1; if (left <= 0) clearAsk(node); else paint(); }, 1000);
+      asks.set(node, { tag, timer });
+    }
+    function clearAsk(node) {
+      const a = node && asks.get(node);
+      if (!a) return;
+      clearInterval(a.timer);
+      a.tag.remove();
+      node.classList.remove('is-asking');
+      asks.delete(node);
+    }
+
     function pulse(node, ok) {
       if (!node) return;
       node.classList.remove('is-running', 'ok', 'bad', 'pulse');
@@ -1331,7 +1356,15 @@
         if (n) n.classList.add('is-running');
       },
       actionDone(id, ok) {
+        if (ok) clearAsk(rowOf(id)); // 做了＝不用再問；沒做（就是在問的那一下：app.js 的 run() 拿到回應也會叫這裡）留著
         [rowOf(id), slotOf(id)].forEach((n) => { if (n) { n.classList.remove('is-running'); pulse(n, ok); } });
+      },
+      confirm(id, secs) {
+        const n = rowOf(id);
+        if (!n || !n.isConnected || !n.getClientRects().length) return false; // 那一疊收起來了：app.js 退回提示
+        n.classList.remove('is-running');
+        askAgain(n, secs);
+        return true;
       },
 
       drawer(isOpen) {

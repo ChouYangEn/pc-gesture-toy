@@ -884,6 +884,47 @@ def test_a_hand_model_that_cannot_be_built_is_an_error_not_a_retry_loop(bench):
         assert bench.opens == 0
 
 
+def test_an_unexpected_error_while_getting_ready_is_off_with_a_reason_then_retries(bench, monkeypatch, caplog):
+    """A11 的另一條路：還沒打開鏡頭、在準備（載入模型檔、OpenCV）的時候丟的意料之外的例外——以前直接把英文原文放上畫面、
+    狀態「出錯了」、不重試。現在跟打開之後丟的一樣：「關」＋人話（英文只進 log），安靜地再試，好了就接上。"""
+    from gesture_toy.gestures import model as modelmod
+
+    calls = {"n": 0}
+
+    def flaky(d, p=""):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise RuntimeError("cv2.error: OpenCV(4.10.0) :-1: error: (-5:Bad argument) in function " + BOOM)
+        return Path("hand_landmarker.task")
+    monkeypatch.setattr(cameramod, "ensure_model", flaky)
+    sink = Sink()
+    w = worker(bench, sink, quiet_retry=0.2)
+    with caplog.at_level("WARNING", logger="gesture_toy.gestures.camera"):
+        w.start()
+        try:
+            assert wait_for(lambda: sink.last[0] == "watching", 5.0), sink.states
+        finally:
+            stop(w)
+    off = [m for st, m in sink.states if st == "off" and m]
+    assert off and all("準備鏡頭時出了意料之外的錯" in m and cameramod.QUIET_HINT.format(s=0.2) in m for m in off)
+    assert not [m for _, m in sink.states if "cv2" in m or BOOM in m or "error" in m.lower()]
+    assert "error" not in [st for st, _ in sink.states] and BOOM in caplog.text  # 細節在 log
+
+    # 模型拿不到（下載失敗、對不上、指的檔不在）是要人處理的：中文原因、狀態 error、不重試（不為它一直連網）
+    for retry in (True, False):
+        tried = {"n": 0}
+
+        def missing(d, p=""):
+            tried["n"] += 1
+            raise modelmod.ModelError("手部模型下載失敗：連不上")
+        monkeypatch.setattr(cameramod, "ensure_model", missing)
+        sink = Sink()
+        w = worker(bench, sink, retry=retry, quiet_retry=0.05)
+        w.start()
+        w.join(3)
+        assert not w.is_alive() and sink.last == ("error", "手部模型下載失敗：連不上") and tried["n"] == 1
+
+
 def test_one_app_feature_keeps_working_while_the_camera_is_down(bench, tmp_path, platform):
     """A11 的「其他功能照常」：鏡頭一直出錯、在等重試的時候，執行動作、模擬手勢、設定照樣能用。"""
     bench.open_raises = RuntimeError(BOOM)
