@@ -31,13 +31,53 @@ process.on('exit', () => {
 });
 
 // 一個乾淨的家：設定、備份、圖示都在這裡；加一個假的瀏覽器帳號清單（虛構的名字）。
-// 設定＝種子，但拿掉「第一次啟動」那一行（[kits] choose）：別的截圖不要被第一次的導覽（P11）蓋住；opts.firstRun＝照原樣（拍導覽）
+// 設定＝v0.4.0 的種子，但拿掉「第一次啟動」那一行（[kits] choose）：別的截圖不要被第一次的導覽（P11）蓋住；
+// opts.firstRun＝照原樣（拍導覽）；opts.mine＝「我的」裡多一個使用者自己加的子選單（MINE：開發 → 兩個 git 指令），
+// 拍子選單、指令的輸出抽屜、指令的編輯畫面用（種子本身沒有指令：v0.4.0 計畫 1.10）
+const MINE = `
+[[actions]]
+id = "my.dev"
+type = "menu"
+label = "開發"
+icon = "git"
+color = "#f97316"
+category = "我的"
+hint = "git 指令，輸出顯示在抽屜裡"
+items = ["my.repo-status", "my.repo-log"]
+
+[[actions]]
+id = "my.repo-status"
+type = "command"
+label = "專案 git status"
+icon = "git"
+color = "#f97316"
+category = "我的"
+hint = "改 cwd 成你自己的專案資料夾"
+argv = ["git", "status", "--short", "--branch"]
+cwd = "C:/work/sandbox-app"
+mode = "capture"
+timeout = 10
+
+[[actions]]
+id = "my.repo-log"
+type = "command"
+label = "最近的 commit"
+icon = "clock"
+color = "#f97316"
+category = "我的"
+argv = ["git", "log", "--oneline", "-8"]
+cwd = "C:/work/sandbox-app"
+mode = "capture"
+timeout = 10
+`;
 function freshHome(opts) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-shots-'));
   temps.push(home);
   if (!(opts && opts.firstRun)) {
-    const seed = fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8');
-    fs.writeFileSync(path.join(home, 'actions.toml'), seed.replace(/^choose = true.*$/m, ''), 'utf8');
+    let seed = fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8').replace(/^choose = true.*$/m, '');
+    if (opts && opts.mine) seed = seed.replace('items = ["my.downloads", "my.documents", "my.youtube", "my.search"]',
+      'items = ["my.downloads", "my.documents", "my.youtube", "my.search", "my.dev"]') + MINE;
+    fs.writeFileSync(path.join(home, 'actions.toml'), seed, 'utf8');
   }
   const local = path.join(home, 'local');
   for (const sub of [['Microsoft', 'Edge'], ['Google', 'Chrome']]) {
@@ -115,11 +155,12 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
 
   let app = null;
   let page = null;
-  // 1) 側邊欄（鏡頭關著）：升起來的中途、收著、打開一顆、展開下一層、指令輸出
+  // 1) 側邊欄（鏡頭關著，v0.4.0 的種子＋「我的」裡自己加的「開發」）：升起來的中途、收著、打開一顆（視窗與桌面）、
+  //    「我的」展開下一層（開發）、指令輸出
   if (anyOf('sidebar-rise.jpg', 'sidebar.jpg', 'sidebar-open.jpg', 'sidebar-submenu.jpg', 'sidebar-output.jpg', 'sidebar-pen.jpg',
     'settings-url.jpg', 'settings-icons.jpg', 'settings.jpg', 'settings-cli.jpg', 'settings-import.jpg', 'sidebar-wide.jpg',
     'no-token.jpg', 'edge-strip.jpg')) {
-  app = await startApp(8796, ['--camera', 'off']);
+  app = await startApp(8796, ['--camera', 'off'], { mine: true });
   page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
   await page.waitForTimeout(180);  // 升起來全部約 0.35 秒（orbs.js 的 RISE）：停在半路上拍
@@ -127,27 +168,33 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(page, 'sidebar-rise.jpg');
   await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
   await page.waitForTimeout(1200);
-  await page.keyboard.press('1');  // 先做兩件事，讓「最近」不是空的
+  // 先做兩件事，讓「最近」不是空的（媒體與聲音做完不收起：after_run = stay）
+  await post(page, '/api/actions/media.next');
   await page.waitForTimeout(300);
-  await page.keyboard.press('2');
+  await post(page, '/api/actions/sound.volume_up');
   await page.waitForTimeout(300);
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('5');
+  await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
   await page.mouse.move(120, 520);
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));  // 第一次啟動的提示
   await page.waitForTimeout(3200);
   await shot(page, 'sidebar.jpg');
   const sidebarPng = await page.screenshot({ type: 'png' });
 
-  await page.keyboard.press('3');
+  await page.keyboard.press('3');  // 視窗與桌面（內建工具組）：鍵帽、說明
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.waitForTimeout(1100);
   await shot(page, 'sidebar-open.jpg');
-  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('5');  // 我的 → 最後一列「開發」（自己加的子選單）→ 展開
+  await page.waitForSelector('.o-row[data-id="my.dev"]');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
+  await page.waitForSelector('.o-row[data-id="my.repo-status"]');
   await page.waitForTimeout(1200);
   await shot(page, 'sidebar-submenu.jpg');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#drawer.open');
   await page.waitForTimeout(800);
@@ -156,15 +203,15 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
 
-  // 2) 從選單直接編輯：滑鼠停在「網路」裡的一列，右上角出現筆
-  await page.keyboard.press('4');
+  // 2) 從選單直接編輯：滑鼠停在「我的」裡的一列，右上角出現筆
+  await page.keyboard.press('5');
   await page.waitForTimeout(800);
-  await page.hover('.o-row[data-id="youtube-main"]');
+  await page.hover('.o-row[data-id="my.youtube"]');
   await page.waitForTimeout(500);
   await shot(page, 'sidebar-pen.jpg');
 
   // 3) 設定：網址（帳號、無痕）、圖示、球的清單、CLI 的編輯、匯入預覽
-  await page.click('.o-row[data-id="youtube-main"]', { button: 'right' });
+  await page.click('.o-row[data-id="my.youtube"]', { button: 'right' });
   await page.waitForSelector('#set-body .set-preview');
   await page.waitForTimeout(700);
   await page.selectOption('.set-type-form select >> nth=0', 'chrome');
@@ -188,11 +235,11 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.click('#set-back');
   await page.waitForTimeout(500);
   await shot(page, 'settings.jpg');
-  await page.click('.set-item[data-id="tools"] .set-item-main');
+  await page.click('.set-item[data-id="my"] .set-item-main');
   await page.waitForTimeout(400);
-  await page.click('.set-item[data-id="dev"] .set-item-main');
+  await page.click('.set-item[data-id="my.dev"] .set-item-main');
   await page.waitForTimeout(400);
-  await page.click('.set-item[data-id="repo-status"] .set-item-main');
+  await page.click('.set-item[data-id="my.repo-status"] .set-item-main');
   await page.waitForTimeout(600);
   await scrollSettings(page, 330);
   await page.waitForTimeout(400);
@@ -215,7 +262,8 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   const wide = await open(browser, app.url, WIDE);
   await wide.waitForSelector('.o-slot');
   await wide.waitForTimeout(1600);
-  await wide.keyboard.press('2');
+  await wide.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
+  await wide.keyboard.press('2');       // 瀏覽器（內建工具組）
   await wide.waitForTimeout(1200);
   await shot(wide, 'sidebar-wide.jpg');
 
@@ -387,7 +435,8 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   const gridDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-grid-'));
   temps.push(gridDir);
   const gridToml = path.join(gridDir, 'actions.toml');
-  fs.writeFileSync(gridToml, example.replace(/^window = .*$/m, 'window = "app"').replace(/^layout = .*$/m, 'layout = "grid"'), 'utf8');
+  fs.writeFileSync(gridToml, example.replace(/^window = .*$/m, 'window = "app"').replace(/^layout = .*$/m, 'layout = "grid"')
+    .replace(/^choose = true.*$/m, ''), 'utf8');  // 不是全新的設定資料夾：第一次的導覽（P11）不要蓋住
   app = await startApp(8798, ['--camera', 'off', '--config', gridToml]);
   page = await open(browser, app.url, WIDE);
   await page.waitForSelector('.tile');
@@ -412,7 +461,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
     const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
     return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
       method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_bindings',
-        bindings: { 'pose.thumbs_up': 'play-pause', 'right.pose.v_sign': 'next-track', 'left.pose.v_sign': 'snip' } },
+        bindings: { 'pose.thumbs_up': 'media.play_pause', 'right.pose.v_sign': 'media.next', 'left.pose.v_sign': 'kit.capture.snip' } },
       // 讚要停 3 秒（[gestures.params]；合成的手只比 1.4 秒）：練習場那張拍得到「停住…」的進度，
       // 不會在截圖的那半秒裡觸發、被大字蓋住
       { op: 'set_gesture_params', gesture: 'pose.thumbs_up', values: { hold: 3 } }] }) }));
@@ -488,8 +537,9 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
     const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
     return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
       method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_bindings', bindings: {
-        'right.fingers.1000.swipe_right': 'next-track', 'left.fingers.1000.swipe_right': 'desktop-next',
-        'fingers.1001.swipe_up': 'play-pause', 'fingers.0001.swipe_left': 'vol-down', 'right.fingers.0110.swipe_up': 'snip' } },
+        'right.fingers.1000.swipe_right': 'media.next', 'left.fingers.1000.swipe_right': 'kit.windows.desktop_next',
+        'fingers.1001.swipe_up': 'media.play_pause', 'fingers.0001.swipe_left': 'sound.volume_down',
+        'right.fingers.0110.swipe_up': 'kit.capture.snip' } },
       // 比 V 要停 3 秒才算 pose.v_sign（合成的手只比 1.4 秒）：練習場那張拍得到「停好了：滑！」，不會被觸發的大字蓋住
       { op: 'set_gesture_params', gesture: 'pose.v_sign', values: { hold: 3 } }] }) }));
   });
@@ -603,7 +653,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
 
   if (wanted('sidebar-nav.jpg')) {
     page = await open(browser, null, SIDEBAR);
-    // 狀態那一疊開著（啟動的樣子）→ 捏住往下三格（到「工具」）→ 往左（進到它的選項）→ 再往下一格
+    // 狀態那一疊開著（啟動的樣子）→ 捏住往下三格（到「視窗與桌面」）→ 往左（進到它的選項）→ 再往下一格
     await scripted(page, {}, [hands(pinchHand(0.58, 0.55, 'pinch'), true),
       { type: 'detector', state: 'idle', hand: true, lib: { hands: [{ hand: 'right', present: true, pose: 'pose.ok' }] } },
       { type: 'nav', op: 'start', hand: 'right', visible: true }, { type: 'nav', op: 'move', hand: 'right', delta: 1 },
@@ -622,7 +672,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
 
   if (wanted('sidebar-hide.jpg')) {
     page = await open(browser, null, SIDEBAR);
-    // 球那一排捏住一直往下拉：最後一站是內建的「收起」（狀態球 → 6 顆球 → 收起），提示寫「最下面」
+    // 球那一排捏住一直往下拉：最後一站是內建的「收起」（狀態球 → 5 顆球 → 收起），提示寫「最下面」
     await scripted(page, {}, [hands(pinchHand(0.58, 0.55, 'pinch'), true),
       { type: 'detector', state: 'idle', hand: true, lib: { hands: [{ hand: 'right', present: true, pose: 'pose.ok' }] } },
       { type: 'nav', op: 'start', hand: 'right', visible: true }, { type: 'nav', op: 'move', hand: 'right', delta: 4 },
@@ -681,9 +731,6 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   if (anyOf('media-playing.jpg', 'media-card.jpg', 'media-paused.jpg', 'settings-media.jpg')) {
   app = await startApp(8852, ['--camera', 'off']);
   page = await open(browser, app.url, SIDEBAR);
-  // 第一次啟動問要放哪幾組：Esc 關掉就好（照預設、不寫設定檔——寫了會重新載入設定，--camera off 就不算了）
-  await page.waitForSelector('.modal .kit-chooser', { timeout: 8000 }).catch(() => {});
-  if (await page.$('.modal .kit-chooser')) await page.keyboard.press('Escape');
   await page.waitForSelector('.o-slot.m-playing');
   await page.waitForTimeout(900);
   await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
@@ -724,20 +771,19 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   }
 
   // 13) 內建工具組（P6）：全新的設定資料夾（v0.4.0 的種子），第一次的選擇多勾簡報、編輯也放一顆球到首頁，
-  //    每一顆打開拍一張（440 px 寬）：預設開著的項目、鍵帽、圖示
+  //    每一顆打開拍一張（440 px 寬）：預設開著的項目、鍵帽、圖示。簡報、編輯跟設定畫面同一條路打開、放一顆球到首頁
   const KIT_SHOTS = ['kit-browser.jpg', 'kit-windows.jpg', 'kit-capture.jpg', 'kit-edit.jpg', 'kit-slides.jpg'];
   if (anyOf(...KIT_SHOTS)) {
   app = await startApp(8853, ['--camera', 'off']);
   page = await open(browser, app.url, SIDEBAR);
-  await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 10000 });
-  await page.click('.kit-pick:has(input[value="slides"])');
-  await page.click('.modal-actions >> text=開始用');
-  await page.waitForSelector('.o-slot[data-id="kit.slides"]');
+  await page.waitForSelector('.o-slot');
   await page.evaluate(() => {
     const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
     return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
-      method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'kits_enable', kit: 'edit', home: true }] }) }));
+      method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'kits_enable', kit: 'slides', home: true },
+        { op: 'kits_enable', kit: 'edit', home: true }] }) }));
   });
+  await page.waitForSelector('.o-slot[data-id="kit.slides"]');
   await page.waitForSelector('.o-slot[data-id="kit.edit"]');
   await page.waitForTimeout(800);
   for (const kid of ['browser', 'windows', 'capture', 'edit', 'slides']) {
@@ -761,10 +807,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
   await page.waitForTimeout(900);
-  if (await page.$('.modal .kit-chooser')) await page.click('.modal-actions >> text=開始用');  // 第一次的選擇：照預設
-  await page.waitForTimeout(400);
-  await post(page, '/api/camera', { on: false });
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
   await page.click('.o-slot[data-id="my"] .o-orb');
   await page.waitForSelector('#o-stack-foot .wiz-addrow');
   await page.mouse.move(60, 820);
@@ -819,7 +862,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(page, 'onboarding-camera.jpg');
   await page.click('.gd-ob-skip');
   await page.waitForTimeout(400);
-  for (const id of ['media.play_pause', 'media.next', 'kit.sound.volume_up']) await post(page, '/api/actions/' + id);
+  for (const id of ['media.play_pause', 'media.next', 'sound.volume_up']) await post(page, '/api/actions/' + id);
   await post(page, '/api/actions/ui.lock');                       // 暫停手勢：比了也不執行（紀錄寫原因）
   await post(page, '/api/gestures/right.motion.swipe_up/simulate');
   await post(page, '/api/actions/ui.lock');
