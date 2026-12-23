@@ -79,6 +79,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
   **用手操作工具列**（捏住上下選、快速捏一下進入、左右換頁；放開本身什麼都不做）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
   網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
+  球那一排的最後一站是內建的「收起」（`orbs.js` 的 `hideOrb`，不在設定檔裡、不佔 1～9）；焦點移到哪裡就捲到哪裡只在 `orbs.js` 的 `reveal()`；
+  一次捏結束（`end`）算不算操作過工具列（要不要把那隻手的武裝作廢）只在 `runtime.NAV_END_TAKES`；
   **哪一次捏算導覽**（停著捏住才算，滑動途中手指靠在一起的不算）只在 `gestures/navgate.py`（runtime 在 tracker 與 navigator 之間過它）；
   手勢觸發了卻沒執行的原因只在 `runtime.SKIP_WHY`（記一行 INFO、紀錄看得到）；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；

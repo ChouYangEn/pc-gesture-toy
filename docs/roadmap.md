@@ -23,11 +23,25 @@
 | 食指、中指、無名指、小指的組合（2⁴−1）往上／左右滑 | **做了，沒用真鏡頭驗證**：15 種組合 × 上左右，跟武裝滑動同一個裁判；設定與練習場用四根手指的選擇器挑；往下不做（跟放下手分不開） | `finger_swipes.py`、`test_library_fingers.py` |
 | 不只偵測一小塊 | **確認過**：整個畫面、兩隻手；狀態球的小地圖畫出整個畫面 | `test_camera_coverage.py` |
 | 綁左手、右手、任意手 | **做了**：每個手勢都能 `left.`／`right.`／不分手 | `Config.resolve_binding`、`test_camera_coverage.py` |
-| 工具列用「捏＋上下」選、放開進入、「捏＋左右」換頁；食指模式、加速 | **做了，沒用真鏡頭驗證** | `navigator.py`、`test_navigator.py`、`test_nav_runtime.py`、`tests/e2e` |
+| 工具列用「捏＋上下」選、快速捏一下進入、「捏＋左右」換頁；食指模式、加速 | **做了，沒用真鏡頭驗證** | `navigator.py`、`test_navigator.py`、`test_nav_runtime.py`、`tests/e2e` |
 | 實驗室：手指控制滑鼠 | **做了，預設關，沒在 Windows 上驗證**（真的 SendInput） | `lab/air_mouse.py`、`platform/mouse.py`、`test_air_mouse.py` |
 | 一打開就能用（展開、狀態那一疊、鏡頭在就開） | **做了** | `test_nav_runtime.py::test_a_fresh_install_opens_expanded_with_status_and_camera_on`、`tests/e2e` |
 | 開源：沒有私人資料、授權 | **做了**：Apache-2.0、CONTRIBUTING／SECURITY／行為準則、個資守門員掃每一個公開檔與截圖的 metadata | `tests/test_rules.py` |
 | 之後也支援 macOS | **還沒**：平台層已經隔開（`platform/`），macOS 要一個 `platform/macos.py`（送鍵、視窗、游標）＋原生視窗；見下面 | — |
+
+### v0.3.0 發之前的修正（擁有者在 Windows 上試過之後）
+
+v0.3.0 是內部測試版（GitHub 上是 **draft**，0.4.0 之前都不公開：docs/build.md「發 Release」）。
+
+| 擁有者撞到的 | 改成 | 在哪裡、怎麼驗 |
+|---|---|---|
+| 捏住調好位置一放開就打開了 | 只有**快速捏一下**才進入；放開本身什麼都不做、「捏住 3 秒取消」拿掉了（舊設定照讀） | `navigator.is_snap`、`test_navigator.py`、`test_nav_runtime.py` |
+| 上滑在練習場有 ✓，選單卻沒出來 | 只有**停著、故意的捏**才導覽（`navgate.py`：手在動、剛滑完的不算，頭 0.15 秒試用期）；什麼都沒做的捏不吃掉接著的上滑；設定畫面開著（看得到）時手勢只顯示不執行，紀錄寫原因 | `test_summon.py`、`runtime.SKIP_WHY` |
+| 空中滑鼠手一離開就關掉 | **手不見＝暫停**（鍵馬上放開），回來從游標的位置接著移；很快捏兩下＝連按兩下；點太快自動暫停一下；鏡頭關了／壞了才停 | `test_air_mouse.py`、`test_nav_runtime.py` |
+| 重新載入設定時鏡頭當掉（OpenCV 例外）；偵測範圍變小 | 一次只有一個執行緒拿著鏡頭、只有鏡頭的設定改了才重開、DirectShow 不行換 Media Foundation；預設自動用最寬的 16:9，舊的 640×480 當自動 | `test_camera_lifecycle.py`、`test_camera_coverage.py` |
+| 選單很長時捏著往下選，選到的跑出畫面 | 選到哪裡捲到哪裡（球那一排、選項、子選單、手勢盒） | `test_web.py`、`tests/e2e`（440×560、16 項） |
+| 收起要另外按 | 球那一排最後一顆是內建的「收起」：捏著往下拉到底、快速捏一下就收起來 | `orbs.js`、`tests/e2e` |
+| 參數頁的數字有浮點雜訊、英文鍵、寫死的秒數 | 四捨五入、每個參數有中文名字、說明照實際生效的設定；存檔被擋時錯誤也用中文名字 | `test_web.py` |
 
 ## 沒做的、之後可以做的
 
