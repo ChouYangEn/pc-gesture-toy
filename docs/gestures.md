@@ -1,0 +1,237 @@
+# 手勢庫：可以綁的手勢、自訂手勢、給整合的 API
+
+程式在 `gesture_toy/gestures/library/`，測試是 `tests/test_library_*.py`。
+舊的偵測器（`gestures/detector.py`）只認「張開手掌武裝 → 四個方向滑動」；這個手勢庫把能綁的手勢擴充成
+**30 個內建手勢＋使用者自己錄的手勢**，並且維持同一套「不要誤觸」的原則（→ [research.md](research.md)）。
+
+- **純 Python、不 import MediaPipe／OpenCV**：吃的是每一格的手部關鍵點（0～2 隻手、各 21 個 3D 點），
+  所以 Linux 與測試都能完整跑；鏡頭只是把點餵進來的其中一個來源。
+- **一個入口**：執行時每一格呼叫 `GestureEngine.update(frame)`，拿回這一格的事件。
+- **一份目錄**：`catalog()` 是單一真理——設定畫面的綁定選單、練習模式的說明、引擎的預設參數都讀它。
+- **只評估有綁的手勢**：`enabled` 只放有綁動作的手勢 id，其他偵測器不跑。
+
+不用鏡頭看它在做什麼：
+
+```powershell
+python -m gesture_toy.gestures.library --demo            # 合成的手做一串動作，印出觸發的手勢
+python -m gesture_toy.gestures.library --demo --phases   # 連 start／hold／end 都印
+python -m gesture_toy.gestures.library --catalog         # 目錄（JSON）
+python -m gesture_toy.gestures.library --bench           # 每一格花多少時間
+```
+
+## 目錄
+
+「前提」：**先武裝**＝先張開手掌、停住 0.5 秒（跟舊偵測器一樣的離合器），之後 2 秒內做才算；
+寫一個姿勢的＝要先比那個姿勢（例如畫圈要先比食指）。參數的單位：秒、手掌大小的倍數（`min_distance` 是畫面高度的倍數）、度。
+
+### 靜態手勢
+
+停住 `hold` 秒才觸發一次；要放掉再比才會再觸發。手要大致停住（晃動 < 0.5 個手掌、大小變化 < 20%），
+所以「邊走邊變」的手不會誤觸。
+
+| id | 名稱 | 怎麼做 | 誤觸風險 | 建議用途 | 預設參數 |
+|---|---|---|---|---|---|
+| `pose.open_palm` | 張開手掌 | 五指張開、掌心朝鏡頭，停住 | 中：跟武裝是同一個手勢。停 0.5 秒先武裝（之後可以滑動、推、拉），停滿 1.5 秒才算這個 | 叫出／收起啟動器 | hold=1.5、cooldown=1.0 |
+| `pose.fist` | 握拳 | 四指握起、大拇指收在外側，停住 | 中：拿東西、托腮時手常常是握著的；停住時間別設太短 | 暫停、確認 | hold=0.8、cooldown=1.0 |
+| `pose.point` | 食指 | 只伸出食指，其他手指與大拇指收起 | 中：指東西時很自然；也是畫圈的起手式 | 選取、下一個 | hold=0.6、cooldown=1.0 |
+| `pose.v_sign` | 比 V | 伸出食指與中指，其他收起 | 低 | 截圖、切換模式 | hold=0.6、cooldown=1.0 |
+| `pose.three` | 三 | 伸出食指、中指、無名指，大拇指壓住小指 | 中：無名指很難單獨伸直，人做起來不穩 | 第三個常用功能 | hold=0.6、cooldown=1.0 |
+| `pose.four` | 四 | 四指伸直、大拇指收進掌心 | 中：大拇指是最不準的一根，跟「張開手掌」最常互相誤認 | 第四個常用功能 | hold=0.6、cooldown=1.0 |
+| `pose.thumbs_up` | 讚 | 握拳、大拇指朝上（手側一點對鏡頭） | 低 | 確認、喜歡、音量加 | hold=0.6、cooldown=1.0 |
+| `pose.thumbs_down` | 倒讚 | 握拳、大拇指朝下 | 低 | 取消、音量減 | hold=0.6、cooldown=1.0 |
+| `pose.ok` | OK | 大拇指與食指圈成圈，其他三指伸直 | 低：圈圈正對鏡頭最準；側面時容易變成「捏」 | 確認、播放 | hold=0.6、cooldown=1.0 |
+| `pose.pinch` | 捏 | 大拇指與食指指尖碰在一起，其他手指輕輕收起 | 中：拿筆、拿小東西的手指也是捏著的 | 點一下、抓取 | hold=0.6、cooldown=1.0 |
+| `pose.rock` | 搖滾 | 伸出食指與小指（大拇指隨意） | 低 | 播放音樂、派對模式 | hold=0.6、cooldown=1.0 |
+| `pose.call_me` | 打電話 | 伸出大拇指與小指，其他收起 | 低 | 開通訊軟體、打電話 | hold=0.6、cooldown=1.0 |
+| `pose.l_shape` | L 形 | 伸出食指與大拇指成直角，其他收起 | 低 | 開瀏覽器、上一頁 | hold=0.6、cooldown=1.0 |
+
+### 動態手勢
+
+| id | 名稱 | 怎麼做 | 前提 | 誤觸風險 | 建議用途 | 預設參數 |
+|---|---|---|---|---|---|---|
+| `motion.swipe_up` | 向上滑 | 快速往上滑 | 先武裝 | 低 | 叫出啟動器、上一個 | distance=1.6、min_distance=0.12、time=0.45、axis_ratio=1.6、blur_ratio=0.6、cooldown=0.8 |
+| `motion.swipe_down` | 向下滑 | 快速往下滑 | 先武裝 | 中：放下手的動作很像下滑；不建議綁重要的動作 | 收起、下一個 | 同上 |
+| `motion.swipe_left` | 向左滑 | 快速往左滑（畫面上的左） | 先武裝 | 低 | 切到左邊的虛擬桌面、上一首 | 同上 |
+| `motion.swipe_right` | 向右滑 | 快速往右滑（畫面上的右） | 先武裝 | 低 | 切到右邊的虛擬桌面、下一首 | 同上 |
+| `motion.push` | 往前推 | 手掌朝鏡頭推近（變大 1.3 倍） | 先武裝 | 中：前後只能從手變大變小看出來；手往前傾也會變大 | 開啟、播放／暫停 | ratio=1.3、time=0.6、max_shift=0.8、cooldown=0.8 |
+| `motion.pull` | 往回拉 | 手掌往後拉遠 | 先武裝 | 中：手放下或往後靠也會變小 | 關閉、返回 | 同上 |
+| `motion.circle_cw` | 順時針畫圈 | 伸出食指，在空中畫一整圈（畫面上看是順時針） | `pose.point` | 低 | 音量加、重新整理 | min_turn=300、min_radius=0.5、roundness=0.4、min_time=0.35、max_time=2.0、cooldown=1.0 |
+| `motion.circle_ccw` | 逆時針畫圈 | 同上，逆時針 | `pose.point` | 低 | 音量減、復原 | 同上 |
+| `motion.wave` | 揮手 | 張開手掌左右揮動兩下以上 | — | **高**：視訊時跟人打招呼就會觸發；只綁無害的動作 | 打招呼、喚醒 | amplitude=0.6、reversals=3、window=1.6、cooldown=1.5 |
+| `motion.v_swipe_left` | V 手勢左滑 | 比 V 停一下（0.2 秒），快速往左滑 | `pose.v_sign` | 低 | 上一首、上一頁（不必先武裝） | hold=0.2、distance=1.3、min_distance=0.1、time=0.45、axis_ratio=1.6、blur_ratio=0.6、cooldown=0.8 |
+| `motion.v_swipe_right` | V 手勢右滑 | 比 V 停一下（0.2 秒），快速往右滑 | `pose.v_sign` | 低 | 下一首、下一頁 | 同上 |
+| `motion.pinch_drag` | 捏住拖曳 | 捏住之後移動手，放開結束（**連續，沒有 fire**） | `pose.pinch` | 中：拿東西時也會捏 | 捲動、拖曳、調音量 | confirm=0.1、release=0.12、min_cutoff=1.0、beta=1.0 |
+
+滑動的門檻**直接讀舊偵測器的 `DetectorConfig` 預設值**（`test_swipe_thresholds_match_the_old_detector` 守著），
+武裝、掉格寬限、動態模糊的處理也是同一套規則，所以兩邊的手感一樣。
+
+### 雙手
+
+| id | 名稱 | 怎麼做 | 誤觸風險 | 建議用途 | 預設參數 |
+|---|---|---|---|---|---|
+| `two.zoom` | 雙手縮放 | 兩手都捏住，拉開或靠近（**連續**送 `data.ratio`，沒有 fire） | 低 | 縮放 | confirm=0.15、release=0.12 |
+| `two.spread` | 雙手拉開 | 兩手都捏住，往兩邊拉開（比例 ≥ 1.4、多了 1 個手掌） | 低 | 放大、全螢幕 | ratio=1.4、min_change=1.0、cooldown=1.0 |
+| `two.together` | 雙手靠近 | 兩手都捏住，往中間靠攏 | 低 | 縮小、離開全螢幕 | ratio=0.7、min_change=1.0、cooldown=1.0 |
+| `two.both_open` | 雙手張開停住 | 兩隻手都張開、掌心朝鏡頭，停住 | 低 | **停止一切、隱私模式**（關鏡頭／靜音） | hold=0.8、cooldown=1.5 |
+| `two.both_fists` | 雙手握拳停住 | 兩隻手都握拳，停住 | 低：雙手同時握拳很少是無意的 | 鎖定、專注模式 | hold=0.8、cooldown=1.5 |
+
+雙手比同一個姿勢、而且對應的雙手手勢有開時，單手的那個姿勢暫停計時（不會「雙手張開」觸發一次、左右手的「張開手掌」又各觸發一次）。
+
+### 拿掉的手勢
+
+| id | 為什麼不做 |
+|---|---|
+| `two.clap` | 拍手：兩手碰在一起的那一瞬間，MediaPipe 常把兩隻手合成一隻或整個跟丟；拍手又是最快的動作（動態模糊最嚴重），便宜鏡頭幾乎抓不到；而且跟「雙手靠近」只差在速度，容易互相誤認。 |
+
+也刻意沒做：比「七」「八」這類要看手指交疊的姿勢（關鍵點互相遮住時不穩）、「上下揮手」（跟放下手太像）、
+「兩隻手指往上下滑」（V 手勢上下滑跟「比 V 然後放下手」分不開）。
+
+## 怎麼判斷的
+
+- **尺**：一律用「手掌大小」（手腕到三個指根、食指根到小指根的 3D 長度平均）。人離鏡頭遠近一樣用，手往前後傾也比 2D 穩。
+- **靜態姿勢**（`poses.py`）：每根手指先算「伸直程度」（三個關節彎曲角度的總和＋指尖離手腕的比例），
+  再用**遲滯**判成「伸直／彎起／不確定」三態；大拇指另外看離小指根部多遠。然後照表：
+  哪幾根伸直 → 哪個姿勢；有一根「不確定」就回「認不出來」。**寧可漏掉也不要認錯**。
+  只有「讚／倒讚」看大拇指在畫面上朝上還是朝下（那本來就是它們的意思）；其他都跟旋轉無關。
+- **停住**（`tracking.PoseHold`）：連續出現 0.1 秒＝`start`；停住 `hold` 秒＝`fire`；放掉＝`end`。
+  短暫判錯（< 0.15 秒）、手短暫消失（< 0.25 秒）都不算放掉。
+- **動態手勢**（`motions.py`）：軌跡只看一小段時間窗，所以慢慢飄移累積不了距離；
+  掉幾格不算手離開；高速移動中消失（動態模糊）、已經走了 6 成距離、而且最後一段速度夠快就算數；
+  一格之內跳太遠＝追蹤跳到別的東西上，軌跡作廢。
+  畫圈看指尖軌跡的切線方向累積轉了 300°，而且那一段夠圓、夠大；來回揮手在折返處會一次轉 180°，超過 120° 的急轉就不算圈。
+- **一個動作只算一個手勢**：每個手勢有自己的冷卻（左右手分開算）；同一隻手觸發後 0.5 秒內不再觸發別的，
+  而且那隻手所有偵測器的進度歸零（例如 V 手勢滑完、手停在 V，不會再觸發 `pose.v_sign`）。
+  武裝後的滑動不管方向有沒有綁，都會用掉這次武裝（收手的反方向不會被算成另一個手勢）。
+
+## 自訂手勢
+
+使用者可以錄自己的**靜態姿勢**或**動態動作**。資料只留在本機，定義檔裡只有從 21 個點算出來的數字，**從來沒有影像**。
+
+### 怎麼錄
+
+1. 設定畫面呼叫 `engine.start_recording("pose" 或 "motion", "名字")`。錄的期間引擎**不送任何手勢事件**（不會誤觸動作）。
+2. 每一格照常 `engine.update(frame)`；畫面上顯示 `engine.snapshot()["recording"]`：
+   `state`、`sample`／`total`、`progress`（這一次錄到哪裡）、`message`（現在該怎麼做）、`log`（最近幾則）。
+   會看到的提示：「手不在畫面中」「停住…」「手在動，請停住再錄一次」「姿勢不穩定（手指在動），這一次重來」
+   「動作太快／太短，再做一次（動作大一點）」「動作太長」「第 3/5 次 OK，換個角度或距離，再做一次」
+   「看起來像內建的『讚』，完成時可能會被拒絕」。
+3. 錄滿（預設 5 次）後 `engine.finish_recording()`：做出定義、存檔、立刻可以用。
+   跟內建手勢或之前錄的太像會丟 `RecordingError`（`.conflicts` 列出跟誰太像、為什麼；錄到的東西還在，
+   可以 `recorder.discard_last()` 重錄或 `engine.cancel_recording()`）。至少要 3 次才能完成。
+
+**靜態姿勢**：停住 0.4 秒後自動錄 1 秒（`sample_seconds`），每一格算一個特徵向量
+（轉到手掌座標、除以手掌大小、加上 15 個關節角度與大拇指到各指尖的距離），平均成這一次的樣本。
+辨識＝跟樣本的距離（最近兩個的平均）；**拒絕門檻從樣本自己的分散程度算**（留一法的最近鄰距離、每一次錄製裡各格的抖動），
+夾在 0.10～0.32 之間。自訂姿勢只在內建規則認不出來時才比，所以「比讚」永遠是讚。
+
+**動態動作**：跟執行時同一段程式切段——「停住 → 動 → 再停住」。錄的時候要停 0.8 秒才算準備好
+（做完一次馬上移回起點的那一下不會被當成下一次）。軌跡相對起點、除以手掌大小，加上**切線方向**
+（同樣的路長、不同的筆順，例如 Z 跟 L，差很多）與五根手指的伸直程度（同一條路線，比食指跟張開手掌不一樣），
+依弧長重新取樣成 32 點，用 **DTW** 比；門檻同樣從示範之間的距離學。另外比時間長短與路長：慢慢飄、太短的晃動不會進到 DTW。
+`start="clutch"` 的動作要先張開手掌停滿 0.5 秒才開始比（更不容易誤觸）。
+
+### 錄得好的技巧
+
+- 每一次**稍微換個角度、距離、位置**（提示會提醒）：辨識時就不怕你換姿勢坐。
+- 姿勢要跟內建的不一樣：例如「食指＋中指＋大拇指」「爪子」都可以；「比讚」會被拒絕。
+- 動作要**有形狀**（打勾、Z、三角形），不要只是直線（直線就是內建的滑動，會被拒絕）；做完要停住。
+- 光線要夠、手要整個在畫面裡；用平常會用的那隻手錄（左右手都認得，但同一隻手最準）。
+
+### 存在哪裡、長什麼樣子
+
+一個手勢一個 `<id>.json`，放在建構 `GestureEngine(custom_dir=…)` 時給的資料夾
+（整合時：`%APPDATA%\GestureToy\gestures\`）。UTF-8、原子寫入（暫存檔＋`os.replace`），讀的時候吃 BOM。
+
+```json
+{
+ "schema": 1, "feature_version": 1, "kind": "pose", "id": "c1a2b3c4", "name": "我的手勢",
+ "created": "2026-12-23T10:00:00+00:00", "threshold": 0.12,
+ "params": {"hold": 0.6, "cooldown": 1.0}, "meta": {"within_p90": 0.05, "loo_max": 0.01, "frames": 154},
+ "samples": [[0.31, 0.12, …], …]
+}
+```
+
+- `schema`：檔案格式。比這一版新的檔案不讀（「這個定義檔是比較新的版本存的」）。
+- `feature_version`：特徵的算法。改了就要重錄（「特徵的算法改過了，這個手勢要重錄一次」）。
+- `id`：小寫英數字、`-`、`_`，1～32 字；跟檔名一定要一樣（不能用 id 跳出資料夾）。
+- 壞掉的檔案跳過、列在 `engine.custom_errors`，不會讓整個程式起不來。
+
+## 給整合的 API
+
+```python
+from gesture_toy.gestures.library import (EngineConfig, Frame, GestureEngine, Hand, catalog,
+                                          validate_overrides, RecordingError)
+
+engine = GestureEngine(
+    EngineConfig(mirrored=True, overrides={"pose.fist": {"hold": 1.0}}),
+    custom_dir=appdata / "GestureToy" / "gestures",
+    enabled=set(bindings),            # 只評估有綁的；None＝全部（練習模式、手勢盒）
+)
+
+# 鏡頭執行緒，每一格：
+frame = Frame.from_mediapipe(now, result, aspect=w / h)   # 或 Frame(t, (Hand(landmarks, "Left", 0.9), …), aspect)
+for ev in engine.update(frame):
+    if ev.phase == "fire":
+        run_binding(ev.name, ev.hand)        # ev.name：pose.thumbs_up／motion.circle_cw／two.spread／custom.<id>
+    push_to_ui(ev.to_dict())                 # start／hold（data.progress 或連續值）／end 給畫面動畫
+```
+
+- **`GestureEngine(config, custom_dir, enabled)`**：`update(frame) -> list[GestureEvent]`；`frame.t` 要單調遞增
+  （時間倒退＝換了來源，引擎自己重設）。**不是執行緒安全的**：`start_recording`／`set_enabled` 從 server 執行緒呼叫時要跟鏡頭執行緒共用一把鎖。
+- **`GestureEvent(name, hand, confidence, phase, data, t)`**：`hand` ∈ `left|right|both`（使用者自己的左右手）；
+  `phase` ∈ `start|hold|end|fire`，**綁定的動作只看 `fire`**；`to_dict()` 可以直接送給網頁。
+  另外有一個不在目錄裡、不能綁的 `clutch` 事件（武裝：start＝開始停住、hold＋`data.state == "armed"`＝武裝好了、end＝解除），給 UI 動畫用。
+  連續的 `motion.pinch_drag`：`data.x／y`（0～1，1€ 濾波過）、`dx／dy`（從開始到現在，手掌單位）、`distance`；
+  `two.zoom`：`data.ratio`、`change`。
+- **`engine.snapshot()`**：手勢盒／練習模式用（`pose` 一律有，沒綁任何手勢也看得到現在比的是什麼；練習模式要連觸發都看，
+  就 `set_enabled(None)` 或另開一個 `enabled=None` 的引擎）——每隻手的 `present`、`pose`、`confidence`、`center`、`fingers`（五根手指的伸直程度）、
+  `pinched`、`hold`（哪個姿勢停到幾成）、`clutch`（武裝狀態）、`drag`；雙手的 `two`、`zoom`；最後一次觸發 `last`；錄製中的 `recording`。JSON 可序列化。
+- **`catalog()`**（或 `engine.catalog()`，含自訂）：`list[dict]`，每筆有 `id`、`name`、`how`、`category`（static／motion／two／custom）、
+  `category_label`（靜態手勢／動態手勢／雙手／自訂）、`hands`、`params`、`clutch`、`gate`、`risk`／`risk_label`／`risk_note`、
+  `uses`、`continuous`、`fires`、`phases`。
+- **`validate_overrides(overrides, custom_ids)`**：給 `config.py` 用，回錯誤訊息清單（打錯的 id、參數名稱、超出範圍）。
+- **錄製**：`engine.start_recording(kind, name, samples=5, sample_seconds=1.0, hold=None, start="still")` →
+  `Recorder`（`status()`、`discard_last()`）；`engine.finish_recording(save=True)`、`engine.cancel_recording()`、
+  `engine.delete_custom(id)`、`engine.reload_custom()`。
+- **其他**：`engine.set_enabled(ids)`、`engine.set_overrides(dict)`、`engine.reset()`、`engine.custom_errors`。
+
+### 整合時要改的地方（這個手勢庫沒有動它們）
+
+- `gestures/camera.py`：`num_hands=2`；把 `p.z` 一起傳出來；換成 `Frame.from_mediapipe(now, result, aspect=w / h)`
+  （handedness 也在裡面）。還沒改之前可以先用 `Frame.from_hand_frame(t, hand_frame)`（只有 2D、單手；OK 手勢會比較弱）。
+- `runtime.py`：建一個 `GestureEngine`，`on_frame` 改成呼叫 `engine.update(frame)`；`fire` 事件走現有的綁定；
+  `enabled`＝綁定表裡的手勢 id。
+- `config.py`：`[gestures.bindings]` 的 key 改成接受目錄裡的 id（`catalog()` 的 `id`，加上 `custom.<id>`）；
+  手勢參數覆寫可以用 `validate_overrides` 檢查。
+
+## 效能
+
+每一格是純 Python。這台開發機（Linux）實測：一隻手、全部手勢都開，平均約 **30 µs／格**（p99 約 70 µs）；
+兩隻手約 70 µs；沒有手約 4 µs。自訂動作的 DTW 只在一段動作結束時算一次（5 次示範 × 32 點，約 1～2 ms）。
+`python -m gesture_toy.gestures.library --bench` 可以在你的電腦上量；`tests/test_library_catalog.py` 用很寬的上限守著（平均 < 1 ms）。
+
+## 已知限制
+
+- **大拇指是最不準的一根**：「四」（大拇指收進掌心）跟「張開手掌」、「食指」跟「L 形」的差別都在大拇指；
+  便宜鏡頭、光線差、大拇指被其他手指擋住時，最先壞的就是這幾個。遲滯與「不確定就不認」可以避免認錯，但會比較常認不出來。
+- **深度（z）**：MediaPipe 的 z 是模型猜的，雜訊比 x、y 大。手勢庫用 3D 算角度，手側著、往鏡頭彎的手指比較準；
+  只有 2D 的來源（舊的 `HandFrame`）時，「OK」的食指往鏡頭彎、看不出碰到，會變成認不出來（不會認錯）。
+- **往前推／往回拉**只能從手變大變小看出來：手往前傾、往後靠也會變大變小；所以要先武裝、要在 0.6 秒內變 1.3 倍、手不能同時大幅橫移。
+- **畫圈**需要穩定的 30 fps：鏡頭掉到 15 fps 以下、或圈畫得太快（< 0.35 秒）時，指尖軌跡太稀，算不出轉了多少。
+- **揮手**誤觸風險高（視訊打招呼）；**向下滑**跟放下手很像。這兩個建議只綁無害的動作。
+- **雙手**：兩隻手重疊、交叉時 MediaPipe 常跟丟一隻或左右對調；引擎會照上一格的位置把手分回去，但交叉的那一刻手勢會中斷。
+  畫面沒有鏡像時 MediaPipe 的左右是反的——`EngineConfig(mirrored=False)`。
+- **自訂姿勢**的門檻是從你錄的樣本學的：錄的時候都很僵硬、角度都一樣，之後換個坐姿就會比較難觸發；
+  跟某個沒錄過、但長得很像的手型（例如「爪子」跟「放鬆的手」）也可能被接受。多換角度錄、選明顯不同的手型。
+- **自訂動作**一定要「先停住」才開始比對（避免一直在比），所以比內建的滑動慢一點：動作做完、停住 0.25 秒才觸發。
+- 合成的手（`synth.py`）是簡化的運動學模型，測試證明的是「規則與狀態機對、對旋轉／遠近／雜訊／掉格穩」，
+  **不是**「在真的鏡頭上一定準」——真的準不準要在 Windows 上用練習模式試（→ [trial-week.md](trial-week.md)）。
+
+## 測試
+
+`tests/test_library_poses.py`（幾何、每個姿勢在旋轉／大小／雜訊／左右手下的混淆矩陣）、
+`test_library_static.py`（停住、只觸發一次、掉格、判錯、冷卻、亂動不觸發）、
+`test_library_motions.py`（每個動態手勢的「該觸發」與「不該觸發」、很多不同的人與速度）、
+`test_library_twohands.py`（雙手、左右手分配、縮放）、
+`test_library_custom.py`（錄製流程、辨識沒看過的樣本、拒絕無關的、衝突、JSON 與版本）、
+`test_library_catalog.py`（目錄、覆寫檢查、每個內建手勢都觸發得了、效能、CLI、文件）。
