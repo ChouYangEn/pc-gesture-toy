@@ -86,6 +86,15 @@ FAR_RECENT = 1.5      # 你的手離開多久之內還拿它比（擁有者離�
 MEDIAN_WINDOW = 10.0  # 「這隻手平常的大小」用這一次進畫面最近多久算（姿勢慢慢變會跟上，突然變大變小才算）
 STAT_EVERY = 0.2      # 手掌大小多久記一筆
 STAT_MIN = 10         # 至少幾筆才拿平常的大小來比
+# 講話比手畫腳（4.5）：只擋一下的手勢（不凍游標、不擋用手選——空中滑鼠一直點來點去的手跟講話的手分不開）
+TALK_WINDOW = 2.5     # 一隻手：最近這麼久裡……
+TALK_BEATS = 4        # ……一拍一拍動了這麼多次（慢 → 快）……
+TALK_SHAPES = 3       # ……而且手型（中指、無名指、小指）換了這麼多次＝在講話，它的手勢不執行
+                      # 量過（P14 的合成資料）：200 次往上滑（舉手、停住、滑）最多 3 拍或 3 次換手型，沒有兩個都到
+TALK_TWO = 4.5        # 兩隻手：最近這麼久裡……
+TALK_TWO_BEATS = 4    # ……兩隻都動了這麼多拍＝講話時兩手攤開停一下，不是「暫停全部手勢」
+BEAT_FAST, BEAT_SLOW = 1.6, 0.8  # 手掌／秒：快過 BEAT_FAST 算一拍；要先慢到 BEAT_SLOW 以下，下一次快才算新的一拍
+SHAPE_HOLD = 3        # 手型要連續這麼多格才算換了（抖一格不算）
 YIELD_PX = 8.0        # 游標跟我們送的位置差超過這麼多像素＝你自己動了滑鼠（讓位）
 YIELD_QUIET = 1.0     # 實體滑鼠停這麼久才接回（之後手還要穩 SETTLE 秒）
 SENT_KEEP = 0.5       # 我們送出的游標位置留多久（Windows 處理 SendInput 不是同步的）
@@ -218,6 +227,12 @@ class _Track:
     pinching: bool = False            # 上一格捏著嗎
     drag_since: float | None = None   # 這一次拖曳從什麼時候開始（DRAG_MAX）
     good: Any = None                  # 最後一個能用的樣子（HandSample；凍住的手用它）
+    beats: deque = field(default_factory=deque)   # 最近一拍一拍的時間（講話）
+    shapes: deque = field(default_factory=deque)  # 最近手型換了的時間
+    slow: bool = True                 # 上一拍之後慢下來了（下一次快＝新的一拍）
+    shape: int = -1                   # 現在的手型（伸直的手指數；穩住 SHAPE_HOLD 格才換）
+    shape_new: int = -1
+    shape_n: int = 0
     ready: bool = False               # 最後看到的時候準備好了（武裝）
     jump: float = 0.0                 # 這一格手掌中心跳多快（手掌／秒，跟上一格比）
     rebase: bool = False              # 在忙的那一段剛結束：空中滑鼠從這裡重新算相對位移（游標定在原地，不追手在忙時走的路）
@@ -307,7 +322,9 @@ class Presence:
         tr.pinching = pinching
         if not pinching:
             tr.need_release = False
-        curled = sum(not f.finger_extended(n) for n in FINGERS)
+        ext = {n: f.finger_extended(n) for n in FINGERS}
+        curled = sum(not v for v in ext.values())
+        self._rhythm(t, tr, ext["middle"] + ext["ring"] + ext["pinky"])  # 手型不看食指：捏一下、指一下不算換手型
         # ---- 握拳（四指全收、不是捏住；捏的時候另外三指是鬆的）、鍵盤帶、遠的手
         if curled == 4 and not pinching and f.pinch_ratio > PINCH_ON:
             tr.fist_since = t if tr.fist_since is None else tr.fist_since
@@ -388,6 +405,9 @@ class Presence:
         tr.accepted, tr.reanchor, tr.pinching, tr.drag_since = False, False, False, None
         tr.palms.clear()
         tr.median, tr.stat_t = None, -math.inf
+        tr.beats.clear()
+        tr.shapes.clear()
+        tr.slow, tr.shape, tr.shape_new, tr.shape_n = True, -1, -1, 0
         tr.released = held
 
     def _enter(self, t: float, tr: _Track, pinching: bool) -> None:
@@ -411,6 +431,41 @@ class Presence:
         if pinching:
             tr.need_release = True
         tr.rebase = busy
+
+    def _rhythm(self, t: float, tr: _Track, shape: int) -> None:
+        """講話的手（4.5）：一拍一拍地動、一直換手型。記下最近的「拍」與「換手型」。"""
+        if tr.speed >= BEAT_FAST and tr.slow:
+            tr.beats.append(t)
+            tr.slow = False
+        elif tr.speed <= BEAT_SLOW:
+            tr.slow = True
+        if shape == tr.shape:
+            tr.shape_n = 0
+        elif shape == tr.shape_new:
+            tr.shape_n += 1
+            if tr.shape_n >= SHAPE_HOLD:
+                if tr.shape >= 0:
+                    tr.shapes.append(t)
+                tr.shape, tr.shape_n = shape, 0
+        else:
+            tr.shape_new, tr.shape_n = shape, 1
+            if tr.shape < 0:
+                tr.shape = shape
+        for q in (tr.beats, tr.shapes):
+            while q and t - q[0] > max(TALK_WINDOW, TALK_TWO):
+                q.popleft()
+
+    def _recent(self, q: deque, window: float) -> int:
+        return sum(1 for x in q if self.t - x <= window)
+
+    def talking(self, hand: str | None) -> bool:
+        """這隻手（``None``＝兩隻手）正在講話比手畫腳。"""
+        if hand in HANDS:
+            tr = self.tracks[hand]
+            return (tr.phase != "away" and self._recent(tr.beats, TALK_WINDOW) >= TALK_BEATS
+                    and self._recent(tr.shapes, TALK_WINDOW) >= TALK_SHAPES)
+        both = [tr for tr in self.tracks.values() if tr.phase != "away"]
+        return len(both) == 2 and all(self._recent(tr.beats, TALK_TWO) >= TALK_TWO_BEATS for tr in both)
 
     def _busy(self, tr: _Track, f: HandFrame, ctx: Ctx, curled: int) -> str:
         """手在忙（4.1～4.4）：碰臉、大小不對、看不清楚、快速伸手拿東西。回傳原因（:data:`OCCUPIED`）或 ""。
@@ -624,10 +679,13 @@ class Presence:
 
     def skip(self, hand: str | None) -> str | None:
         """這隻手的手勢現在不該執行的原因（:attr:`PresenceExt.SKIP_WHY` 的 code）；None＝照常。
-        雙手手勢（``hand`` 是 None）一律不擋：雙手張開停住（停一切）永遠比得出來。
+        雙手手勢（``hand`` 是 None）只在兩隻手都在講話時擋（講話時兩手攤開停一下≠暫停手勢）；空中滑鼠的「雙手張開＝停」
+        在 runtime 裡、不經過這裡，永遠有效。
         「快速伸手」不擋一下的手勢（滑動要先準備好，伸手時手勢庫本來就不會觸發；只擋游標與捏）。
         遠的手：一下的手勢只在**同時**有一隻認定是你的、比它大很多的手時擋（兩人入鏡）；接手（游標、用手選）照最近
         FAR_RECENT 秒你的手擋（擁有者剛離開，後面的人接不走）。"""
+        if hand not in HANDS:  # 雙手手勢：兩隻手都剛在講話（兩手攤開停一下）才擋；其他一律照常
+            return "talk" if self.talking(None) else None
         tr = self.tracks.get(hand or "")
         if tr is None or tr.phase == "away":
             return None
@@ -637,6 +695,8 @@ class Presence:
             return "far_hand"
         if tr.keyboard:
             return "keyboard"
+        if self.talking(hand):
+            return "talk"
         return {"face": "face", "size": "hand_size", "unsure": "unsure"}.get(tr.occupied)
 
     def not_ready(self, hand: str) -> str:
@@ -728,6 +788,7 @@ class PresenceExt(Extension):
         "unsure": "手看不清楚（可信度低、左右手一直換）：不觸發",
         "keyboard": "手在鍵盤上：不觸發",
         "far_hand": "比你的手小很多（後面的人？）：不觸發",
+        "talk": "手在講話比手畫腳（一拍一拍、一直換手型）：不觸發",
     }
 
     def __init__(self, rt: Any) -> None:
@@ -796,7 +857,7 @@ class PresenceExt(Extension):
             return self.core.view(t, samples, ctx, getattr(self.rt, "air", None))
 
     def skip_reason(self, action_id: str | None, source: str, hand: str | None) -> str | None:
-        if source != "gesture" or hand not in HANDS:
+        if source != "gesture":
             return None
         with self._lock:
             return self.core.skip(hand)

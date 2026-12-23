@@ -884,7 +884,30 @@ def test_main_hand_left_gets_the_air_mouse_when_both_are_there(tmp_path, platfor
         r.shutdown()
 
 
-def test_two_hand_gestures_are_never_blocked():
+def test_talking_with_both_hands_is_not_a_pause_gesture(tmp_path, platform):
+    """4.5（P14 的 A3「講話」）：兩隻手一拍一拍比手畫腳、再攤開停一下＝不是「暫停全部手勢」；停下來不講話再做就照常。"""
+    r = make(tmp_path, platform, MINI + '\n[gestures.bindings]\n"two.both_open" = "ui.lock"\n')
+    r.ui_visible = False
+    try:
+        got = capture(r)
+        segs = [(0.6, {L: ((0.3, 0.6), None, "open"), R: ((0.7, 0.6), None, "open")})]
+        for i in range(8):  # 兩隻手一拍一拍地動（講話）
+            a, b = (0.6, 0.72) if i % 2 == 0 else (0.72, 0.6)
+            segs.append((0.25, {L: ((0.3, a), (0.3, b), "open"), R: ((0.7, a), (0.7, b), "open")}))
+            segs.append((0.15, {L: ((0.3, b), None, "open"), R: ((0.7, b), None, "open")}))
+        segs.append((1.6, {L: ((0.3, 0.6), None, "open"), R: ((0.7, 0.6), None, "open")}))  # 攤開停住
+        seq = frames2(segs)
+        feed(r, seq)
+        locks = [e for e in got if e["type"] == "gesture" and e["gesture"] == "two.both_open"]
+        assert locks and all(e["suppressed"] == "talk" for e in locks) and not r.locked
+        # 不講話了：手放下、再舉起來停住＝照常暫停手勢
+        feed(r, frames2([(1.0, {}), (2.0, {L: ((0.3, 0.6), None, "open"), R: ((0.7, 0.6), None, "open")})], t0=end_of(seq)))
+        assert r.locked
+    finally:
+        r.shutdown()
+
+
+def test_two_hand_gestures_are_not_blocked_by_one_hands_reasons():
     p = Presence(PresenceConfig(keyboard_line=0.5))
     drive(p, [(0.6, {R: ((0.5, 0.9), None, "open")})])
     assert p.skip(R) == "keyboard" and p.skip(None) is None
