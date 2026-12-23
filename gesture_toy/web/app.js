@@ -834,6 +834,12 @@
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
     if (onModalKey(e)) return;
+    // 抽屜疊在設定、練習場上面（在那裡試跑的指令）：Esc 先關它，不要退回上一頁
+    if (e.key === 'Escape' && drawerOpen() && ((settings && settings.isOpen()) || (practice && practice.isOpen()))) {
+      e.preventDefault();
+      closeDrawer();
+      return;
+    }
     if (settings && settings.isOpen()) { settings.onKey(e); return; }
     if (practice && practice.isOpen()) { practice.onKey(e); return; }
     if (e.ctrlKey || e.altKey || e.metaKey) return;

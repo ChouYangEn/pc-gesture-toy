@@ -17,6 +17,8 @@
 @keyframes set-in { from { transform: translateX(48px); opacity: 0; } }
 @keyframes set-out { to { transform: translateX(40px); opacity: 0; } }
 body.has-settings .o-rail, body.has-settings .o-hero, body.has-settings .o-stack { filter: blur(3px); }
+/* 在設定裡「存檔並試跑」、在手勢盒裡點一個指令：輸出的抽屜要疊在這一片（與練習場）上面，不然看不到結果 */
+body.has-settings .drawer, body.has-practice .drawer { z-index: 42; }
 
 .set-head {
   flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 16px;

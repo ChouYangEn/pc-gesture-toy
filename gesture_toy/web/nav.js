@@ -66,10 +66,12 @@
     }
 
     const layout = () => core.layout();
-    // 看得到才導覽：收起來、視窗被縮小（document.hidden）、對話框開著的時候，捏不能在看不到的地方選、執行東西
+    // 看得到才導覽：收起來、視窗被縮小（document.hidden）、對話框開著、設定／練習場／手勢盒蓋著工具列的時候，
+    // 捏不能在看不到的地方選、執行東西（server 那邊這時也不送 nav；這裡擋住「剛打開、還沒告訴 server」的那一下）
+    const BLOCKING = ['has-modal', 'has-settings', 'has-practice'];
     const canNav = () => {
       const L = layout();
-      return !!(L && L.nav && S.visible && !document.hidden && !document.body.classList.contains('has-modal'));
+      return !!(L && L.nav && S.visible && !document.hidden && !BLOCKING.some((c) => document.body.classList.contains(c)));
     };
 
     // ---------------------------------------------------------------- 用手操作工具列

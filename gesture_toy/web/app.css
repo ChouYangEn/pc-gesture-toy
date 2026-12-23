@@ -394,7 +394,9 @@ body.is-hidden .standby { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---------------------------------------------------------------- toast */
 
-.toasts { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 30; justify-items: center; pointer-events: none; }
+/* 疊在設定（40）、練習場（41）、空中滑鼠的橫幅（45）、沒有 token 的鎖（50）上面，對話框（60）下面：
+   側邊欄只有 440 px 寬，設定整片蓋住視窗，提示在它底下就等於沒有（tests/test_web.py 比對這幾個數字） */
+.toasts { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 55; justify-items: center; pointer-events: none; }
 .toast {
   display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px; border-radius: 18px; pointer-events: auto; cursor: pointer;
   max-width: min(560px, calc(100vw - 24px)); line-height: 1.45; overflow-wrap: anywhere;
