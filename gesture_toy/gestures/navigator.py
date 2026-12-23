@@ -206,7 +206,8 @@ class Navigator:
         return self.session is not None and self.session.state == "active"
 
     def busy(self, hand: str | None, t: float) -> bool:
-        """這隻手現在（或剛放開）在操作工具列：它的手勢不該觸發。``hand`` 是 both／None 時看兩隻手都在忙才算。"""
+        """這隻手現在（或剛放開、或食指模式正指著）在操作工具列：它的手勢不該觸發。
+        ``hand`` 是 both／None（雙手手勢、不知道哪隻手）一律不算忙：雙手張開停住（手勢鎖）永遠比得出來。"""
         if hand in HANDS:
             return self._busy(hand, t)
         return False
