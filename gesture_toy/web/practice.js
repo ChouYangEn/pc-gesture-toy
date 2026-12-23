@@ -28,7 +28,7 @@
     { key: 'motion.swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先解鎖，再往右揮一段。' },
     { key: 'pinch', title: '快速捏一下', icon: 'pinch', anim: 'pinch', need: 3,
       how: '拇指尖很快碰一下食指尖就放開，手不要動。這是工具列的「進入」、手勢盒的「執行」；捏住不放、捏著移動都不算。' },
-    { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1,
+    { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1, hands: 2,
       how: (g) => '兩隻手都張開、一起停住 ' + g.both_hold + ' 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
   ];
   const DIR_WORD = { up: '往上', down: '往下', left: '往左', right: '往右' };
@@ -82,6 +82,11 @@
       return { arm_hold: core.num(g.arm_hold || 0.5), arm_window: core.num(g.arm_window || 2.5), both_hold: core.num(g.both_hold || 1) };
     }
     function camOff() { return !core.camOn(); }
+    // [camera] num_hands = 1（P13）：鏡頭只看一隻手，雙手手勢比不出來——說出來，不要讓人對著鏡頭比半天
+    function oneHandOnly(hands) { return (hands || 1) > 1 && ((S.config || {}).camera || {}).num_hands === 1; }
+    function oneHandNote() {
+      return el('p', 'pr-note tone-high', '鏡頭設成只看一隻手（[camera] num_hands = 1）：雙手手勢比不出來，用「模擬一次」看流程就好。');
+    }
     function camNote(text) {
       const n = el('div', 'pr-cam');
       n.innerHTML = ICON('camera');
@@ -191,6 +196,7 @@
         top.append(hint, head);
         const text = typeof s.how === 'function' ? s.how(timing()) : s.how;
         card.append(top, el('p', 'pr-how', text));
+        if (oneHandOnly(s.hands)) card.append(oneHandNote());
         const dir = swipeDir(s.key);
         if (dir) card.append(swipeDemo(dir), meterBox(dir), levelLine());
         card.append(tipBox());
@@ -273,6 +279,7 @@
       card.append(top, el('p', 'pr-how', g.how));
       if (viaFingers && g.category !== 'fingers') card.append(el('p', 'pr-note', '這個組合就是原本的「' + g.name + '」' + (g.clutch ? '：要先張開手掌停住解鎖，再滑。' : '：大拇指要收起來。')));
       if (g.gate && !g.clutch) card.append(el('p', 'pr-note', '先比「' + gname(g.gate) + '」，再做這個動作。'));
+      if (oneHandOnly(g.hands)) card.append(oneHandNote());
       if (!g.fires) card.append(el('p', 'pr-note', '連續的手勢：沒有「觸發」的那一下，看下面的數值（拖曳、縮放比例）在動就對了。'));
       if (g.risk !== 'low' && g.risk_note) card.append(el('p', 'pr-note tone-' + g.risk, '誤觸風險' + g.risk_label + '：' + g.risk_note));
       if (n >= FREE_NEED) card.append(el('p', 'pr-note tone-ok', '做到了 ' + n + ' 次 ✓ 想綁一個動作：設定 → 手勢 →「' + g.name + '」。'));

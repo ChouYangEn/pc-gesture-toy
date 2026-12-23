@@ -1,5 +1,6 @@
 """效能：Python 管線的預算、門檻照秒數算（15／30 fps、時間戳抖動）、只處理最新的一格、沒手時省一點、
 給網頁的快照節流、效能報告與 ``--perf``、叫出來時先擺視窗再搶焦點。
+v0.4.0（P13）：閒置降速之後第一隻手出現，武裝照樣 0.5 秒；``[camera] num_hands`` 接到 MediaPipe；太暗、太慢的提示。
 
 不碰真的鏡頭：鏡頭執行緒用假的 cv2／mediapipe（只有這幾個函式），推論的時間用 sleep 模擬。
 預算故意給得很寬（CI 的 Windows 機器慢、又跟別的工作搶 CPU）：守的是「沒有變成十倍慢」，真的數字看
@@ -24,11 +25,14 @@ import pytest
 from gesture_toy import config as configmod
 from gesture_toy import perf as perfmod
 from gesture_toy.gestures import swipelab
-from gesture_toy.gestures.capture import FrameSlot, Pace, Pacer, Processor
+from gesture_toy.gestures import capture
+from gesture_toy.gestures import link
+from gesture_toy.gestures.capture import FrameSlot, Hints, LightRules, Pace, Pacer, Processor
 from gesture_toy.gestures.detector import DetectorConfig
 from gesture_toy.gestures.hands import HandTracker
+from gesture_toy.gestures.library import GestureEngine
 from gesture_toy.gestures.strokes import ema_weight
-from gesture_toy.gestures.synthetic import demo_loop, frames2
+from gesture_toy.gestures.synthetic import demo_loop, frames2, hand as synth_hand
 from gesture_toy.perf import PerfMonitor, summarize
 from gesture_toy.runtime import Runtime
 
@@ -256,6 +260,104 @@ def test_idle_without_hands_then_back_to_every_frame_when_a_hand_appears():
         proc.join(1)
 
 
+def test_idle_pacing_does_not_slow_down_the_first_arming():
+    """計畫 6.4／P13：沒看到手時降到 15 fps 省電，但**不能讓叫出來的第一下變慢**——手伸進來到武裝好，
+    照樣是停住 0.5 秒（＋最多一格 idle 的間隔）。真的推論執行緒、真的手勢庫，鏡頭 30 fps。"""
+    det = DetectorConfig.preset("easy")
+    arm = det.arm_hold
+    slot = FrameSlot()
+    tracker = HandTracker(det)
+    engine = GestureEngine(link.engine_config(det), enabled={"motion.swipe_up"})
+    pace = Pace(idle_after=0.2, idle_fps=15.0)
+    hand_from: dict = {}
+    armed: list[float] = []
+
+    def process(frame, t):
+        hands = [synth_hand(0.5, 0.5, 0.2, pose="open", handedness="right")] if "t" in hand_from and t >= hand_from["t"] else []
+        tracker.update(t, hands)
+        for e in engine.update(link.to_frame(t, tracker.last)):
+            if e.name == "clutch" and e.phase == "hold" and not armed:
+                armed.append(t)
+        return len(hands)
+
+    proc = Processor(slot, process, pacer=Pacer(pace))
+    proc.start()
+    stop = threading.Event()
+
+    def camera():
+        i = 0
+        while not stop.is_set():
+            t = time.monotonic()
+            slot.put(FakeFrame(i, t), t)
+            i += 1
+            time.sleep(1 / 30)
+
+    cam = threading.Thread(target=camera, daemon=True)
+    cam.start()
+    try:
+        assert wait_for(lambda: proc.mode == "idle", 2.0)
+        time.sleep(0.3)  # 確定已經在 15 fps 跑了一陣子
+        hand_from["t"] = time.monotonic()  # 手伸進來（之後拍到的每一格都有手）
+        assert wait_for(lambda: bool(armed), 3.0)
+    finally:
+        stop.set()
+        cam.join(1)
+        proc.stop()
+        proc.join(1)
+    took = armed[0] - hand_from["t"]
+    # 停住 arm_hold 秒才武裝（規則本來就要等的）；降速最多多一格 idle 的間隔（1/15 秒）＋一格 30 fps＋排程的餘裕
+    # （開發機量到 0.50～0.56 秒；Windows 的計時器一格 15.6 ms）。一直停在每秒 3 格的話量到 0.67～1.0 秒
+    assert arm - 0.05 <= took <= arm + 1 / pace.idle_fps + 1 / 30 + 0.07, took
+
+
+# ---------------------------------------------------------------- 光線與速度的提示（capture.Hints，計畫 4.7）
+
+def test_brightness_samples_a_few_pixels_and_keeps_only_a_number():
+    np = pytest.importorskip("numpy")
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    frame[:, 640:] = 200
+    assert capture.brightness(frame) == pytest.approx(100, abs=3)
+    assert capture.brightness(FakeFrame(0, 0.0)) is None  # 假畫面（沒有像素）：不說
+    assert capture.brightness(None) is None
+
+
+def test_hints_say_too_dark_after_a_while_once_per_ten_minutes_and_dark_wins_over_slow():
+    r = LightRules(hold=3.0, clear=3.0, repeat=600.0)
+    h = Hints(r)
+    for t in range(0, 3):
+        h.level(float(t), 20.0)
+    assert h.text() == ""  # 才 2 秒：開關燈的那一下不算
+    h.level(3.0, 20.0)
+    assert h.text() == capture.DARK_TEXT
+    h.level(4.0, 50.0)  # 在遲滯的中間：照舊
+    assert h.text() == capture.DARK_TEXT
+    for t in (5.0, 7.0, 8.0):
+        h.level(t, 120.0)
+    assert h.text() == ""  # 亮了 3 秒：收起來
+    for t in (10.0, 20.0, 30.0):
+        h.level(t, 20.0)
+    assert h.text() == ""  # 10 分鐘內同一句不再說
+    for t in (603.0, 606.0):
+        h.level(t, 20.0)
+    assert h.text() == capture.DARK_TEXT
+
+    s = Hints(r)
+    t = 0.0
+    for _ in range(5 * 12):  # 12 fps、5 秒
+        s.frame(t)
+        t += 1 / 12
+    assert s.text() == capture.slow_text(12) and "12 格／秒" in s.text()
+    s.level(t, 10.0)
+    s.level(t + 3.0, 10.0)
+    assert s.text() == capture.DARK_TEXT  # 暗通常就是慢的原因：說暗
+    quiet = Hints(r, slow=False)  # 打開的時候已經說過這支鏡頭慢：不再說一次
+    t = 0.0
+    for _ in range(5 * 12):
+        quiet.frame(t)
+        t += 1 / 12
+    assert quiet.text() == "" and quiet.fps == pytest.approx(12, abs=0.5)
+
+
 # ---------------------------------------------------------------- 鏡頭執行緒（假的 cv2／mediapipe）
 
 class _FakeCap:
@@ -324,10 +426,11 @@ def _fake_camera_modules(detect_ms: float = 25.0, fail_after: int | None = None)
         def close(self):
             calls.append((-1, -1, time.monotonic()))
 
-    created: dict = {}
+    created: dict = {"n": 0}
 
     def create(options):
         created["options"] = options
+        created["n"] += 1
         return Landmarker()
 
     vision = types.SimpleNamespace(
@@ -368,20 +471,24 @@ def fake_camera(monkeypatch, tmp_path):
     model.parent.mkdir()
     model.write_bytes(b"fake")
 
-    def start(**kw):
+    def start(settings: dict | None = None, worker: dict | None = None, **kw):
         mods, calls, created = _fake_camera_modules(**kw)
         for name, mod in mods.items():
             monkeypatch.setitem(sys.modules, name, mod)
         from gesture_toy.gestures import camera
 
-        settings = replace(configmod.CameraSettings(), model_path=str(model))
+        cam = replace(configmod.CameraSettings(), model_path=str(model), **(settings or {}))
         sink = _Sink()
         perf = PerfMonitor()
-        w = camera.CameraWorker(settings, tmp_path, sink, perf=perf)
+        w = camera.CameraWorker(cam, tmp_path, sink, perf=perf, **(worker or {}))
         w.start()
         return w, sink, perf, calls, created
 
     return start
+
+
+def s_cam(perf: PerfMonitor) -> dict:
+    return perf.snapshot()["camera"]
 
 
 def test_camera_worker_reads_and_infers_on_separate_threads(fake_camera):
@@ -398,6 +505,8 @@ def test_camera_worker_reads_and_infers_on_separate_threads(fake_camera):
     # 模型讀成 bytes 給 MediaPipe、不給路徑：原生程式在 Windows 上開不了有中文的路徑（camera.base_options）
     assert created["options"]["base_options"].model_asset_buffer == b"fake"
     assert created["options"]["base_options"].model_asset_path is None
+    assert created["options"]["num_hands"] == 2                       # 預設兩隻手（[camera] num_hands）
+    assert s_cam(perf)["hands"] == 2
     frames = [c for c in calls if c[0] >= 0]
     stamps = [ts for _, ts, _ in frames]
     assert stamps == sorted(set(stamps))                              # VIDEO 模式的時間戳嚴格遞增
@@ -420,13 +529,45 @@ def test_camera_worker_reads_and_infers_on_separate_threads(fake_camera):
     assert ("off", "") in sink.status
 
 
-def test_inference_errors_reach_the_ui(fake_camera):
-    w, sink, perf, calls, created = fake_camera(detect_ms=1.0, fail_after=3)
-    assert wait_for(lambda: any(s == "error" for s, _ in sink.status), 5.0)
-    w.join(3)
+def test_inference_errors_reach_the_ui_in_plain_words(fake_camera, caplog):
+    """推論（MediaPipe）丟例外：畫面上是一句人話（例外本身只進 log）。``retry = false``：停下來（0.3.0 的樣子）。"""
+    with caplog.at_level("WARNING", logger="gesture_toy.gestures.camera"):
+        w, sink, perf, calls, created = fake_camera(detect_ms=1.0, fail_after=3, settings={"retry": False},
+                                                    worker={"retry_delays": ()})
+        assert wait_for(lambda: any(s == "error" for s, _ in sink.status), 5.0)
+        w.join(3)
     assert not w.is_alive()
-    assert any("推論壞掉了" in m for s, m in sink.status if s == "error")
+    msg = [m for s, m in sink.status if s == "error"][-1]
+    assert "手部偵測出了意料之外的錯" in msg and "推論壞掉了" not in msg
+    assert "推論壞掉了" in caplog.text
     assert _FakeCap.instances[-1].released_at is not None
+
+
+def test_inference_errors_with_retry_turn_off_and_rebuild_mediapipe(fake_camera):
+    """``retry = true``（預設）：關＋原因、之後安靜地再試；壞過的 MediaPipe 不再用，下一次重新建一個。"""
+    w, sink, perf, calls, created = fake_camera(detect_ms=1.0, fail_after=3, worker={"retry_delays": (0.01,),
+                                                                                       "quiet_retry": 0.05})
+    try:
+        assert wait_for(lambda: sink.status and sink.status[-1][0] == "off" and sink.status[-1][1], 5.0)
+        assert "手部偵測出了意料之外的錯" in sink.status[-1][1]
+        assert wait_for(lambda: created["n"] >= 3, 5.0)  # 一開始一個、很快重試一個、安靜重試又一個
+        assert w.is_alive()
+    finally:
+        w.stop()
+        w.join(3)
+    assert not w.is_alive() and sink.status[-1] == ("off", "")
+
+
+def test_num_hands_one_goes_to_mediapipe(fake_camera):
+    """``[camera] num_hands = 1``：MediaPipe 只找一隻手（比較省），報告看得到。"""
+    w, sink, perf, calls, created = fake_camera(detect_ms=1.0, settings={"num_hands": 1})
+    try:
+        assert wait_for(lambda: len(sink.frames) >= 3, 5.0)
+    finally:
+        w.stop()
+        w.join(3)
+    assert created["options"]["num_hands"] == 1 and s_cam(perf)["hands"] == 1
+    assert "最多 1 隻手" in perfmod.report_text(perf.snapshot())
 
 
 # ---------------------------------------------------------------- 報告、端點、--perf
@@ -518,11 +659,13 @@ def test_report_explains_a_dim_room_and_a_busy_cpu():
          "reasons": {"miss:too_slow": 2}}
     text = perfmod.report_text(s)
     assert "只送來 15 fps（要 30）" in text and "光線暗" in text
-    assert "推論跟不上鏡頭" in text
+    assert "推論跟不上鏡頭" in text and "num_hands = 1" in text  # 比較慢的電腦：只找一隻手
     assert "滑太慢（miss:too_slow）×2" in text
     ok = perfmod.report_text({"fps": {"requested": 30, "captured": 29.9, "processed": 29.5}, "frames": {"captured": 300},
                               "mode": "active"})
     assert "提示" not in ok
+    one = perfmod.report_text({**s, "camera": {"hands": 1}})
+    assert "推論跟不上鏡頭" in one and "num_hands = 1" not in one  # 已經只找一隻手了：不再建議
 
 
 def test_mediapipe_threads_and_older_mediapipe_without_the_option(tmp_path):

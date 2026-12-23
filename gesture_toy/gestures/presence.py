@@ -80,9 +80,9 @@ LOW_SCORE = 0.6       # 模型的可信度低於這個＝看不清楚
 FLIP_WINDOW = 1.0     # 這麼久之內左右手說反 FLIP_COUNT 次＝看不清楚
 FLIP_COUNT = 2
 REACH_SPEED = 4.0     # 手掌／秒：快過這個、抓握的手型、往外或往下＝伸手拿東西
-FAR_HAND = 0.6        # 比最近 FAR_WINDOW 秒最大的手小這麼多倍＝遠的手（後面的人）
-FAR_WINDOW = 30.0
-FAR_FORGET = 10.0     # 這麼久都沒有認定是你的手：「最大的手」忘掉（你換了姿勢回來，不會被當成後面的人）
+FAR_HAND = 0.6        # 比你的手（現在、或 FAR_RECENT 秒內看到的）小這麼多倍＝遠的手（後面的人）
+FAR_RECENT = 1.5      # 你的手離開多久之內還拿它比（擁有者離開 0.5 秒＋新的手對位 0.4 秒都在裡面）；更久＝重新認
+                      # （計畫寫 30 秒；量過：每個人的手掌大小差到 2 倍、往後靠也會變小，30 秒會把你自己當成後面的人）
 MEDIAN_WINDOW = 10.0  # 「這隻手平常的大小」用這一次進畫面最近多久算（姿勢慢慢變會跟上，突然變大變小才算）
 STAT_EVERY = 0.2      # 手掌大小多久記一筆
 STAT_MIN = 10         # 至少幾筆才拿平常的大小來比
@@ -207,6 +207,7 @@ class _Track:
     clutched: bool = False            # 握拳離開了
     keyboard: bool = False            # 在鍵盤帶以下
     far: bool = False                 # 遠的手（後面的人）
+    far_ref: float | None = None      # 這隻手進畫面的時候，你的手（FAR_RECENT 秒內）最大多大
     accepted: bool = False            # 這一次進畫面已經認定是你的手（之後變小也不算遠的手：往後靠）
     occupied: str = ""                # 手在忙（OCCUPIED 之一；有遲滯）
     clear_since: float | None = None  # 原因都不成立從什麼時候開始（滿 OCCUPIED_CLEAR 才解除）
@@ -249,8 +250,7 @@ class Presence:
         self.yielded = False
         self._quiet_since: float | None = None
         self._stats: deque[tuple[float, float]] = deque()  # (t, 手掌)：認定是你的、在畫面裡、不在忙的手
-        self._stat_t = -math.inf
-        self.ref: float | None = None      # 最近 FAR_WINDOW 秒最大的手（遠的手跟它比）
+        self.ref: float | None = None      # 最近 FAR_RECENT 秒你的手最大多大（遠的手跟它比）
         self.drop_arming: list[str] = []   # 這一格要丟掉準備（武裝）的手：準備好了才走掉、開始在忙
         self.t = 0.0
 
@@ -311,8 +311,10 @@ class Presence:
                        and (tr.clutched or t - tr.fist_since >= FIST_HOLD))
         line = self.cfg.keyboard_line
         tr.keyboard = line is not None and tr.norm[1] > line
-        if tr.phase == "away" or not tr.accepted:
-            tr.far = bool(self.cfg.ignore_far_hands and self.ref and palm < FAR_HAND * self.ref)
+        if tr.phase == "away":
+            tr.far_ref = self.ref  # 進畫面那一刻你的手多大（之後不變：你的手走了，它還是那隻小手）
+        if not tr.accepted:
+            tr.far = bool(self.cfg.ignore_far_hands and tr.far_ref and palm < FAR_HAND * tr.far_ref)
         # ---- 狀態
         if tr.phase == "away":
             self._enter(t, tr, pinching)
@@ -421,13 +423,13 @@ class Presence:
             return "jump"
         if tr.speed > REACH_SPEED and curled >= 3 and tr.name not in ctx.pinching and tr.name not in ctx.armed:
             vx, vy = tr.vel
-            if vx * (x - 0.5) + vy * (y - 0.5) > 0 or vy > 0:  # 往畫面外面或往下（伸手拿杯子、手機）
-                return "reach"
+            if vy > abs(vx) * 0.5 or (vx * (x - 0.5) > 0 and abs(vx) > abs(vy)):
+                return "reach"  # 往下（伸向桌上的杯子、手機）或往旁邊出去；往上是把手舉進畫面，不算
         return ""
 
     def _stat(self, t: float) -> None:
-        """手掌大小：每一隻手這一次進畫面的中位數（大小不對、碰臉跟它比），與最近 FAR_WINDOW 秒最大的手（遠的手跟它比）。
-        只記認定是你的、在畫面裡、不在忙的手，每 STAT_EVERY 秒一筆。"""
+        """手掌大小：每一隻手這一次進畫面的中位數（大小不對、碰臉跟它比），與最近 FAR_RECENT 秒你的手最大多大（遠的手跟它比）。
+        只記認定是你的、在畫面裡、不在忙的手。"""
         good = [tr for tr in self.tracks.values()
                 if tr.phase == "present" and tr.accepted and not tr.occupied and not tr.blocked]
         for tr in good:
@@ -438,16 +440,11 @@ class Presence:
                     tr.palms.popleft()
                 vals = sorted(p for _, p in tr.palms)
                 tr.median = vals[len(vals) // 2] if len(vals) >= STAT_MIN else None
-        if self._stats and t - self._stats[-1][0] > FAR_FORGET:
-            self._stats.clear()  # 很久沒看到你的手了：重新認
-            self.ref = None
-        if not good or t - self._stat_t < STAT_EVERY:
-            return
-        self._stat_t = t
-        self._stats.append((t, max(tr.palm for tr in good)))
-        while self._stats and t - self._stats[0][0] > FAR_WINDOW:
+        if good:
+            self._stats.append((t, max(tr.palm for tr in good)))
+        while self._stats and t - self._stats[0][0] > FAR_RECENT:
             self._stats.popleft()
-        self.ref = max(p for _, p in self._stats)
+        self.ref = max((p for _, p in self._stats), default=None)
 
     def _yield(self, t: float, ctx: Ctx) -> None:
         """讓位：你自己動了滑鼠＝空中滑鼠先讓開（放開按著的鍵）；實體滑鼠停 YIELD_QUIET 秒、手再穩 SETTLE 秒才接回。"""
@@ -619,7 +616,7 @@ class Presence:
         雙手手勢（``hand`` 是 None）一律不擋：雙手張開停住（停一切）永遠比得出來。
         「快速伸手」不擋一下的手勢（滑動要先準備好，伸手時手勢庫本來就不會觸發；只擋游標與捏）。
         遠的手：一下的手勢只在**同時**有一隻認定是你的、比它大很多的手時擋（兩人入鏡）；接手（游標、用手選）照最近
-        FAR_WINDOW 秒最大的手擋（擁有者離開之後，後面的人接不走）。"""
+        FAR_RECENT 秒你的手擋（擁有者剛離開，後面的人接不走）。"""
         tr = self.tracks.get(hand or "")
         if tr is None or tr.phase == "away":
             return None

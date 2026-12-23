@@ -536,6 +536,8 @@ class Runtime:
     def _start_camera(self) -> dict[str, Any]:
         """呼叫的人拿著 ``_cam_lock``。還活著（開著、重試中）就不開第二個。"""
         if self._camera is not None and self._camera.is_alive():
+            # P13：在等「每 30 秒安靜地再試」的那一個（狀態是關＋原因）：按鏡頭開關＝現在就試（camera.CameraWorker.retry_now）
+            getattr(self._camera, "retry_now", lambda: False)()
             return self.camera_state
         if not self.fake_camera:
             ok, why = camera_support()
