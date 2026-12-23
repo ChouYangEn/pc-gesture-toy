@@ -250,6 +250,7 @@ def test_workflow_runs_tests_start_bat_and_the_exe_on_windows():
     assert f'python-version: "{CI_PYTHON}"' in text
     assert "claude/peaceful-heisenberg-vxnfbc" in text and "workflow_dispatch" in text
     assert 'cmd /d /c "start.bat check < nul"' in text  # stdin 接 nul：pause 不會卡住
+    assert 'GESTURE_TOY_NONINTERACTIVE: "1"' in text  # start.bat 不問、不 pause
     assert "packaging/gesture_toy.spec" in text and "--selftest" in text
     assert "GestureToy-windows-x64.zip" in text and "archive: false" in text
     assert "PYTHONUTF8" not in text.split("# 刻意不設 PYTHONUTF8")[-1]  # 要讓漏寫 encoding= 的地方在 cp1252 上炸

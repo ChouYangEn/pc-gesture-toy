@@ -77,12 +77,14 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: python packaging/ci_report.py junit reports/junit.xml
 
-      # stdin 接 nul：pause 與任何提問都馬上返回，不會卡住 job
+      # 不准卡住：GESTURE_TOY_NONINTERACTIVE=1 讓 start.bat 不問、不 pause；stdin 再接 nul 當保險
       - name: start.bat check (non-interactive)
         id: startbat
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         continue-on-error: true
         timeout-minutes: 10
+        env:
+          GESTURE_TOY_NONINTERACTIVE: "1"
         run: |
           cmd /d /c "start.bat check < nul" *> reports/start-bat.txt
           $code = $LASTEXITCODE

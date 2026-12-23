@@ -165,7 +165,7 @@ dist/GestureToy/GestureToy --selftest selftest.txt
 |---|---|
 | Install packages | repo 根的每一個 `requirements*.txt`（本體、鏡頭、測試，以及之後新增的）＋ `packaging/requirements-build.txt` |
 | Tests | 整套 pytest，**在真的 Windows 上**：Win32 結構與 SendInput 的程式路徑、UTF-8／系統編碼、.bat 的檢查 |
-| start.bat check | `cmd /d /c "start.bat check < nul"`：stdin 接 nul，`pause` 與任何提問都馬上返回；會在 runner 上建 `.venv` |
+| start.bat check | `GESTURE_TOY_NONINTERACTIVE=1` ＋ `cmd /d /c "start.bat check < nul"`：不問、不 pause（stdin 接 nul 再保險一次）；會在 runner 上建 `.venv` |
 | Build | PyInstaller one-folder、視窗程式（log 在 `reports/pyinstaller.txt`） |
 | Selftest | `GestureToy.exe --selftest`，180 秒內要結束碼 0；`APPDATA`／`LOCALAPPDATA` 指到暫存資料夾，建完記下 exe 資料夾的檔案清單，跑完**多一個檔都算失敗**（＝寫在 exe 旁邊） |
 | Live start | 照使用者的方式起一次（`--no-browser --port 8799`），等首頁出來再關掉；一樣檢查 exe 旁邊沒有多出檔案，並列出它寫到 `%APPDATA%`／`%LOCALAPPDATA%` 的檔（annotation「user data」） |
