@@ -119,7 +119,7 @@ class Dispatcher:
                 # 從選單按的：先把選單收起來、等它真的不見、把焦點還給你原本的視窗，快捷鍵才會送到那裡
                 self.ui.ui_hide(source)
                 time.sleep(self.hide_delay)
-                kitsend.hand_back(self.ui, self.platform)
+                kitsend.hand_back(self.ui, self.platform, keys=a.keys)
             self.platform.send_hotkey(list(a.keys))
             shown = " + ".join(keymod.display(k) for k in a.keys)
             return self._result(a, source, True, f"已送出 {shown}" + kitsend.note(self.platform, a.keys))

@@ -481,13 +481,19 @@ def test_keys_are_not_sent_to_gesturetoy_itself_when_focus_cannot_go_back(rt):
     res = r.run_action("kit.windows.close", "gesture")  # 手勢：不經過啟動器，照送
     assert res.ok
     plat.calls.clear()
-    res = r.run_action("kit.windows.show_desktop", "ui")  # 叫出之前的視窗不知道 → 還不回去
+    res = r.run_action("kit.windows.snap_left", "ui")     # 叫出之前的視窗不知道 → 還不回去：Win+← 會搬到啟動器自己
     assert res.skipped and "GestureToy 自己" in res.message and hotkeys(plat) == []
+    showing(r)
+    plat.window_visible = True
+    assert r.run_action("kit.windows.show_desktop", "ui").ok  # 顯示桌面不管最前面是誰（殼層的鍵）：照送
+    assert hotkeys(plat) == [("win", "d")]
     plat.foreground = Foreground("notepad.exe", "")
     r.ui_show(source="hotkey")
     showing(r)
     plat.window_visible = True
-    assert r.run_action("kit.windows.show_desktop", "ui").ok  # 還得回去：送
+    assert r.run_action("kit.windows.snap_left", "ui").ok    # 還得回去：送
+    assert kitsend.needs_target(["alt", "f4"]) and kitsend.needs_target(["ctrl", "v"])
+    assert not kitsend.needs_target(["win", "shift", "s"]) and not kitsend.needs_target(["printscreen"])
 
 
 def test_a_side_button_from_the_launcher_hides_it_first(rt):

@@ -5,7 +5,7 @@
 
 | 什麼 | 函式 | 為什麼 |
 |---|---|---|
-| 讓開、還焦點 | :func:`hand_back` | 從啟動器按、要送給別的視窗的鍵：P5 先叫收起，可是外殼「沉下去」要 0.28 秒才縮成一條，而且縮成一條的視窗**還拿著焦點**——不管的話 F5 會重新載入啟動器自己、Alt+F4 會關掉它、截圖會拍到它。這裡等它真的不見、把焦點還給叫出之前的那個視窗（``system.give_back_focus``）才送；還不回去、GestureToy 還在最前面＝**沒送出** |
+| 讓開、還焦點 | :func:`hand_back` | 從啟動器按、要送給別的視窗的鍵：P5 先叫收起，可是外殼「沉下去」要 0.28 秒才縮成一條，而且縮成一條的視窗**還拿著焦點**——不管的話 F5 會重新載入啟動器自己、Alt+F4 會關掉它、截圖會拍到它。這裡等它真的不見、把焦點還給叫出之前的那個視窗（``system.give_back_focus``）才送；還不回去、GestureToy 還在最前面、而且是對最前面那個視窗做的鍵＝**沒送出**（顯示桌面、截一塊這種殼層的鍵照送，:data:`ANYWHERE`） |
 | 鍵送給誰 | :func:`target` | 「最前面是不是瀏覽器」（``kits.KitsExt``）跟「焦點還給誰」是同一個視窗：現在最前面的（不是 GestureToy 自己的）；GestureToy 在最前面＝叫出之前的那一個（P3 的 ``system``） |
 | 滑鼠側鍵 | :func:`click` | 內建的 ``mouse.back``／``mouse.forward``（``config.MOUSE_ACTIONS``）：送到**游標底下**的視窗（研究 #8：不用焦點、檔案總管也認）；游標底下是系統管理員的視窗＝沒送出 |
 | 只有一個桌面 | :func:`note` | 切虛擬桌面的鍵照送（讀到的桌面數不一定準，按了也沒壞處），結果多一句「只有一個桌面…」（``platform.desktop_count``；讀不到就不說） |
@@ -31,6 +31,12 @@ GONE_STEP = 0.02
 SETTLE = 0.05      # 不見之後再等一下：畫面重畫完（截圖不能拍到殘影）
 SIDE = {"x1": "上一頁", "x2": "下一頁"}   # mouse.* 的 op（platform/mouse.py 的側鍵）→ 給人看的
 DESKTOP_KEYS = (frozenset({"ctrl", "win", "left"}), frozenset({"ctrl", "win", "right"}))   # 切虛擬桌面
+# 不管最前面是哪個視窗都一樣的鍵（Windows 的殼層自己處理）：焦點還不回去也照送——不然剛打開 GestureToy、
+# 還不知道「原本的視窗」是哪一個時，顯示桌面、截一塊也會沒送出。其他的（Win+←、Alt+F4、Ctrl+…、F5）是對最前面那個視窗做的
+ANYWHERE = frozenset(frozenset(k) for k in (
+    ("win", "d"), ("win", "tab"), ("ctrl", "win", "left"), ("ctrl", "win", "right"), ("ctrl", "win", "d"),
+    ("ctrl", "win", "f4"), ("win", "shift", "s"), ("printscreen",), ("win", "printscreen"), ("win", "g"),
+))
 
 ONE_DESKTOP = "只有一個桌面：「所有視窗」（Win+Tab）上面可以新增"
 NOT_BACK = "沒辦法把焦點還給你原本的視窗，沒有送出（不然鍵會送到 GestureToy 自己）"
@@ -79,13 +85,21 @@ def _ours_in_front(platform: Any) -> bool:
         return False
 
 
-def hand_back(ui: Any, platform: Any, *, keys: bool = True, sleep: Callable[[float], None] = time.sleep,
-              clock: Callable[[], float] = time.monotonic) -> bool:
+def needs_target(keys: Sequence[str]) -> bool:
+    """這組鍵是對「最前面那個視窗」做的嗎（不在 :data:`ANYWHERE` 裡的都是；不認得的鍵當作是）。"""
+    try:
+        return frozenset(keymod.canonical(k) for k in keys) not in ANYWHERE
+    except KeyError:
+        return True
+
+
+def hand_back(ui: Any, platform: Any, *, keys: Sequence[str] | None = None,
+              sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic) -> bool:
     """從啟動器按、已經叫了收起之後、送之前：**等啟動器真的不見**（最多 :data:`GONE_WAIT` 秒，截圖不能拍到它），
     **把焦點還給叫出之前的那個視窗**。回傳焦點有沒有還回去。
 
-    ``keys``＝要送的是鍵盤：焦點還不回去、GestureToy 還在最前面 → 丟 ``actions.NotSent``（沒送出，不送給自己）。
-    滑鼠側鍵（``keys=False``）看的是游標底下，不看焦點。"""
+    ``keys``＝要送的鍵：焦點還不回去、GestureToy 還在最前面、而且這組鍵是對最前面那個視窗做的（:func:`needs_target`）
+    → 丟 ``actions.NotSent``（沒送出，不送給自己）。``None``＝滑鼠側鍵：看的是游標底下，不看焦點。"""
     from . import kits
 
     if kits.launcher_showing(ui):
@@ -94,7 +108,7 @@ def hand_back(ui: Any, platform: Any, *, keys: bool = True, sleep: Callable[[flo
             sleep(GONE_STEP)
         sleep(SETTLE)
     back = give_back_focus(ui)
-    if keys and not back and _ours_in_front(platform):
+    if keys is not None and not back and needs_target(keys) and _ours_in_front(platform):
         from .actions import NotSent
 
         raise NotSent(NOT_BACK)
@@ -144,7 +158,7 @@ def click(d: Any, action: Any, source: str) -> str:
     if source == "ui" and kits.launcher_showing(d.ui):
         d.ui.ui_hide(source)
         time.sleep(d.hide_delay)
-        hand_back(d.ui, d.platform, keys=False)
+        hand_back(d.ui, d.platform)
     if _elevated_under(d.platform):
         raise NotSent(ELEVATED_UNDER)
     _mouse(d).click(which)

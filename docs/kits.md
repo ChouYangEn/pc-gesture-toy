@@ -127,7 +127,7 @@ keys = ["f5"]
 送鍵的路上還有兩種（`gesture_toy/kitsend.py`，P6；`actions.Dispatcher` 叫它）：
 
 4. **從啟動器按、焦點還不回去**：先收起、等啟動器真的不見、把焦點還給叫出之前的視窗（`system.give_back_focus`）；還不回去而且
-   GestureToy 自己還在最前面 → 不送（不然 F5 會重新載入啟動器、Alt+F4 會關掉它）。
+   GestureToy 自己還在最前面 → 對最前面那個視窗做的鍵不送（不然 F5 會重新載入啟動器、Alt+F4 會關掉它；顯示桌面、截一塊照送）。
 5. **滑鼠側鍵、游標底下是系統管理員的視窗**（`mouse.*`）：Windows 會默默丟掉，不假裝成功。
 
 別的地方要說「這次不送」：執行**之前**就知道 → 自己那一包的 `before_action` 回一句話；執行**途中**才知道 → 丟
@@ -318,7 +318,8 @@ keys = ["f5"]
 1. P5 先叫收起（`Dispatcher._hide_first`）；
 2. **等它真的不見**（`kits.launcher_showing` 變成否，最多再等 0.6 秒，不見之後再 0.05 秒讓畫面重畫）——截圖不會拍到它；
 3. **把焦點還給叫出之前在最前面的那個視窗**（P3 的 `system.give_back_focus`）——Alt+F4 關的是你的視窗、Win+← 搬的是你的視窗；
-4. 還不回去（不知道是哪一個、它不在了）而且 GestureToy 自己還在最前面 → **沒送出**（不送給自己）；
+4. 還不回去（不知道是哪一個、它不在了）而且 GestureToy 自己還在最前面 → 對最前面那個視窗做的鍵（Win+←、Alt+F4、Ctrl+…、F5）**沒送出**
+   （不送給自己）；顯示桌面、所有視窗、換桌面、截一塊、PrtScn 這種 Windows 殼層自己處理的鍵照送（`kitsend.ANYWHERE`）；
 5. 送。
 
 「最前面是不是瀏覽器」看的也是同一個視窗（`kitsend.target`：現在最前面的、不是 GestureToy 自己的；GestureToy 在最前面＝叫出之前的那一個）。
