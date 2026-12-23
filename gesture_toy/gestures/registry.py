@@ -1,6 +1,6 @@
 """手勢名稱的登記處：可以綁動作的手勢**只在這裡**決定。
 
-- **正式名稱＝手勢庫目錄的 id**（``gestures/library/catalog.py``）：30 個內建手勢（``pose.*``、``motion.*``、``two.*``）
+- **正式名稱＝手勢庫目錄的 id**（``gestures/library/catalog.py``）：70 個內建手勢（``pose.*``、``motion.*``、``fingers.*``、``two.*``）
   ＋使用者自己錄的 ``custom.<id>``。設定檔的 ``[gestures.bindings]`` 驗證、設定畫面的綁定清單（``GET /api/gestures``）、
   模擬按鈕、鏡頭觸發的事件都用正式名稱。
 - **舊名字繼續能用**（:data:`ALIASES`）：第一版只有一隻手的滑動與雙手張開，寫成 ``swipe_up``、``both_palms``。

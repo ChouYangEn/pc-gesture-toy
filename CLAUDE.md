@@ -54,7 +54,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
   動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
 - 一個概念一個地方：
-  **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：30 個內建＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
+  **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：70 個內建（含手指組合 `fingers.*`，`finger_swipes.py`）＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
   鏡頭的手怎麼接進去、引擎的參數、評估哪些（有綁的；練習場全部）只在 `gestures/link.py`；
   `gestures/detector.py`（一隻手的武裝動畫、沒滑成的原因）與 `gestures/hands.py`（兩隻手、捏、指標）只給畫面用，**不執行動作**
   （一個動作只會觸發一次：`tests/test_gesture_link.py`）；
@@ -92,7 +92,7 @@ gesture_toy/
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、hands（兩隻手、捏、指標）、camera（選配）、model、synthetic
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
-                settings.js＋practice.js、icons.js、favicon.svg
+                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
