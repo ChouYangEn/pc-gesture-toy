@@ -32,8 +32,8 @@ from typing import Any, Callable, Sequence
 from ..platform import keys as keymod
 from . import apps
 from .apps import AppSpec, KeyPlan
-from .common import (AUTO, KEY_OPS, MEDIA_KEYS, OPS, RATE_LIMITS, SKIP_OP, VALUE_OPS, MediaBackend, MediaConfig,
-                     MediaError, SessionInfo)
+from .common import (AUTO, KEY_OPS, MEDIA_KEYS, OPS, RATE_LIMITS, SKIP_OP, SOUND_OPS, SOUND_VALUE_OPS, VALUE_OPS,
+                     MediaBackend, MediaConfig, MediaError, SessionInfo)
 
 log = logging.getLogger(__name__)
 
@@ -48,17 +48,29 @@ RETURN_DELAY = 0.05   # 按完等一下再切回去
 SITE_CACHE = 2.0      # 「Chrome 有沒有開著 YouTube」記幾秒（只影響名字）
 AUTO_NAME = "自動（正在播的）"
 INDICATORS = ("playing", "paused", "none")
+
+
+class MediaMenus(list):
+    """:func:`media_orbs` 的結果：媒體球的 id（就是一個 list），順便帶這一份設定裡跟卡片有關、但不在 ``[media]`` 的選項——
+    ``thumbnail``（``[kits.media] thumbnail``，預設 True）。runtime 每次算狀態時用整份設定叫 :func:`media_orbs`
+    （它只在這裡把整份設定交給媒體控制），所以這個選項跟著設定檔即時生效、不用另外接線。"""
+
+    thumbnail: bool = True
 # 算「媒體球」的時候，這些媒體鍵的快捷鍵也算媒體動作（預設的「媒體」球裡是這種）
 MEDIA_KEY_NAMES = frozenset({"playpause", "nexttrack", "prevtrack", "mediastop"})
 
 
 @dataclass
 class MediaResult:
+    """一個媒體（或聲音）動作的結果。``skipped``＝**沒送出**（契約 4.3：播放器不支援、沒有在播的、找不到視窗、
+    讀不到麥克風…——故意不送、說為什麼，不是錯誤；一定跟 ``ok=False`` 一起）。"""
+
     ok: bool
     op: str
     message: str
-    via: str = "none"   # smtc｜keys｜media_key｜none
+    via: str = "none"   # smtc｜keys｜media_key｜uia｜audio｜none
     target: str = ""
+    skipped: bool = False
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -108,18 +120,22 @@ def sniff_image(data: bytes) -> str | None:
 
 
 def is_media_action(a) -> bool:
-    """一個動作是不是「媒體的」：內建的 media.*，或送媒體鍵的快捷鍵。"""
+    """一個動作是不是「媒體的」：內建的 media.*，或送媒體鍵的快捷鍵。聲音（``sound.*``：音量、麥克風）不算——
+    只放了聲音的選單不是媒體球（不會有「正在播放」的記號）。"""
     if a is None:
         return False
     if a.type == "media":
-        return True
+        return a.op not in SOUND_OPS
     return a.type == "hotkey" and any(k in MEDIA_KEY_NAMES for k in a.keys)
 
 
-def media_orbs(cfg) -> list[str]:
+def media_orbs(cfg) -> MediaMenus:
     """右邊那一排裡哪些球是「媒體球」：選項裡（含下一層）有媒體動作的選單。不認 id，只看裡面放什麼，
-    所以自己做的媒體球、改了名字的「媒體」都算。"""
-    out = []
+    所以自己做的媒體球、改了名字的「媒體」、內建工具組的 ``kit.media`` 都算。另外帶 ``[kits.media] thumbnail``（:class:`MediaMenus`）。"""
+    out = MediaMenus()
+    kits = getattr(cfg, "kits", None)
+    if kits is not None and hasattr(kits, "option"):
+        out.thumbnail = bool(kits.option("media", "thumbnail", True))
     for aid in cfg.launcher:
         a = cfg.actions.get(aid)
         if a is None or a.type != "menu":
@@ -165,10 +181,12 @@ class MediaController:
         self._last_playing: dict[str, float] = {}  # app id → 最後一次看到它在播的時間
         self._last: list[SessionInfo] = []
         self._error = ""
+        self._failed = False                       # 上一次問 Windows 失敗（逾時…）：_error 是錯誤，不是「做不到」
         self._site: dict[str, tuple[float, bool]] = {}
         self._timer: threading.Timer | None = None
         self._closed = False
         self.skip = None  # media/skip.SkipPresser：按 YouTube 自己的「略過」（make() 接上）
+        self.sound = None  # media/sound.SoundControl：系統音量、喇叭與麥克風靜音（make() 接上；sound.* 內建動作）
         backend.set_listener(self._on_change)
 
     # ---------------------------------------------------------------- 設定
@@ -189,16 +207,16 @@ class MediaController:
     def _refresh(self) -> list[SessionInfo]:
         ok, why = self.backend.available()
         if not ok:
-            self._error = why
+            self._error, self._failed = why, False
             return []
         try:
             found = self.backend.sessions()
         except MediaError as exc:
-            self._error = str(exc)
+            self._error, self._failed = str(exc), True
             return list(self._last)  # Windows 一時沒回應：先用上一次看到的
         now = self.clock()
         with self._lock:
-            self._error = ""
+            self._error, self._failed = "", False
             self._last = found
             for s in found:
                 if s.status == "playing":
@@ -304,7 +322,7 @@ class MediaController:
         real = ids[1:]
         if not real or (len(real) == 1 and self.target_setting == AUTO):
             only = f"只有「{self.name_of(real[0])}」一個播放器，" if real else ""
-            return MediaResult(False, "target_next", f"{only}現在沒有別的播放器可以換", target=AUTO_NAME)
+            return MediaResult(False, "target_next", f"{only}現在沒有別的播放器可以換", target=AUTO_NAME, skipped=True)
         low = [i.lower() for i in ids]
         setting = self.target_setting.lower()
         i = low.index(setting) if setting in low else 0
@@ -318,12 +336,17 @@ class MediaController:
 
     # ---------------------------------------------------------------- 做
     def run(self, op: str, value: float | None = None, source: str = "ui") -> MediaResult:
+        if op in SOUND_OPS or op in SOUND_VALUE_OPS:
+            # 聲音（sound.*、卡片的音量與兩顆靜音）：不是播放器的指令，交給 media/sound.py（做完推一次新的狀態）
+            if self.sound is None:
+                return MediaResult(False, op, "這個系統沒有音量控制", "audio", skipped=True)
+            return self.sound.run(op, value)
         if op == "target_next":
             return self.cycle_target()
         if op == SKIP_OP:
             from .skip import NOTHING
 
-            result = self.skip.press() if self.skip is not None else MediaResult(False, op, NOTHING, "uia")
+            result = self.skip.press() if self.skip is not None else MediaResult(False, op, NOTHING, "uia", skipped=True)
             log.info("媒體 %s（來源 %s）：%s", op, source, result.message)
             self._schedule()
             return result
@@ -356,7 +379,9 @@ class MediaController:
             return mk
         if native is not None:
             return native
-        return MediaResult(False, op, self._why_not(op, t), target=t.name if t else "")
+        # 做不到（播放器不支援、沒有在播的、沒有註冊）＝沒送出；Windows 沒回應（用的是上一次的清單）才是錯誤
+        stale = self._failed and (t is None or t.session is None)
+        return MediaResult(False, op, self._why_not(op, t), target=t.name if t else "", skipped=not stale)
 
     def _why_not(self, op: str, t: Target | None) -> str:
         label = OP_LABEL.get(op, op)
@@ -424,8 +449,8 @@ class MediaController:
             accepted = self.backend.command(s.app_id, cmd, arg)
         except MediaError as exc:
             return MediaResult(False, op, f"{t.name}：{exc}", "smtc", t.name)
-        if not accepted:
-            return MediaResult(False, op, f"「{t.name}」沒有接受{OP_LABEL.get(op, op)}", "smtc", t.name)
+        if not accepted:  # 播放器自己說不要（例如廣告播的時候不能下一首）：沒送出，不是錯誤
+            return MediaResult(False, op, f"「{t.name}」沒有接受{OP_LABEL.get(op, op)}", "smtc", t.name, skipped=True)
         return MediaResult(True, op, f"{t.name}：{said}", "smtc", t.name)
 
     # ---- 2) 退回快捷鍵
@@ -462,11 +487,11 @@ class MediaController:
         if not presses:
             return MediaResult(True, op, f"{t.name}：已經是正常速度", "keys", t.name)
         if not self._keys_lock.acquire(blocking=False):
-            return MediaResult(False, op, "上一組快捷鍵還在送，等一下", "keys", t.name)
+            return MediaResult(False, op, "上一組快捷鍵還在送，等一下", "keys", t.name, skipped=True)
         try:
             return self._press(op, t, spec, presses, label)
-        except NotImplementedError as exc:
-            return MediaResult(False, op, f"{t.name}：{exc}", "keys", t.name)
+        except NotImplementedError as exc:  # 這個系統不能切視窗、送鍵
+            return MediaResult(False, op, f"{t.name}：{exc}", "keys", t.name, skipped=True)
         except Exception as exc:  # noqa: BLE001 — 送鍵失敗（UIPI 擋下之類）
             log.exception("媒體快捷鍵失敗")
             return MediaResult(False, op, f"{t.name}：快捷鍵送不出去（{exc}）", "keys", t.name)
@@ -477,12 +502,13 @@ class MediaController:
         w = self.windows.find(spec.exes, (spec.site,) if spec.site else ())
         if w is None:
             where = f"（{spec.site} 要是那個視窗目前的分頁）" if spec.site else ""
-            return MediaResult(False, op, f"找不到 {spec.name} 的視窗{where}，沒有送快捷鍵", "keys", t.name)
+            return MediaResult(False, op, f"找不到 {spec.name} 的視窗{where}，沒有送快捷鍵", "keys", t.name, skipped=True)
         prev = self.windows.foreground()
         switched = prev != w.handle
         if switched:
             if not self.windows.focus(w.handle):
-                return MediaResult(False, op, f"{spec.name} 叫不到前景（Windows 不讓），沒有送快捷鍵", "keys", t.name)
+                return MediaResult(False, op, f"{spec.name} 叫不到前景（Windows 不讓），沒有送快捷鍵", "keys", t.name,
+                                   skipped=True)
             self.sleep(FOCUS_SETTLE)
         sent = 0
         try:
@@ -545,10 +571,9 @@ class MediaController:
         setting = self.target_setting
         state = indicator(sessions)
         playing = next((s for s in sessions if s.status == "playing"), None)
-        try:
-            orbs = list(self.media_menus()) if self.media_menus is not None else []
-        except Exception:  # noqa: BLE001
-            orbs = []
+        orbs = self._menus()
+        if cur is not None and not orbs.thumbnail:
+            cur["thumbnail"] = None  # [kits.media] thumbnail = false：卡片只顯示程式的圖示，縮圖連讀都不讀
         return {
             "available": ok,
             "reason": why or self._error,
@@ -562,25 +587,47 @@ class MediaController:
             "choices": self.choices(sessions),
             "ops": self.ops_for(t),
             "skip": self._skip_public(sessions),
-            "indicator": {"state": state, "orbs": orbs,
+            "sound": self._sound_public(),
+            "indicator": {"state": state, "orbs": list(orbs),
                           "app": (apps.match(playing.app_id).key if playing and apps.match(playing.app_id) else ""),
                           "name": self.name_of(playing.app_id) if playing else ""},
             "settings": self.config.public(),
+            # 設定畫面「控制誰」的選項：認得的播放器（media/apps.py；實際在播的在 choices）
+            "known": [{"id": a.key, "name": a.name} for a in apps.APPS],
         }
 
+    def _menus(self) -> MediaMenus:
+        try:
+            got = self.media_menus() if self.media_menus is not None else []
+        except Exception:  # noqa: BLE001
+            got = []
+        return got if isinstance(got, MediaMenus) else MediaMenus(got)
+
+    def _sound_public(self) -> dict[str, Any]:
+        if self.sound is None:
+            return {"available": False, "volume": None, "muted": None, "mic": None, "backend": "none", "demo": False,
+                    "reason": "沒有接上"}
+        try:
+            return self.sound.state()
+        except Exception:  # noqa: BLE001 — 讀不到音量不能讓整張卡片出不來
+            log.exception("音量讀不到")
+            return {"available": False, "volume": None, "muted": None, "mic": None, "backend": "none", "demo": False,
+                    "reason": "讀不到系統的音量"}
+
     def _skip_public(self, sessions: list[SessionInfo]) -> dict[str, Any]:
-        from .skip import AUTO_NOTICE
+        from .skip import AUTO_NOTICE, SKIP_NAMES
 
         if self.skip is None:
-            return {"supported": False, "auto": False, "notice": AUTO_NOTICE, "reason": "沒有接上"}
+            return {"supported": False, "auto": False, "notice": AUTO_NOTICE, "reason": "沒有接上",
+                    "names": list(SKIP_NAMES), "default_names": list(SKIP_NAMES)}
         ok, why = self.skip.finder.available()
         return {"supported": ok and self.skip.supported(sessions), "auto": self.config.auto_press_skip,
-                "notice": AUTO_NOTICE, "reason": why}
+                "notice": AUTO_NOTICE, "reason": why, "names": list(self.skip.names), "default_names": list(SKIP_NAMES)}
 
     def thumbnail(self) -> tuple[bytes, str] | None:
         """現在控制的那個播放器的縮圖（只在記憶體裡）。種類看檔頭決定，不是認得的圖就不給。"""
         t = self._resolve(self._refresh())
-        if t is None or t.session is None or not t.session.has_thumbnail:
+        if t is None or t.session is None or not t.session.has_thumbnail or not self._menus().thumbnail:
             return None
         try:
             got = self.backend.thumbnail(t.session.app_id)
@@ -633,6 +680,8 @@ class MediaController:
             timer.cancel()
         if self.skip is not None:
             self.skip.close()
+        if self.sound is not None:
+            self.sound.close()
         self.backend.set_listener(None)
         try:
             self.backend.close()

@@ -131,7 +131,81 @@ body[data-media="playing"] .edge-strip::before { opacity: 1; animation: m-breath
 .m-skipbtn:focus-visible { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: 1px; }
 .m-note { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .m-note.is-bad { color: var(--red); }
+/* 沒送出（播放器不支援、沒有在播的、讀不到麥克風）：黃色、不是錯誤（契約 4.3） */
+.m-note.is-skip { color: var(--amber); }
+.m-gear { flex: none; margin-left: 2px; background: transparent; border-color: transparent; color: var(--muted); }
+.m-gear:hover:not(:disabled) { color: var(--text); }
+
+/* ---------------------------------------------------------------- 卡片最下面：音量、麥克風（「聲音」那一組） */
+.m-sound {
+  --snd: #fb923c;
+  display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .07);
+}
+.m-sound[hidden], .m-vol[hidden], .m-mic[hidden], .m-sound-why[hidden] { display: none; }
+.m-card.is-sound-only { --c: #fb923c; }
+.m-card.is-sound-only .m-sound { padding-top: 0; border-top: 0; }
+.m-vol { display: grid; grid-template-columns: auto minmax(0, 1fr) 38px; align-items: center; gap: 8px; }
+.m-spk { color: var(--snd); }
+.m-vol.is-muted .m-spk { color: var(--red); border-color: rgba(251, 113, 133, .45); background: rgba(251, 113, 133, .12); }
+.m-range {
+  --p: 50%;
+  -webkit-appearance: none; appearance: none; width: 100%; height: 18px; margin: 0; background: transparent; cursor: pointer;
+}
+.m-range::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(90deg, var(--snd) var(--p), rgba(255, 255, 255, .12) var(--p));
+}
+.m-range::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--snd); box-shadow: 0 1px 4px rgba(0, 0, 0, .5);
+}
+.m-range::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .12); }
+.m-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--snd); }
+.m-range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 2px solid var(--snd); }
+.m-range:focus-visible { outline: 2px solid rgba(255, 255, 255, .6); outline-offset: 2px; border-radius: 4px; }
+.m-vol.is-muted .m-range { opacity: .45; }
+.m-pct { font: 700 11px/1 var(--mono); color: var(--text); text-align: right; white-space: nowrap; }
+.m-vol.is-muted .m-pct { color: var(--red); text-decoration: line-through; }
+
+/* 麥克風：一整列的開關，一眼看得出是不是靜音（靜音＝紅、圖示劃一條） */
+.m-mic {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 10px 5px 6px; border-radius: 12px; cursor: pointer;
+  font: 600 12px/1.2 var(--font); color: var(--text); text-align: left;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1);
+  transition: background .15s, border-color .15s;
+}
+.m-mic:hover { border-color: rgba(255, 255, 255, .2); }
+.m-mic:focus-visible { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: 1px; }
+.m-mic-ico {
+  position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--green); background: rgba(52, 211, 153, .12);
+}
+.m-mic-ico .ico { width: 14px; height: 14px; }
+.m-mic-text { flex: 1; min-width: 0; }
+.m-mic-state { flex: none; font-size: 11.5px; color: var(--green); display: flex; align-items: center; gap: 5px; }
+.m-mic-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.m-mic.is-muted { background: rgba(251, 113, 133, .12); border-color: rgba(251, 113, 133, .45); }
+.m-mic.is-muted .m-mic-ico { color: var(--red); background: rgba(251, 113, 133, .16); }
+.m-mic.is-muted .m-mic-ico::after {
+  content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; margin-top: -1px; border-radius: 1px;
+  background: var(--red); transform: rotate(-45deg); box-shadow: 0 0 0 1px #1b0d14;
+}
+.m-mic.is-muted .m-mic-state { color: var(--red); }
+.m-sound-why { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.m-card.is-sound-only .m-note { margin-left: 0; }
+
+/* ---------------------------------------------------------------- 設定的「媒體與聲音」 */
+.m-names { min-height: 64px; resize: vertical; font: 12.5px/1.45 var(--font); }
+.m-names-row { display: flex; justify-content: flex-end; margin: -4px 0 6px; }
+.m-suggest { display: grid; gap: 8px; }
+.m-suggest .m-apply { justify-self: start; }
+.m-tag { flex: none; font-size: 11px; white-space: nowrap; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
+.m-diff { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; }
+.m-diff .is-add { color: #bff5dc; }
+.m-diff .is-keep { color: var(--muted); }
+.m-notice { margin: 0; line-height: 1.55; }
+
 @media (prefers-reduced-motion: reduce) {
-  .m-fill, .m-btn { transition: none; }
+  .m-fill, .m-btn, .m-mic { transition: none; }
   .o-stack.pop .m-card { animation: none; }
 }

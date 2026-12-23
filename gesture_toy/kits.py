@@ -53,6 +53,8 @@ KIT_OPTIONS: dict[str, dict[str, type]] = {
     "browser": {"any_app": bool},     # 1.5：不檢查最前面是不是瀏覽器
     "media": {"thumbnail": bool},     # 1.3：「現在在播」的縮圖
 }
+# 沒寫的選項是什麼（設定畫面顯示的、各包讀的；沒列＝False）。P7：縮圖預設顯示（media.controller.media_orbs 也讀 True）
+KIT_OPTION_DEFAULTS: dict[str, dict[str, Any]] = {"media": {"thumbnail": True}}
 ITEM_FIELDS = ("label", "icon", "color", "hint", "after_run", "confirm")  # [kits.item."<id>"] 只能改這幾個（不能改送什麼）
 # 工具組檔的 [kit] 表（docs/kits.md）
 KIT_META = ("order", "home", "default", "hidden", "danger", "renamed", "since", "version", "foreground")
@@ -702,7 +704,8 @@ def describe(cfg: "Config") -> dict[str, Any]:
             "label": ball.label, "order": k.order, "home": k.home, "default": k.default,
             "enabled": k.id in kc.active, "in_launcher": k.ball in launcher,
             "customized": k.id in kc.kits or any(cat.owner.get(cat.rename(i)) == k.id for i in kc.items),
-            "options": {name: kc.option(k.id, name, False) for name in KIT_OPTIONS.get(k.id, {})},
+            "options": {name: kc.option(k.id, name, KIT_OPTION_DEFAULTS.get(k.id, {}).get(name, False))
+                        for name in KIT_OPTIONS.get(k.id, {})},
             "foreground": ({"name": k.foreground.name, "option": k.foreground.option,
                             "off": bool(k.foreground.option and kc.option(k.id, k.foreground.option, False))}
                            if k.foreground else None),
