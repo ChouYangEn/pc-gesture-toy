@@ -288,7 +288,8 @@ def report_text(s: dict[str, Any], extra: Iterable[str] = ()) -> str:
     size = cam.get("size") or (0, 0)
     lines.append(
         f"鏡頭：{cam.get('backend') or '—'} · 要 {req[0]}×{req[1]}@{req[2]} · 拿到 {size[0]}×{size[1]} · "
-        f"驅動說 {cam.get('driver_fps') or '—'} fps · 緩衝 {cam.get('buffer', '—')} · 推論執行緒 {cam.get('threads', '—')}")
+        f"驅動說 {cam.get('driver_fps') or '—'} fps · 緩衝 {cam.get('buffer', '—')} · 推論執行緒 {cam.get('threads', '—')}"
+        f" · 最多 {cam.get('hands', '—')} 隻手")
     lines.append(f"  送來的畫面 {fps.get('captured', 0):.1f} fps（等一格 {_ms(ms.get('read'))}）"
                  f" · 處理 {fps.get('processed', 0):.1f} fps · 推論跟不上丟掉的舊格 {fr.get('dropped', 0)}")
     lines.append(f"  畫面年紀（拍到→開始處理）{_ms(ms.get('age'))}")
@@ -337,7 +338,9 @@ def hints(s: dict[str, Any]) -> list[str]:
                    "揮快的時候也比較糊。開燈、或在鏡頭的設定（Windows 設定 → 相機）關掉「低光源補償」之類的選項。")
     if s.get("mode") == "active" and got and done < 0.75 * got:
         out.append(f"提示：推論跟不上鏡頭（處理 {done:.0f}／送來 {got:.0f} fps）：電腦正忙或比較慢。"
-                   "只處理最新的一格，所以不會越來越慢，但動作會比較跳。")
+                   "只處理最新的一格，所以不會越來越慢，但動作會比較跳。"
+                   + ("比較慢的電腦可以在設定檔寫 [camera] num_hands = 1：只找一隻手，每一格的推論少三分之一左右（雙手手勢就不能用）。"
+                      if (s.get("camera") or {}).get("hands", 2) != 1 else ""))
     return out
 
 

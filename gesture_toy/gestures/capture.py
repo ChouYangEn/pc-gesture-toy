@@ -15,6 +15,9 @@
   時更省（``rest_fps``）。MediaPipe 沒看到手的時候每一格都要在整張畫面找手掌（約 12 ms），是鏡頭開著時最大的固定成本。
 
 隱私：畫面只在這個信箱裡待到被處理或被下一格換掉，關鏡頭時清空（:meth:`FrameSlot.close`）。
+
+**說出來，不要默默變差**（v0.4.0 計畫 4.7，:class:`Hints`）：鏡頭執行緒另外算兩個數字——平均亮度（每秒一次、
+每隔幾個像素取一個點，:func:`brightness`）與送來的 fps——算完就丟，只留一句給人看的話（「太暗了：…開個燈」）。
 """
 
 from __future__ import annotations
@@ -149,3 +152,112 @@ class Processor(threading.Thread):
             self.processed += 1
             if seen:
                 last_hand = self.clock()
+
+
+# ---------------------------------------------------------------- 光線與速度的提示（計畫 4.7；只給畫面）
+
+def brightness(frame: Any) -> float | None:
+    """一格畫面的平均亮度（0～255，三個顏色一起平均）。每隔幾個像素取一個點（720p 約 3600 個點、幾十微秒），
+    鏡頭執行緒每秒算一次；算完只留這一個數字，不留任何像素。拿不到（測試的假畫面、奇怪的格式）回 None。"""
+    try:
+        h, w = frame.shape[:2]
+        step = max(1, min(int(h), int(w)) // 48)
+        return float(frame[::step, ::step].mean())
+    except Exception:  # noqa: BLE001 — 只是提示：算不出來就不說
+        return None
+
+
+@dataclass(frozen=True)
+class LightRules:
+    """什麼時候說「太暗」「太慢」。數字是開發機上用合成畫面定的起點，**還沒在真鏡頭上量過**（docs/research.md「效能」）。"""
+
+    dark: float = 45.0         # 平均亮度低於這個＝太暗（自動曝光已經拉到底；MediaPipe 開始找不到手）
+    bright_again: float = 60.0  # 回到這個以上才算亮回來（遲滯：不在門檻附近閃）
+    slow_fps: float = 20.0     # 送來的畫面低於這個＝慢（滑動的門檻是秒數，15 fps 照樣滑得成，但揮快會糊）
+    hold: float = 3.0          # 要連續這麼久才說（開燈、關燈的那一下不算）
+    clear: float = 3.0         # 好了這麼久才收起來
+    repeat: float = 600.0      # 同一句話最多 10 分鐘說一次（計畫 4.7：提示太吵＝沒人看）
+
+
+DARK_TEXT = "太暗了：手會看不清楚，開個燈"
+
+
+def slow_text(fps: float) -> str:
+    return f"鏡頭有點慢（{fps:.0f} 格／秒）：滑慢一點、距離長一點"
+
+
+class _Condition:
+    """一個「持續 hold 秒才算、好了 clear 秒才收」的條件，外加同一句話的冷卻。"""
+
+    def __init__(self, rules: LightRules) -> None:
+        self.rules = rules
+        self.on = False
+        self._bad_since: float | None = None
+        self._good_since: float | None = None
+        self._said_at = -math.inf
+
+    def update(self, t: float, bad: bool, good: bool) -> None:
+        """``bad``＝這一刻不好；``good``＝這一刻確定好了（兩個都不是＝在遲滯的中間，維持原狀）。"""
+        r = self.rules
+        if bad:
+            self._good_since = None
+            if self._bad_since is None:
+                self._bad_since = t
+            if not self.on and t - self._bad_since >= r.hold and t - self._said_at >= r.repeat:
+                self.on, self._said_at = True, t
+        elif good:
+            self._bad_since = None
+            if self._good_since is None:
+                self._good_since = t
+            if self.on and t - self._good_since >= r.clear:
+                self.on = False
+
+
+class Hints:
+    """鏡頭執行緒的兩個數字 → 狀態上的一句話（沒事＝空字串）。純 Python、時間由呼叫的人給（測試好控制）。
+
+    - :meth:`level`：每秒一次的平均亮度（:func:`brightness`）。
+    - :meth:`frame`：每讀到一格叫一次；每滿一秒算一次送來的 fps。
+    - 太暗優先（暗通常就是慢的原因：自動曝光把每一格拉長）；``slow=False``＝打開時就已經說過這支鏡頭慢，不再說一次。
+    """
+
+    def __init__(self, rules: LightRules | None = None, *, slow: bool = True) -> None:
+        self.rules = rules or LightRules()
+        self.slow_enabled = slow
+        self.fps = 0.0
+        self.level_now: float | None = None
+        self._dark = _Condition(self.rules)
+        self._slow = _Condition(self.rules)
+        self._slow_fps = 0.0
+        self._win_start: float | None = None
+        self._win_n = 0
+
+    def level(self, t: float, value: float | None) -> None:
+        if value is None:
+            return
+        self.level_now = value
+        r = self.rules
+        self._dark.update(t, value < r.dark, value >= r.bright_again)
+
+    def frame(self, t: float) -> None:
+        if self._win_start is None:
+            self._win_start, self._win_n = t, 0
+            return
+        self._win_n += 1
+        span = t - self._win_start
+        if span < 1.0:
+            return
+        self.fps = self._win_n / span
+        self._win_start, self._win_n = t, 0
+        if self.slow_enabled:
+            was = self._slow.on
+            self._slow.update(t, self.fps < self.rules.slow_fps, self.fps >= self.rules.slow_fps)
+            if self._slow.on and not was:
+                self._slow_fps = self.fps  # 那句話裡的數字定在說的那一刻（不然每秒都變一次）
+
+    def text(self) -> str:
+        if self._dark.on:
+            return DARK_TEXT
+        if self._slow.on:
+            return slow_text(self._slow_fps)
+        return ""
