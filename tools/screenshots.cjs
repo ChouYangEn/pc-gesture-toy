@@ -66,6 +66,8 @@ function startApp(port, extra) {
 
 async function shot(page, name) {
   if (!wanted(name)) return;
+  // 提示（toast）疊在設定、練習場上面（app.css）：第一次啟動的提示、剛存好的「已儲存」會蓋住要拍的畫面，拍之前拿掉
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove())).catch(() => {});
   // JPEG：背景的大片漸層用 PNG 存一張要好幾 MB，JPEG 85 只要一兩百 KB、字一樣清楚
   await page.screenshot({ path: path.join(OUT, name), type: 'jpeg', quality: 85 });
   console.log('saved', name);
@@ -285,6 +287,8 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.waitForSelector('.o-slot');
   await page.waitForTimeout(1200);
   if (!await page.$('#o-cam')) await page.click('#o-status');  // 啟動時狀態那一疊本來就開著（[app] start_view）
+  await page.waitForTimeout(1200);  // 第一次啟動的提示 0.9 秒後才出來：等它出來再拿掉（這一張不經過 shot()）
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   // 「已武裝」只有 0.6～1.4 秒，而這麼多模糊的玻璃，截一張就要半秒以上：
   // 先截，截完再確認還是「已武裝」（中間不可能跳走又跳回來），不是的話等下一輪
   const armed = '#o-cam[data-state="armed"].has-hand';
