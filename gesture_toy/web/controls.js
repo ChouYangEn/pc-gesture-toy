@@ -45,6 +45,7 @@
 
     let ctl = null;            // GET /api/controls/state
     let loading = null;        // 讀取中的 Promise
+    let loadedAt = 0;          // 什麼時候讀的（再打開那一頁時太舊就重讀：註冊不了的鍵可能已經好了）
     let h = null;              // 設定畫面的小零件（settings(h)）
     let busy = false;          // 正在存（自己存的那一次 config 事件不用再重讀）
     let recording = null;      // 正在錄全域快捷鍵：{target, status}
@@ -65,7 +66,7 @@
 
     function load() {
       if (!loading) {
-        loading = api('/api/controls/state').then((st) => { ctl = st; return st; })
+        loading = api('/api/controls/state').then((st) => { ctl = st; loadedAt = Date.now(); return st; })
           .finally(() => { loading = null; });
       }
       return loading;
@@ -172,6 +173,7 @@
         load().then(() => { if (h.current() === v) { h.render(); } }).catch((e) => toast('err', '讀不到操作與按鍵：' + e.message));
         return;
       }
+      if (Date.now() - loadedAt > 5000 && !loading) refresh(false);  // 先畫舊的，讀回來再畫一次
       const root = el('div', 'ctl-page');
       root.dataset.mode = mode();
       body.append(root);
@@ -503,7 +505,8 @@
         detail.append(el('code', 'ctl-adv ctl-indent', advText));
       }
       detail.append(el('code', 'ctl-adv', '[gestures.bindings] "' + t.key + '" = "' + t.action + '"'));
-      (t.conflicts || []).length && detail.append(conflictList(t.conflicts));
+      const hints = (t.conflicts || []).filter((x) => x.level === 'info');  // 警告已經列在卡片下面了：這裡只補提示
+      if (hints.length) detail.append(conflictList(hints));
       const acts = el('div', 'ctl-acts');
       acts.append(
         button('換一個手勢', 'btn-small', () => { detail.textContent = ''; picker(v, entry, t, detail); }, 'hand'),
@@ -590,11 +593,8 @@
       showNow();
       detail.append(now);
       if (t.inactive) detail.append(el('p', 'ctl-note', t.inactive));
-      if (t.error) {
-        const n = el('p', 'ctl-note is-err', t.error);
-        detail.append(n);
-      }
-      (t.conflicts || []).length && detail.append(conflictList(t.conflicts));
+      const hints = (t.conflicts || []).filter((x) => x.level === 'info');  // 警告、註冊不了已經列在卡片下面了
+      if (hints.length) detail.append(conflictList(hints));
       const save = (keys, msg) => commit([{ op: 'controls_set_hotkey', target: t.target, keys }], msg);
       const recBtn = button('錄新的組合鍵', 'btn-small btn-primary', () => {
         if (recording) { stopRecording(); return; }
@@ -905,6 +905,7 @@
 
     // ================================================================ 掛載點
     function onKey(e) {
+      if (recording && !(recording.status && recording.status.isConnected)) stopRecording(); // 那一頁已經關了
       if (recording) { onRecordKey(e); return true; }
       if (sheet) {
         if (e.key === 'Escape' || e.key === '?') { e.preventDefault(); closeSheet(); }
@@ -924,7 +925,8 @@
       return false;
     }
     function applyState(st) {
-      const errs = (st.controls && st.controls.errors) || [];
+      // 叫出那一格註冊不了時核心已經說過（app.js 的 hotkey_error）：這裡說其他格，一樣是人話
+      const errs = ((st.controls && st.controls.errors) || []).filter((e) => !(st.hotkey_error && e.target === 'ui.toggle'));
       const sig = errs.map((e) => e.target + e.keys).join();
       if (errs.length && sig !== errorsShown) {
         errorsShown = sig;

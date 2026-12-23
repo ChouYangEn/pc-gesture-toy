@@ -1346,6 +1346,17 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
         .filter((n) => !(n.getAttribute('aria-label') || n.textContent.trim() || n.placeholder)).map((n) => n.outerHTML.slice(0, 80)));
       ok(!unnamed.length, 'every control has a name (' + unnamed.join(' | ') + ')');
       ok(await page.isVisible('.ctl-card[data-card="op|stop"] .ctl-switch[disabled]'), 'stopping everything cannot be turned off');
+      // 鍵盤就能用：Tab 到一顆籤、Enter 打開、Esc 不會把整頁關掉以外的事做壞
+      await page.focus('[data-focus="op|summon|g:motion.swipe_up"]');
+      await page.keyboard.press('Enter');
+      ok(await page.getAttribute('[data-focus="op|summon|g:motion.swipe_up"]', 'aria-expanded') === 'true', 'Enter on a chip opens it');
+      ok(await page.isVisible('.ctl-card.is-open .set-seg[aria-label$="哪隻手"]'), 'the chip shows which hand');
+      await page.keyboard.press('Enter');
+      ok(await page.getAttribute('[data-focus="op|summon|g:motion.swipe_up"]', 'aria-expanded') === 'false', 'Enter again closes it');
+      // 進階：看得到設定檔的寫法
+      await page.click('.ctl-modes >> text=進階');
+      ok(await page.isVisible('.ctl-card[data-card="op|summon"] .ctl-adv'), 'advanced shows the ids');
+      await page.click('.ctl-modes >> text=簡單');
     });
 
     await step('p10 hotkeys: recording re-registers live, the old [app] line moves to [hotkeys], a duplicate asks to swap', async () => {

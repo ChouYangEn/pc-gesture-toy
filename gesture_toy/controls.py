@@ -836,8 +836,11 @@ class ControlsExt(Extension):
             self.errors.clear()
 
     def on_config(self, new: Any, old: Any) -> None:
-        if effective(new) != effective(old) or set(new.actions) != set(old.actions):
-            self._runtime_retry(new, self._sync(new))
+        before, after = effective(old), effective(new)
+        if after != before or set(new.actions) != set(old.actions):
+            # runtime 那兩格剛換過鍵：它放掉的那一組，Windows 要一下子才真的放掉（這裡要用的話多等幾次）
+            patient = any(before.get(t) != after.get(t) for t in RUNTIME_TARGETS)
+            self._runtime_retry(new, self._sync(new, patient=patient) or patient)
 
     def public(self) -> dict[str, Any]:
         return {"errors": self.error_list()}
@@ -856,8 +859,9 @@ class ControlsExt(Extension):
             except Exception:  # noqa: BLE001 — 停不掉也要往下走
                 log.exception("放掉全域快捷鍵 %s 失敗", target)
 
-    def _sync(self, cfg: Any, force: bool = False) -> bool:
-        """讓註冊著的跟設定一樣。回傳這一輪有沒有放掉任何一組（runtime 那兩格可能要再試）。"""
+    def _sync(self, cfg: Any, force: bool = False, patient: bool = False) -> bool:
+        """讓註冊著的跟設定一樣。回傳這一輪有沒有放掉任何一組（runtime 那兩格可能要再試）。
+        ``force``：註冊不了的也重來一次（啟動、「重試」）；``patient``：runtime 那兩格剛放掉鍵，註冊不了的多試幾次。"""
         from .platform.base import PlatformError
 
         wanted = self._wanted(cfg)
@@ -873,7 +877,7 @@ class ControlsExt(Extension):
                 if t in self._keys:
                     continue
                 self._keys[t] = ks
-                tries = self.RETRIES if (released or force) else 1
+                tries = self.RETRIES if (released or force or patient) else 1
                 for attempt in range(tries):
                     try:
                         self._stops[t] = self.rt.platform.start_hotkey_listener(list(ks), self._callback(t))
@@ -892,17 +896,27 @@ class ControlsExt(Extension):
         return fire
 
     def _runtime_retry(self, cfg: Any, released: bool) -> None:
-        """兩格互換鍵時：runtime 那兩格先註冊（設定套用時），這裡後放掉——它會撞到還沒放掉的那一組。放掉之後替它再試一次。"""
+        """兩格互換鍵時：runtime 那兩格先註冊（設定套用時），這裡後放掉——它會撞到還沒放掉的那一組。放掉之後替它再試。
+        （用的是 runtime 自己註冊那兩格的方法：那兩格照舊由它管，這裡只是在換鍵的那一刻再叫它一次。）"""
         rt = self.rt
-        if cfg.app.summon_hotkey and getattr(rt, "hotkey_error", "") and hasattr(rt, "_register_hotkey"):
+
+        def failing() -> list:
+            out = []
+            if cfg.app.summon_hotkey and getattr(rt, "hotkey_error", "") and hasattr(rt, "_register_hotkey"):
+                out.append(rt._register_hotkey)
+            if cfg.air_mouse.enabled and cfg.air_mouse.hotkey and getattr(rt, "air_hotkey_error", "") \
+                    and hasattr(rt, "_register_air_hotkey"):
+                out.append(rt._register_air_hotkey)
+            return out
+
+        for attempt in range(self.RETRIES if released else 1):
+            todo = failing()
+            if not todo:
+                return
             if released:
                 time.sleep(self.RETRY_GAP)
-            rt._register_hotkey()
-        if cfg.air_mouse.enabled and cfg.air_mouse.hotkey and getattr(rt, "air_hotkey_error", "") \
-                and hasattr(rt, "_register_air_hotkey"):
-            if released:
-                time.sleep(self.RETRY_GAP)
-            rt._register_air_hotkey()
+            for register in todo:
+                register()
 
     def retry(self) -> dict[str, Any]:
         """``POST /retry``：別的程式放掉之後，照設定再註冊一次（沒有參數）。"""

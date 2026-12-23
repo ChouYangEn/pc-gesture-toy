@@ -433,3 +433,59 @@ def test_state_route_has_the_table_the_cheat_sheet_and_the_picker(app):
     assert used["pose.thumbs_up"] == "播放" and used["pose.ok"] == ""
     assert "motion.pinch_drag" not in used  # 連續的手勢不能綁
     assert st["recommended"][0] == "pose.thumbs_up"
+
+
+class SlowKeys(Keys):
+    """像真的 Windows：放掉的鍵是另一條執行緒收到 WM_QUIT 才 UnregisterHotKey，剛放掉的那一下再註冊會撞到（之後就好了）。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.releasing: set[frozenset] = set()
+        self.late: list[tuple] = []  # 撞到「還沒放掉」的那幾次
+
+    def start_hotkey_listener(self, keys, callback):
+        k = frozenset(keys)
+        if k in self.releasing:
+            self.releasing.discard(k)  # 這一次撞到，下一次就放掉了
+            self.late.append(tuple(keys))
+            raise PlatformError(f"全域快捷鍵 {'+'.join(keys)} 註冊失敗（錯誤碼 1409），可能被別的程式佔用了")
+        return super().start_hotkey_listener(keys, callback)
+
+
+@pytest.fixture
+def slow_app(tmp_path):
+    p = SlowKeys()
+    real = p.start_hotkey_listener
+
+    def listen(keys, callback):
+        stop = real(keys, callback)
+        k = frozenset(keys)
+
+        def slow_stop():
+            stop()
+            p.releasing.add(k)
+        return slow_stop
+    p.start_hotkey_listener = listen
+    rt = make_rt(tmp_path, p)
+    rt.start()
+    with TestClient(create_app(rt, reload_interval=0), base_url=BASE) as c:
+        yield rt, c, p
+    rt.shutdown()
+
+
+def test_moving_keys_between_cells_survives_windows_releasing_them_late(slow_app):
+    rt, c, p = slow_app
+    # 叫出（runtime 那一格）的鍵搬給暫停（這裡註冊）：runtime 剛放掉，這裡第一次撞到、再試就好
+    apply(c, {"op": "controls_set_hotkey", "target": "ui.toggle", "keys": ["ctrl", "alt", "j"]},
+          {"op": "controls_set_hotkey", "target": "ui.lock", "keys": ["ctrl", "alt", "space"]})
+    assert {frozenset(("ctrl", "alt", "j")), frozenset(("ctrl", "alt", "space"))} <= set(p.held)
+    assert c.get("/api/controls/state", headers=auth()).json()["errors"] == []
+    assert p.late == [("ctrl", "alt", "space")]  # 真的撞到過一次「還沒放掉」
+    # 反過來：暫停的鍵搬回叫出——runtime 先註冊（還被這裡拿著），這裡放掉之後替它再試
+    apply(c, {"op": "controls_set_hotkey", "target": "ui.lock", "keys": ["ctrl", "alt", "p"]},
+          {"op": "controls_set_hotkey", "target": "ui.toggle", "keys": ["ctrl", "alt", "space"]})
+    assert {frozenset(("ctrl", "alt", "p")), frozenset(("ctrl", "alt", "space"))} <= set(p.held)
+    assert rt.hotkey_error == "" and c.get("/api/controls/state", headers=auth()).json()["errors"] == []
+    assert len(p.late) == 2
+    p.press("ctrl", "alt", "p")
+    assert wait_for(lambda: rt.locked)
