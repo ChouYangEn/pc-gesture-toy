@@ -25,6 +25,9 @@
 - 手勢盒的指標可以改用手勢庫的 `motion.pinch_drag`（1€ 濾波過的位置、捏住拖曳）；現在還是舊的指標＋捏（`hands.py`），能用就先不動。
 - 練習場「沒滑成的原因」還是照 `[gestures]` 的數字算；用 `[gestures.params]` 逐個調了滑動門檻時，提示可能跟真的門檻差一點。
 - 自訂手勢的匯出／匯入（現在跟著 `%APPDATA%\GestureToy\gestures\` 資料夾走；設定的匯出不含它們）。
+- **macOS 的空中滑鼠**：`platform/mouse.py` 的 `MacMouse` 還是 stub（TODO：Quartz `CGEventPost`，要「輔助使用」權限）；
+  用手操作工具列是網頁的事，平台無關。
+- 空中滑鼠只用主螢幕；之後可以讓它跨多螢幕（虛擬桌面的換算已經在 `mouse.absolute`）。
 
 ## 交給別的工作同時做的
 

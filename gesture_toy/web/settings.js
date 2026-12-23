@@ -50,6 +50,17 @@
     let profiles = null;      // GET /api/settings/profiles
     let recording = null;     // 正在錄快捷鍵：{onKeys}
     let openNow = false;
+    // 別的檔案加的設定頁（lab.js：用手操作工具列、實驗室的空中滑鼠）：給它這裡的小零件，它回 {views, links, frame, onEvent}
+    let extra = null;
+    function extras() {
+      if (!extra) {
+        extra = (window.GTSettingsExtra && window.GTSettingsExtra({
+          core, el, btn, section, field, input, segmented, toggle, note, save, go, setTitle, body, foot,
+          snap: () => snap, readonly: () => readonly(), current: () => stack[stack.length - 1] || {}, render: () => render(),
+        })) || {};
+      }
+      return extra;
+    }
 
     // ---------------------------------------------------------------- 小零件
     function btn(label, cls, onClick, icon, aria) {
@@ -249,7 +260,7 @@
       root.dataset.view = v.view;
       const views = { home: viewHome, menu: viewMenu, edit: viewEdit, icons: viewIcons, bindings: viewGestures,
         gestures: viewGestures, gesture: viewGesture, record: viewRecord,
-        data: viewData, importPreview: viewImport, loose: viewLoose, shell: viewShell };
+        data: viewData, importPreview: viewImport, loose: viewLoose, shell: viewShell, ...(extras().views || {}) };
       (views[v.view] || viewHome)(v);
       body.classList.remove('slide-fwd', 'slide-back');
       if (dir) { void body.offsetWidth; body.classList.add(dir === 'back' ? 'slide-back' : 'slide-fwd'); }
@@ -282,6 +293,7 @@
         linkRow('sidebar', '浮動與收起', '貼在右邊、滑鼠碰邊緣展開、系統匣', () => go({ view: 'shell' })),
         linkRow('download', '匯入／匯出、備份', '分享一整組、還原到之前的樣子', () => go({ view: 'data' })),
       );
+      (extras().links || []).forEach((l) => more.append(linkRow(l.icon, l.label, l.sub, () => go({ view: l.view }))));
       const loose = looseIds();
       if (loose.length) more.append(linkRow('box', '沒有放在任何球裡的', loose.length + ' 個動作（手勢可以綁它們）', () => go({ view: 'loose' })));
       body.append(more);
@@ -1758,6 +1770,7 @@
       // 錄自訂手勢的畫面跟著鏡頭的每一格更新（detector 事件帶著 lib.recording）
       onEvent(ev) {
         if (!openNow) return;
+        if (extras().onEvent) extras().onEvent(ev);
         const v = stack[stack.length - 1];
         if (!v || v.view !== 'record') return;
         if (ev.type === 'detector' && v.stage === 'live') {
@@ -1773,6 +1786,7 @@
       },
       frame() {
         if (!openNow) return;
+        if (extras().frame) extras().frame(stack[stack.length - 1] || {});
         const cv = $('#set-rec-canvas');
         if (cv) core.drawHand(cv, 200, '#fbbf24', 2.6); // 跟著手走、放大：錄的時候看得清楚手指
       },

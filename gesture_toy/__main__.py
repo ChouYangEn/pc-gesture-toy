@@ -202,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     token = secrets.token_urlsafe(24)
     rt = Runtime(cfg, platform, token=token, port=port, home=home, fake_camera=args.fake_camera)
     rt.notice = notice
+    rt.camera_forced = args.camera == "on"  # start-camera.bat：模型還沒下載也開（[camera] enabled 只在都裝好時才開）
     app = create_app(rt)
     class _Server(uvicorn.Server):
         def handle_exit(self, sig, frame):  # Ctrl+C：先讓 SSE 串流結束，uvicorn 才不用等到逾時

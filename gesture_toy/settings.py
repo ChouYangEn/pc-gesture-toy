@@ -34,7 +34,8 @@ from .platform import keys as keymod
 MAX_FILE = 512 * 1024        # 設定檔（與匯入的包）最大多少
 MAX_BACKUPS = 10
 BACKUP_RE = re.compile(r"^actions-\d{8}-\d{6}-\d{6}\.toml$")
-SECTIONS = ("app", "camera", "gestures", "gesture_box")  # set_section 可以改的表（欄位由驗證器把關）
+# set_section 可以改的表（欄位由驗證器把關）；[navigation] 捏住選工具、[air_mouse] 實驗室的空中滑鼠
+SECTIONS = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse")
 FIELD_ORDER = COMMON_FIELDS + tuple(f for fs in TYPE_FIELDS.values() for f in fs)
 # 跟預設值一樣就不寫進檔案（檔案保持乾淨，手改的人看得懂）
 DROP_DEFAULTS = {"browser": "default", "private": False, "hide_first": False, "encoding": "utf-8", "timeout": 15.0}
@@ -338,7 +339,7 @@ def parse_pack(text: str, fmt: str = "auto") -> dict:
         raise SettingsError(f"看不懂這個檔（{fmt.upper()}）：{exc}") from None
     if not isinstance(data, dict):
         raise SettingsError("最上層要是一個物件／表格")
-    unknown = set(data) - {"app", "camera", "gestures", "gesture_box", "launcher", "actions"}
+    unknown = set(data) - set(configmod.TOP_LEVEL)
     if unknown:
         raise SettingsError("不認得的區塊：" + "、".join(sorted(unknown)))
     acts = data.get("actions", [])
@@ -388,7 +389,7 @@ def _merge_pack(doc, pack: dict) -> dict:
             if cur_params.get(gid) != table:
                 apply_ops(doc, [{"op": "set_gesture_params", "gesture": gid, "values": table}])
                 report["settings"].append({"key": f"gestures.params.{gid}", "from": cur_params.get(gid), "to": table})
-    for name in ("app", "camera", "gestures", "gesture_box"):
+    for name in SECTIONS:
         values = {k: v for k, v in (pack.get(name) or {}).items() if k not in ("bindings", "params")} \
             if isinstance(pack.get(name), dict) else {}
         cur = doc.get(name) or {}

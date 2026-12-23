@@ -26,7 +26,9 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **文字 I/O 一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式的 `subprocess` 都帶 `encoding=`；
   讀設定檔用 `utf-8-sig`（吃 BOM）。擁有者的 Windows 系統編碼是 cp950，靠預設一定出事。`test_rules.py` 守著。
 - **鏡頭隱私**：影像只在記憶體裡，不寫檔、不編碼、不上網、不送給網頁（網頁只拿 21 個點）。
-  不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭預設關、UI 一定看得到開關狀態。
+  不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭啟動就開（擁有者決定的預設），但**只在套件與模型都已經在本機時**
+  （`runtime.camera_ready`；啟動時不為它連網，`[camera] enabled = false` 照樣不開、`--camera on` 才會順便下載）；UI 一定看得到開關狀態
+  （啟動時狀態那一疊是打開的、「鏡頭開啟中」）。
   唯一的對外連線是第一次下載模型（固定版本＋SHA-256）。
 - **不准放個人資料**：範例一律虛構（`C:/work/sandbox-app`、`C:/Users/me/…`、公開網站、example.com）；
   不放擁有者的名字、信箱、真的路徑。`config/actions.toml`（擁有者真正的設定）不進版控。
@@ -44,7 +46,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **鏡頭是選配**：沒裝 OpenCV／MediaPipe 時其他功能一定要照常；`import cv2`／`mediapipe` 只能出現在真的開鏡頭的那條路上。
 - **平台相關的東西只在 `gesture_toy/platform/`**：Windows 的 Win32（ctypes）在 `win32.py`，其他系統與測試用 `dryrun.py`，
   選檔視窗在 `dialogs.py`。游標、主螢幕、搬視窗、拿掉工作列按鈕也是平台層的方法（`cursor_pos`、`primary_screen`、
-  `place_window`、`set_tool_window`）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
+  `place_window`、`set_tool_window`）。實驗室的空中滑鼠動游標、按鍵只在 `platform/mouse.py`（Windows `SendInput`、其他 dry-run、
+  macOS 是丟 `NotImplementedError` 的 stub）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
   之後要支援 macOS：加一個 `platform/macos.py`，不要把 Windows 的假設寫進別的地方。
 - **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
   測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
@@ -57,7 +60,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **commit 訊息用英文**，標題寫「為什麼」不是「改了什麼」，內文補充細節。有 AI 參與的 commit 照實加署名。
 - 技術棧：Python 3.11+、FastAPI、Uvicorn、原生 JS／CSS。**沒有 SPA 框架、沒有 build step**、不從網路載字型或腳本（CSP 也不准）。
 - 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG（`tests/test_web.py` 掃）。
-- 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來；
+- 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來
+  （`lab.js` 用 `window.GTSettingsExtra` 往設定畫面加「用手操作工具列」「實驗室」兩頁；`nav.js` 畫用手操作的焦點、空中滑鼠的橫幅）；
   開著時要告訴 server（`POST /api/ui/panel`）：外殼不自動收起、練習場裡手勢不執行。
 - 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、對話框、抽屜、顯示／收起），畫面是 layout 的事——
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
@@ -72,6 +76,9 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   （設定畫面、驗證器、模擬都讀它）；手勢庫不是執行緒安全的：鏡頭執行緒與 server 執行緒共用 `runtime._det_lock`；
   查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
+  **用手操作工具列**（捏住上下選、放開進入、左右換頁）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
+  網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
+  **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
@@ -100,12 +107,14 @@ gesture_toy/
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
   events.py     執行緒 → asyncio → SSE
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
-  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）
+  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
-                landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、camera（選配）、model、
+                landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
+                navigator（用手操作工具列：只送 nav 事件）、camera（選配）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
-  web/          index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
-                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）、icons.js、favicon.svg
+  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
+  web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
+                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
@@ -156,6 +165,8 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 - 滑動好不好滑：`tests/test_swipe_realism.py`（`library/realistic.py` 的真人滑動＋鏡頭模型，`swipelab` 走鏡頭的路）；
   鏡頭偵測範圍與左右手：`tests/test_camera_coverage.py`（兩隻手、整個畫面、mirror 開關的左右手綁定）。
 - 外殼：`tests/test_shell.py` 用假的時鐘、假的游標測滑鼠碰邊的狀態機，用 dry-run 平台測展開／收起的順序。
+- 用手操作工具列：`tests/test_navigator.py`（合成的捏的軌跡：段落、加速、放開、點一下、取消、換頁、哪隻手、食指模式）；
+  空中滑鼠：`tests/test_air_mouse.py`（DryRunMouse、SendInput 的結構與座標）；接上 runtime、端點、預設的啟動狀態：`tests/test_nav_runtime.py`。
 - 設定：`tests/test_settings.py`（保留註解、同一個驗證器、版本衝突、備份、匯入匯出、圖示路徑、端點都要 token）。
 - 平台：測試一律 `DryRunPlatform`；`win32.py` 只驗結構大小與按鍵序列。真的 SendInput、視窗聚焦、鏡頭只能在 Windows 上手動驗。
 - server：`TestClient(app, base_url="http://127.0.0.1:8765")`（Host 檢查會擋掉預設的 `testserver`）。

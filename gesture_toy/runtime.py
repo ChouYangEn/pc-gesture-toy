@@ -27,7 +27,10 @@ from .gestures.hands import HANDS, HandTracker
 from .gestures.landmarks import HandFrame
 from .gestures.library import CustomError, GestureEngine, RecordingError
 from .gestures.library.custom import ID_RE as CUSTOM_ID_RE
+from .gestures.navigator import Navigator, samples_from
+from .lab.air_mouse import AirMouse
 from .platform import Platform, PlatformError
+from .platform import mouse as mousemod
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +93,15 @@ class Runtime:
         if self.engine.custom_errors:
             log.warning("有自訂手勢讀不了：%s", "；".join(self.engine.custom_errors))
         self.locked = False  # 手勢鎖：雙手張開停住（ui.lock）切換；鎖著時手勢不執行任何動作
+        # 用手操作工具列（捏住上下選、放開進入）：只送 nav 事件給網頁，不執行動作（gestures/navigator.py）
+        self.navigator = Navigator(cfg.navigation)
+        # 實驗室：空中滑鼠（預設關；lab/air_mouse.py）。真的動游標的只有 platform/mouse.py
+        self.air = AirMouse(cfg.air_mouse, mousemod.for_platform(platform))
+        self._air_hotkey_stop = None
+        self._air_esc_stop = None
+        self.air_hotkey_error = ""
+        self._air_both_until = -1.0  # 這之前看到的「雙手張開」是用來停空中滑鼠的：不要同時把手勢鎖上
+        self.camera_forced = False   # --camera on：就算模型還沒下載也開（會下載一次）
         self._last_detector_push = 0.0
         self._last_landmark_push = 0.0
         self._hand_visible = False
@@ -149,18 +161,41 @@ class Runtime:
             "hotkey_error": self.hotkey_error,
             "locked": self.locked,
             "panel": self.panel,
+            "air_mouse": self.air_public(),
         }
 
     def start(self) -> None:
         self._register_hotkey()
-        if self.config.camera.enabled or self.fake_camera:
+        self._register_air_hotkey()
+        if self.fake_camera or self.camera_forced:
             self.camera_on()
+        elif self.config.camera.enabled:
+            ready, why = self.camera_ready()
+            if ready:
+                self.camera_on()
+            else:  # 照常啟動：狀態球說「未安裝」，按鏡頭開關一鍵安裝（跟以前一樣）
+                log.info("啟動時不開鏡頭：%s", why)
+
+    def camera_ready(self) -> tuple[bool, str]:
+        """啟動就開鏡頭的條件：鏡頭套件裝好了、手部模型已經在本機（安裝版包在裡面）。啟動時不會為了它連網下載。"""
+        ok, why = camera_support()
+        if not ok:
+            return False, why
+        from .gestures.model import model_ready
+
+        if not model_ready(self.home / "models", self.config.camera.model_path):
+            return False, "手部模型還沒下載（第一次按鏡頭開關時下載，約 7.8 MB）"
+        return True, ""
 
     def shutdown(self) -> None:
+        self.air_mouse_stop("shutdown")
         self.camera_off()
         if self._hotkey_stop:
             self._hotkey_stop()
             self._hotkey_stop = None
+        if self._air_hotkey_stop:
+            self._air_hotkey_stop()
+            self._air_hotkey_stop = None
         self.hub.close()
         self.executor.shutdown(wait=False, cancel_futures=True)
 
@@ -292,8 +327,10 @@ class Runtime:
         return action_id
 
     def ui_lock(self, source: str = "ui") -> None:
-        """手勢鎖：開／關。鎖著的時候鏡頭還開著（才看得到解鎖的手勢），但手勢不做任何事。"""
+        """手勢鎖：開／關。鎖著的時候鏡頭還開著（才看得到解鎖的手勢），但手勢不做任何事（空中滑鼠也停）。"""
         self.locked = not self.locked
+        if self.locked:
+            self.air_mouse_stop("lock")
         log.info("手勢鎖：%s（來源 %s）", "鎖上" if self.locked else "解開", source)
         self.hub.publish({"type": "lock", "locked": self.locked, "source": source})
 
@@ -361,6 +398,11 @@ class Runtime:
             fired = [e for e in self.engine.update(link.to_frame(t, self.detector.last)) if e.phase == "fire"]
             snap["lib"] = self.engine.snapshot()
             info = self.detector.hand_info() if self.config.camera.preview or self.panel != "none" else []
+            # 3) 用手操作工具列、空中滑鼠要的每隻手的樣子（只有要用的時候才算）
+            samples = samples_from(self.detector) if self.config.navigation.enabled or self.air.active else {}
+            recording = self.engine.recorder is not None
+        both = any(e.kind == "gesture" and e.gesture == "both_palms" for e in events)
+        fired = self._hands_ui(t, samples, both, fired, recording)
         for ev in fired:
             self.handle_gesture(ev.name, "gesture", blur=bool(ev.data.get("blur")),
                                 hand=ev.hand if ev.hand in HANDS else None)
@@ -391,6 +433,132 @@ class Runtime:
             # 只送座標（每隻手 21 個點、指標、有沒有捏），從來不送影像
             self.hub.publish({"type": "landmarks", "points": lead["points"], "hands": info,
                               "aspect": round(hands[0].aspect, 4) if hands else 4 / 3})
+
+    # ------------------------------------------------------------ 用手操作工具列、空中滑鼠
+
+    def _ui_visible(self) -> bool:
+        if self.shell is not None:
+            return self.shell.is_visible()
+        return self.ui_visible
+
+    def _hands_ui(self, t: float, samples: dict, both: bool, fired: list, recording: bool) -> list:
+        """鏡頭執行緒每一格：空中滑鼠、工具列導覽；回傳還要執行的手勢（正在操作的那隻手的手勢拿掉）。"""
+        # 1) 空中滑鼠（實驗室）：雙手張開停住＝停（那一下不要同時把手勢鎖上）
+        if self.air.active:
+            if both or any(e.name == "two.both_open" for e in fired):
+                self._air_both_until = t + 1.5
+                self.air_mouse_stop("both_palms")
+            elif recording or self.locked:
+                self.air_mouse_stop("recording" if recording else "lock")
+            else:
+                for ev in self.air.update(t, samples):
+                    self._air_event(ev)
+        if t < self._air_both_until:
+            fired = [e for e in fired if e.name != "two.both_open"]
+        # 2) 工具列：鎖著、開著別的畫面（設定、練習場、手勢盒）、錄手勢、空中滑鼠開著時都不導覽；
+        #    --fake-camera 的合成手也不導覽（示範裡的捏會把焦點亂點、甚至把鏡頭關掉）
+        nav_on = (self.config.navigation.enabled and not self.locked and not recording and self.panel == "none"
+                  and not self.air.active and not self.fake_camera)
+        nav = self.navigator.update(t, samples, self._ui_visible()) if nav_on else self.navigator.abort(t, "off")
+        for ev in nav:
+            if ev.op == "summon":
+                self.executor.submit(self.ui_show, None, "gesture")
+            self.hub.publish(ev.public())
+        # 3) 正在操作的那隻手：它的手勢不觸發（捏著上下移、指著、控制游標）。還沒動過的捏讓給手勢庫：
+        #    綁了「OK」「捏」的停住照樣觸發，那一次捏就不算導覽（放開不會進入）
+        owner = self.air.owner if self.air.active else None
+        kept = []
+        for e in fired:
+            if owner and e.hand == owner:
+                continue
+            if self.navigator.yields(e.hand):
+                for ev in self.navigator.abort(t, "gesture"):
+                    self.hub.publish(ev.public())
+                kept.append(e)
+            elif not self.navigator.busy(e.hand, t):
+                kept.append(e)
+        return kept
+
+    def air_public(self) -> dict[str, Any]:
+        cfg = self.config.air_mouse
+        return {**self.air.public(), "enabled": cfg.enabled,
+                "hotkey": " + ".join(cfg.hotkey), "hotkey_error": self.air_hotkey_error,
+                "dry_run": bool(getattr(self.air.mouse, "dry_run", False))}
+
+    def _air_event(self, ev: dict) -> None:
+        if ev.get("op") == "stop":
+            self._air_stopped(ev.get("reason", ""))
+            return
+        self.hub.publish({"type": "air_mouse", **ev, "active": self.air.active})
+
+    def air_mouse_set(self, on: bool, source: str = "ui") -> dict[str, Any]:
+        """實驗室的空中滑鼠：開始／停止。要先在設定裡打開（``[air_mouse] enabled``）；開始時沒開鏡頭就開。"""
+        if not on:
+            self.air_mouse_stop(source)
+            return self.air_public()
+        if not self.config.air_mouse.enabled:
+            raise GestureError("空中滑鼠是實驗室功能：先到「設定 → 實驗室」打開它", 409)
+        if self.locked:
+            raise GestureError("手勢鎖著：先解開（雙手張開停住，或狀態球裡的開關）", 409)
+        if self.camera_state.get("state") in ("off", "error", "unavailable"):
+            state = self.camera_on()
+            if state.get("state") in ("off", "error", "unavailable"):
+                raise GestureError("空中滑鼠要用鏡頭：" + (state.get("message") or "鏡頭開不起來"), 409,
+                                   camera=dict(state))
+        if self.air.start():
+            log.info("空中滑鼠開始（來源 %s）", source)
+            self._register_air_esc()
+            self.hub.publish({"type": "air_mouse", "op": "start", "active": True, "source": source,
+                              "state": self.air_public()})
+            self.ui_show(source="air_mouse")  # 一定看得到那條「空中滑鼠開啟中」
+        return self.air_public()
+
+    def air_mouse_toggle(self, source: str = "hotkey") -> None:
+        try:
+            self.air_mouse_set(not self.air.active, source)
+        except GestureError as exc:
+            self.hub.publish({"type": "air_mouse", "op": "refused", "active": False, "message": exc.message})
+
+    def air_mouse_stop(self, reason: str) -> None:
+        if self.air.stop(time.monotonic(), reason) is not None:
+            self._air_stopped(reason)
+
+    def _air_stopped(self, reason: str) -> None:
+        if self._air_esc_stop:
+            try:
+                self._air_esc_stop()
+            except Exception:  # noqa: BLE001
+                log.exception("放掉 Esc 快捷鍵失敗")
+            self._air_esc_stop = None
+        self.hub.publish({"type": "air_mouse", "op": "stop", "active": False, "reason": reason,
+                          "state": self.air_public()})
+
+    def _register_air_hotkey(self) -> None:
+        """空中滑鼠的開關（預設 Ctrl+Alt+M）：只有在設定裡打開了才註冊。"""
+        if self._air_hotkey_stop:
+            self._air_hotkey_stop()
+            self._air_hotkey_stop = None
+        self.air_hotkey_error = ""
+        cfg = self.config.air_mouse
+        if not cfg.enabled or not cfg.hotkey:
+            return
+        try:
+            self._air_hotkey_stop = self.platform.start_hotkey_listener(
+                cfg.hotkey, lambda: self.executor.submit(self.air_mouse_toggle, "hotkey"))
+        except PlatformError as exc:
+            self.air_hotkey_error = str(exc)
+            log.warning("%s", exc)
+
+    def _register_air_esc(self) -> None:
+        """空中滑鼠開著的時候，Esc 是全域的「停」（停了就放掉，Esc 回到原本的用途）。"""
+        if self._air_esc_stop:
+            return
+        try:
+            self._air_esc_stop = self.platform.start_hotkey_listener(
+                ["esc"], lambda: self.executor.submit(self.air_mouse_stop, "esc"))
+        except PlatformError as exc:
+            log.warning("空中滑鼠的 Esc 註冊不了（還是可以用 %s、雙手張開停住停下來）：%s",
+                        "+".join(self.config.air_mouse.hotkey) or "按鈕", exc)
 
     # ------------------------------------------------------------ 設定熱重載
 
@@ -429,6 +597,14 @@ class Runtime:
         old = self.config
         self.config = new
         self._sync_engine()  # 綁定改了＝要評估的手勢跟著改；參數改了＝引擎的門檻跟著改
+        with self._det_lock:
+            self.navigator.set_config(new.navigation)
+        self.air.set_config(new.air_mouse)
+        if new.air_mouse != old.air_mouse:
+            if not new.air_mouse.enabled:
+                self.air_mouse_stop("disabled")
+            if (new.air_mouse.enabled, new.air_mouse.hotkey) != (old.air_mouse.enabled, old.air_mouse.hotkey):
+                self._register_air_hotkey()
         if (new.app.port, new.app.browser, new.app.window) != (old.app.port, old.app.browser, old.app.window):
             log.info("[app] 的 port／browser／window 要重新啟動才會生效（layout、sidebar_width 馬上生效）")
         if new.app.summon_hotkey != old.app.summon_hotkey:

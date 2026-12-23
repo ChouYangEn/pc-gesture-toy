@@ -1,0 +1,211 @@
+// 用手操作工具列的畫面（server 的 nav 事件，gestures/navigator.py）＋實驗室「空中滑鼠開啟中」的那一條。
+//
+//   window.GTNav(core) → { onEvent(ev), applyState(st), frame(now) }
+//
+// 焦點怎麼動一律交給 layout 的 nav()（orbs.js：跟鍵盤同一套 ↑ ↓ ← → Enter），這裡只畫：
+//   - 焦點圈更亮、每走一格「喀」一下（.nav-tick）
+//   - 一個小小的捏的指示（跟著焦點那一格；捏住時收緊）
+//   - 提示「捏住上下選・放開進入・左右換頁」＋現在停在哪一個
+// 空中滑鼠開著時：最上面一條很明顯的橫幅（Esc／快捷鍵／雙手張開停住都能停），收成一條時那一條也變色。
+// 這支不執行任何動作；設定檔來的字（球、選項的名字）一律 textContent。
+'use strict';
+(function () {
+  const STOP_WORD = {
+    lost: '手離開鏡頭太久', both_palms: '雙手張開停住', esc: 'Esc', hotkey: '快捷鍵', lock: '手勢鎖鎖上了',
+    ui: '', disabled: '設定裡關掉了', shutdown: '', recording: '正在錄手勢',
+  };
+
+  window.GTNav = function (core) {
+    const { S, ICON } = core;
+    const el = core.el;
+    let hint = null, hintLabel = null, hintWhere = null, pinch = null, banner = null;
+    let active = false;      // 一次捏正在進行
+    let hand = null;
+    let pointUntil = 0;      // 食指模式：最近有沒有在指
+    let endTimer = 0;
+
+    function ensure() {
+      if (hint) return;
+      hint = el('div', 'nav-hint');
+      hint.id = 'nav-hint';
+      hint.setAttribute('role', 'status');
+      hint.hidden = true;
+      const top = el('div', 'nav-hint-top');
+      hintWhere = el('span', 'nav-hint-where');
+      hintLabel = el('b', 'nav-hint-label');
+      top.append(hintWhere, hintLabel);
+      const how = el('div', 'nav-hint-how');
+      [['pinch', '捏住上下選'], ['check', '放開進入'], ['arrow-left', '左右換頁']].forEach(([icon, text], i) => {
+        if (i) how.append(el('span', 'nav-hint-dot', '・'));
+        const s = el('span', 'nav-hint-step');
+        s.innerHTML = ICON(icon);
+        s.append(text);
+        how.append(s);
+      });
+      hint.append(top, how);
+
+      pinch = el('div', 'nav-pinch');
+      pinch.id = 'nav-pinch';
+      pinch.setAttribute('aria-hidden', 'true');
+      pinch.append(el('span', 'nav-pinch-ring'), el('span', 'nav-pinch-dot'));
+
+      banner = el('div', 'air-banner');
+      banner.id = 'air-banner';
+      banner.setAttribute('role', 'alert');
+      banner.hidden = true;
+      const ic = el('span', 'air-banner-icon');
+      ic.innerHTML = ICON('cursor');
+      const words = el('span', 'air-banner-words');
+      words.append(el('b', '', '空中滑鼠開啟中'), el('small', 'air-banner-how', ''));
+      const tag = el('span', 'air-banner-tag', '實驗室 · 測試中');
+      const stop = el('button', 'air-banner-stop', '停止');
+      stop.type = 'button';
+      stop.addEventListener('click', () => stopAir());
+      banner.append(ic, words, tag, stop);
+      document.body.append(hint, pinch, banner);
+    }
+
+    const layout = () => core.layout();
+    // 看得到才導覽：收起來、視窗被縮小（document.hidden）、對話框開著的時候，捏不能在看不到的地方選、執行東西
+    const canNav = () => {
+      const L = layout();
+      return !!(L && L.nav && S.visible && !document.hidden && !document.body.classList.contains('has-modal'));
+    };
+
+    // ---------------------------------------------------------------- 用手操作工具列
+    function where(info) {
+      if (!info) return '';
+      if (info.zone === 'stack') return '選項 ' + (info.index + 1) + '／' + info.count;
+      return info.index === 0 ? '狀態' : '球 ' + info.index + '／' + (info.count - 1);
+    }
+    function showHint(info, point) {
+      hint.hidden = false;
+      hint.classList.toggle('is-point', !!point);
+      hintWhere.textContent = where(info);
+      hintLabel.textContent = info ? info.label : '';
+    }
+    function tick(info, dir) {
+      showHint(info);
+      const L = layout();
+      const node = L && L.navTarget && L.navTarget();
+      if (node && !core.reduceMotion.matches) {
+        node.classList.remove('nav-tick', 'nav-tick-up', 'nav-tick-down');
+        void node.offsetWidth;
+        node.classList.add('nav-tick', dir < 0 ? 'nav-tick-up' : 'nav-tick-down');
+      }
+      hint.classList.remove('is-tick'); void hint.offsetWidth; hint.classList.add('is-tick');
+    }
+    function begin(ev) {
+      clearTimeout(endTimer);
+      active = true;
+      hand = ev.hand;
+      document.body.classList.add('is-nav');
+      const L = layout();
+      showHint(L && L.navInfo ? L.navInfo() : null);
+    }
+    function finish(delay) {
+      active = false;
+      clearTimeout(endTimer);
+      endTimer = setTimeout(() => {
+        if (active || performance.now() < pointUntil) return;
+        document.body.classList.remove('is-nav', 'is-nav-point');
+        if (hint) hint.hidden = true;
+      }, delay === undefined ? 900 : delay);
+    }
+
+    function onNav(ev) {
+      ensure();
+      if (!canNav()) return;
+      const L = layout();
+      switch (ev.op) {
+        case 'start': begin(ev); break;
+        case 'move': tick(L.nav('move', ev.delta), ev.delta); break;
+        case 'page': tick(L.nav('page', ev.dir), 0); break;
+        case 'point': {
+          pointUntil = performance.now() + 1200;
+          document.body.classList.add('is-nav', 'is-nav-point');
+          hand = ev.hand;
+          const before = L.navInfo();
+          const info = L.nav('point', ev.y);
+          if (info.index !== before.index) tick(info, info.index - before.index); else showHint(info, true);
+          hint.classList.add('is-point');
+          finish(1300);
+          break;
+        }
+        case 'activate': {
+          const node = L.navTarget && L.navTarget();
+          L.nav('activate');
+          if (node && !core.reduceMotion.matches) {
+            node.classList.remove('nav-press'); void node.offsetWidth; node.classList.add('nav-press');
+            setTimeout(() => node.classList.remove('nav-press'), 500);
+          }
+          showHint(L.navInfo());
+          break;
+        }
+        case 'cancel': core.toast('info', '捏太久了：這次不算（放開之前移動一下才會選）'); break;
+        case 'end': finish(); break;
+        default: break; // summon：server 自己把視窗叫出來
+      }
+    }
+
+    // 捏的指示：貼在焦點那一格的左邊；那隻手捏住時收緊
+    function placePinch() {
+      if (!pinch) return;
+      const on = (active || performance.now() < pointUntil) && S.visible && !document.body.classList.contains('is-strip');
+      pinch.classList.toggle('is-on', on);
+      if (!on) return;
+      const L = layout();
+      const node = L && L.navTarget && L.navTarget();
+      if (!node) return;
+      const r = node.getBoundingClientRect();
+      pinch.style.setProperty('--x', Math.max(15, Math.round(r.left - 18)) + 'px');
+      pinch.style.setProperty('--y', Math.round(r.top + r.height / 2) + 'px');
+      const h = (S.hands || []).find((x) => x.hand === hand);
+      pinch.classList.toggle('is-pinched', !!(h && h.pinch));
+    }
+
+    // ---------------------------------------------------------------- 實驗室：空中滑鼠
+    function setAir(state) {
+      S.air = Object.assign({}, S.air || {}, state || {});
+      const on = !!S.air.active;
+      document.body.classList.toggle('is-airmouse', on);
+      if (!banner) return;
+      banner.hidden = !on;
+      const keys = S.air.hotkey ? S.air.hotkey.split(' + ').map((k) => k.charAt(0).toUpperCase() + k.slice(1)).join('+') : '';
+      banner.querySelector('.air-banner-how').textContent =
+        '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
+    }
+    function stopAir() {
+      core.api('/api/lab/air-mouse', { on: false }).then((r) => setAir(r.air_mouse)).catch((e) => core.toast('err', e.message));
+    }
+    function onAir(ev) {
+      ensure();
+      if (ev.op === 'refused') { core.toast('err', ev.message || '空中滑鼠開不了'); return; }
+      if (ev.state) setAir(ev.state); else if ('active' in ev) setAir({ active: !!ev.active });
+      if (ev.op === 'start') core.toast('info', '空中滑鼠開了：食指移動游標、捏一下＝點、捏住＝拖曳');
+      else if (ev.op === 'stop') {
+        const why = STOP_WORD[ev.reason] !== undefined ? STOP_WORD[ev.reason] : String(ev.reason || '').replace(/^error: /, '出錯：');
+        core.toast(String(ev.reason || '').startsWith('error') ? 'err' : 'info', '空中滑鼠停了' + (why ? '（' + why + '）' : ''));
+      } else if (ev.op === 'click' && banner && !core.reduceMotion.matches) {
+        banner.classList.remove('is-click'); void banner.offsetWidth; banner.classList.add('is-click');
+      }
+    }
+    // 頁面有焦點時的 Esc（Windows 上開著的時候 Esc 本來就是全域的「停」）
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && S.air && S.air.active) { e.preventDefault(); e.stopPropagation(); stopAir(); }
+    }, true);
+
+    return {
+      onEvent(ev) {
+        if (ev.type === 'nav') onNav(ev);
+        else if (ev.type === 'air_mouse') onAir(ev);
+      },
+      applyState(st) {
+        ensure();
+        if (st.air_mouse) setAir(st.air_mouse);
+      },
+      frame() { placePinch(); },
+      stopAir,
+    };
+  };
+})();

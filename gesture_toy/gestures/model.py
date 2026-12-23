@@ -84,3 +84,13 @@ def ensure_model(cache_dir: Path, custom_path: str = "",
             f"可以手動下載 {MODEL_URL}\n放到 {target}"
         ) from exc
     return target
+
+
+def model_ready(cache_dir: Path, custom_path: str = "") -> bool:
+    """不用連網就有模型嗎（``[camera] model_path`` 指的檔、驗過的快取、包在 exe 裡的）。啟動時決定要不要直接開鏡頭用。"""
+    if custom_path:
+        return Path(os.path.expandvars(os.path.expanduser(custom_path))).is_file()
+    target = cache_dir / MODEL_NAME
+    if target.is_file() and sha256_of(target) == MODEL_SHA256:
+        return True
+    return bundled_model() is not None

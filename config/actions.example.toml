@@ -24,9 +24,11 @@ edge_reveal = true          # 滑鼠碰螢幕右邊就展開
 edge_dwell = 0.25           # 要在右邊停多久（秒）
 collapse_delay = 0.8        # 滑鼠離開多久後收起（秒；只有 dock = "edge" 會自動收）
 tray = true                 # 系統匣圖示（顯示／設定／鏡頭／結束）
+start_view = "status"       # 啟動時：status＝展開、狀態那一疊打開（鏡頭狀態、手勢）| rail＝只有一排球
 
 [camera]
-enabled = false             # 預設不開鏡頭；網頁右上角也能開關
+enabled = true              # 啟動就開鏡頭（只在鏡頭套件與手部模型都已經在的時候；沒裝就照常啟動、按鏡頭開關一鍵安裝）
+                            # 不想一開就開鏡頭：寫 false。隨時可以在狀態球（或按 C）關掉；開著時一定看得到「鏡頭開啟中」
 device = 0                  # 第幾支鏡頭
 mirror = true               # 自拍視角（你往右，畫面也往右）
 preview = true              # 網頁角落畫手的骨架（只有 21 個點，沒有影像）
@@ -71,6 +73,34 @@ cooldown = 0.8              # 觸發後冷卻幾秒
 # "left.fingers.1000.swipe_left" = "desktop-prev"   # 左手比食指往左滑：左邊的虛擬桌面
 # "fingers.1001.swipe_up" = "play-pause"            # 食指＋小指（搖滾）往上滑：播放／暫停
 # 其他內建：ui.box（手勢盒：用食指指、捏一下）、ui.practice（練習場）
+
+[navigation]
+# 用手操作右邊那一排球（開著鏡頭、啟動器展開的時候）：
+#   捏住（大拇指碰食指）往上／往下＝一格一格選；放開＝進入（打開那顆球、執行那個選項）
+#   捏住往左＝往裡面一頁（跟 ← 一樣：打開選項、展開子選單）；捏住往右＝退回（跟 → / Esc 一樣）
+#   捏一下就放開＝點一下；捏住不動超過 3 秒再放開＝取消；收成右邊一條時，捏住不動一下＝展開
+enabled = true
+hand = "any"                # any＝哪隻手都可以 | left | right
+step = 0.35                 # 上下移動幾個「手掌」＝一格
+acceleration = "low"        # off | low | high：手動得快，一下走更多格（像滑鼠的指標加速）
+pointer = false             # 食指模式：比「食指」，指尖的高度對到清單的位置；捏一下＝進入
+summon_hold = 0.8           # 收起來時捏住不動幾秒展開（0＝不用捏住展開）
+
+[air_mouse]
+# 實驗室（測試中）：食指尖移動電腦的滑鼠游標，捏一下＝左鍵、捏住＝拖曳、大拇指碰中指＝右鍵。
+# 它可以點到任何東西：預設關。打開之後用 hotkey 開始／停止；開著的時候 Esc、雙手張開停住也會停，
+# 手不見 lost_stop 秒自動停（docs/security.md「實驗室：空中滑鼠」）。
+enabled = false
+hand = "any"                # any | left | right
+margin_x = 0.15             # 鏡頭畫面左右各扣多少不用：中間那一塊對到整個主螢幕（手不用伸到鏡頭邊上）
+margin_y = 0.15
+min_cutoff = 1.0            # 平滑（1€ 濾波）：越小越穩、但越黏
+beta = 2.0                  # 越大，手快的時候越跟手
+acceleration = "off"        # off＝手指在哪、游標就在哪 | low | high（像滑鼠：慢的時候準、快的時候遠）
+right_click = true          # 大拇指碰中指＝右鍵
+scroll = false              # 食指＋中指上下移動＝捲動（還不穩，預設關）
+lost_stop = 3.0             # 手不見幾秒自動停
+hotkey = ["ctrl", "alt", "m"]   # 開始／停止
 
 [gesture_box]
 menu = "media"              # 手勢盒裡放哪一顆球的項目（要是 type = "menu" 的 id）
