@@ -36,10 +36,12 @@
       const nav = sec('navigation');
       const errs = errBox();
       const put = (values, msg) => save([{ op: 'set_section', section: 'navigation', values }], msg, errs).then(() => h.render());
-      body.append(note('開著鏡頭、啟動器展開的時候，不用碰滑鼠就能選工具。跟鍵盤是同一套：選、進入、換頁。'));
+      body.append(note('開著鏡頭、啟動器展開的時候，不用碰滑鼠就能選工具。跟鍵盤是同一套：選、進入、換頁。'
+        + '手先停一下再捏才算（滑動途中手指剛好靠在一起不算）。'));
       const map = el('div', 'lab-map');
       map.append(
-        mapRow('捏住往上／往下', '↑ ↓', '一格一格選（在球之間，或打開的選項裡）'),
+        mapRow('捏住往上／往下', '↑ ↓', '一格一格選（在球之間，或打開的選項裡）；選項很多時選到哪裡就捲到哪裡'),
+        mapRow('在球那一排往下拉到底', '↓', '停在最下面的「收起」：再快速捏一下就收起來'),
         mapRow('快速捏一下', 'Enter', '進入：打開那顆球、執行那個選項（手剛伸進來就捏的不算）'),
         mapRow('捏住往左', '←', '往裡面一頁：打開選項、展開子選單（選項就在左邊）'),
         mapRow('捏住往右', '→', '退回上一頁（往球那邊回去）'),

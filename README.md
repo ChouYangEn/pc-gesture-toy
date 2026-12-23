@@ -57,9 +57,13 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 |---|---|
 | ![手指組合](docs/screenshots/settings-fingers.jpg) | ![手指組合的小表](docs/screenshots/settings-fingers-matrix.jpg) |
 
-| 用手操作工具列：捏住往下三格、往左進到「工具」、再往下一格 | 設定 → 用手操作工具列 | 實驗室：空中滑鼠（開著，最下面那一條隨時可以停） |
-|---|---|---|
-| ![用手操作工具列](docs/screenshots/sidebar-nav.jpg) | ![手勢操作的設定](docs/screenshots/settings-nav.jpg) | ![空中滑鼠](docs/screenshots/settings-lab.jpg) |
+| 用手操作工具列：停住再捏，往下三格、往左進到「工具」、再往下一格 | 往下拉到底：最後一站是「收起」，快速捏一下就收起來 |
+|---|---|
+| ![用手操作工具列](docs/screenshots/sidebar-nav.jpg) | ![往下拉到底是收起](docs/screenshots/sidebar-hide.jpg) |
+
+| 設定 → 用手操作工具列 | 實驗室：空中滑鼠（開著，最下面那一條隨時可以停） |
+|---|---|
+| ![手勢操作的設定](docs/screenshots/settings-nav.jpg) | ![空中滑鼠](docs/screenshots/settings-lab.jpg) |
 
 收起來縮成右邊一條光、滑鼠碰右邊就展開（原生視窗；示意圖是把兩張截圖放進一個假的桌面）：
 

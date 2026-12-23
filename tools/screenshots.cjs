@@ -44,8 +44,21 @@ function freshHome() {
   return { home, local };
 }
 
-function startApp(port, extra) {
+// 一個現在沒人用的 port（同一台機器上可能同時跑著別的 GestureToy、e2e）：呼叫端給的號碼只是提示，被佔了就換一個
+function freePort(want) {
+  const net = require('net');
+  const listen = (p) => new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(p, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+  });
+  return listen(want).catch(() => listen(0));
+}
+
+async function startApp(want, extra) {
   const { home, local } = freshHome();
+  const port = await freePort(want);
   return new Promise((resolve, reject) => {
     const child = spawn(PY, ['-m', 'gesture_toy', '--dry-run', '--no-browser', '--port', String(port), ...extra], {
       cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: 'utf-8', GESTURE_TOY_HOME: home, LOCALAPPDATA: local },
@@ -525,7 +538,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
 
   // 11) 用手操作工具列（捏住上下選、左右換頁）與實驗室的空中滑鼠。真的手勢要真的鏡頭：這裡把 server 會送的
   //    nav／air_mouse 事件直接從 /api/events 送給頁面（跟 5) 一樣攔截），手是合成的 21 個點（--fake-camera 同一個產生器）
-  if (anyOf('sidebar-nav.jpg', 'settings-lab.jpg', 'settings-nav.jpg')) {
+  if (anyOf('sidebar-nav.jpg', 'sidebar-hide.jpg', 'settings-lab.jpg', 'settings-nav.jpg')) {
   app = await startApp(8851, ['--camera', 'off']);
   const pinchHand = (x, y, pose) => JSON.parse(require('child_process').execFileSync(PY, ['-c',
     'import json, sys; from gesture_toy.gestures.synthetic import hand; '
@@ -561,12 +574,30 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
       { type: 'nav', op: 'page', hand: 'right', dir: 'in' }, { type: 'nav', op: 'move', hand: 'right', delta: 1 }]);
     await page.goto(app.url);
     await page.waitForSelector('#nav-hint:not([hidden])', { timeout: 10000 });
-    await page.waitForTimeout(1300);
+    await page.waitForTimeout(2600);  // 球升起來、那一疊對著到位的球重新擺好、捏的指示跟過去
     await page.evaluate(() => {
       document.querySelectorAll('.toast').forEach((t) => t.remove());  // 第一次啟動的提示
       document.querySelectorAll('[data-conn]').forEach((e) => { e.dataset.ok = 'true'; });  // 事件只送一次：不是斷線
     });
     await shot(page, 'sidebar-nav.jpg');
+    await page.context().close();
+  }
+
+  if (wanted('sidebar-hide.jpg')) {
+    page = await open(browser, null, SIDEBAR);
+    // 球那一排捏住一直往下拉：最後一站是內建的「收起」（狀態球 → 6 顆球 → 收起），提示寫「最下面」
+    await scripted(page, {}, [hands(pinchHand(0.58, 0.55, 'pinch'), true),
+      { type: 'detector', state: 'idle', hand: true, lib: { hands: [{ hand: 'right', present: true, pose: 'pose.ok' }] } },
+      { type: 'nav', op: 'start', hand: 'right', visible: true }, { type: 'nav', op: 'move', hand: 'right', delta: 4 },
+      { type: 'nav', op: 'move', hand: 'right', delta: 3 }]);
+    await page.goto(app.url);
+    await page.waitForSelector('#nav-hint:not([hidden])', { timeout: 10000 });
+    await page.waitForTimeout(2600);
+    await page.evaluate(() => {
+      document.querySelectorAll('.toast').forEach((t) => t.remove());
+      document.querySelectorAll('[data-conn]').forEach((e) => { e.dataset.ok = 'true'; });
+    });
+    await shot(page, 'sidebar-hide.jpg');
     await page.context().close();
   }
 

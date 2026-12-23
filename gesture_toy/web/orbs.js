@@ -799,6 +799,9 @@
       anims.push($('#o-hero').animate([
         { transform: 'translateY(26px)', opacity: 0 }, { transform: 'none', opacity: 1 },
       ], { duration: SOFT.ms, delay: 160, easing: SOFT.easing, fill: 'backwards' }));
+      // 升起來的途中就打開了一疊（啟動時的狀態那一疊、剛叫出來就用手捏著選）：那時球還在半路上，
+      // 那一疊是對著半路的球擺的。球都到位了再擺一次（被 sink／cancel 打斷的就算了）
+      Promise.all(anims.map((a) => a.finished)).then(() => place(), () => {});
     }
 
     function sink() {
