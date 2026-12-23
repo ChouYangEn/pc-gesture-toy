@@ -12,7 +12,8 @@
 
 ## 下載、安裝、第一次執行
 
-1. GitHub 上這個 repo → 右邊 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)**（標著 Pre-release）→
+1. GitHub 上這個 repo → 右邊 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)**（標著 Pre-release；**第一個公開的是 v0.4.0**，
+   之前的是只有擁有者看得到的 draft）→
    **Assets** → **GestureToy-Setup-X.Y.Z.exe**。旁邊的 `GestureToy-Setup-X.Y.Z.exe.sha256` 與 Release 說明最後一段有它的 SHA-256，
    可以用 `Get-FileHash .\GestureToy-Setup-X.Y.Z.exe` 核對。
 2. 還沒發成 Release 的版本（例如還沒改版本號的新 commit）：**Actions** → 左邊 **windows** → 最新一次**綠色勾勾**的 run →
@@ -358,7 +359,14 @@ CI 驗不到的（要在擁有者的 Windows 上手動看）：真的鏡頭、�
 - **版本只有一個地方**：`pyproject.toml` 的 `version`（`gesture_toy/__init__.py` 的 `__version__` 要一樣，
   `ci_report.py version` 與 `build.ps1` 不一樣就失敗）。tag＝`v<版本>`，指到這次的 commit（`$GITHUB_SHA`）。
   v0.2.0 是 zip 版；**v0.3.0 起是安裝程式**。
-- **同一個版本只發一次**：那個 tag 已經在了就跳過並留一個 notice（之後的 push 不會失敗、也不會重複發）。
+- **0.4.0 之前的版本不公開**（擁有者，2026-12：還沒做好）：建成 **draft**（還是標 prerelease），只有 repo 的擁有者看得到、
+  不會建出公開的 tag；說明的第一段寫「內部測試版（不公開）」（`packaging/release-notes.md` 的 `<!-- internal -->` 那一段，
+  `ci_report.py notes` 只在 draft 留下）。**從 v0.4.0 起**才是公開的 prerelease。版本照 PEP 440 比（`ci_report.py release-kind`：
+  `0.4.0rc1` 也算之前）；`tests/test_packaging.py::test_versions_before_0_4_0_are_never_public` 釘住。
+  這個 session 自己的 token 不能建、改、刪 Release——只有 workflow 的 `GITHUB_TOKEN` 能（就是這一步）；draft 要公開或刪掉，
+  擁有者在 GitHub 的 Release 頁面按。
+- **同一個版本只發一次**：那個版本已經有 Release（**含 draft**：draft 沒有公開的 tag，只看 tag 會一直重複建 draft，所以先問
+  `gh release view <tag>`，它找得到 draft）或 tag 已經在了，就跳過並留一個 notice（之後的 push 不會失敗、也不會重複發）。
   要發新版：把 `pyproject.toml` 與 `gesture_toy/__init__.py` 的版本一起往上加，再 push。
 - **預覽版（prerelease）**：還沒在真的 webcam 上試過。真的用過、確定可以了，再到 GitHub 的 Release 頁面把「Set as a pre-release」取消。
 - 附件：`GestureToy-Setup-X.Y.Z.exe`、`GestureToy-Setup-X.Y.Z.exe.sha256`（內容 `<sha256> *GestureToy-Setup-X.Y.Z.exe`，跟參考專案一樣）。

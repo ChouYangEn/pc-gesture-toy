@@ -15,6 +15,7 @@
     python packaging/ci_report.py newfiles dist/GestureToy reports/dist-files.txt --title selftest  # 多了檔＝寫在 exe 旁邊
     python packaging/ci_report.py verdict                        # 讀 OUTCOME_*／SUMMARY_* 環境變數，有失敗就 exit 1
     python packaging/ci_report.py version                        # pyproject.toml 的版本（跟 gesture_toy.__version__ 不一樣就 exit 1）
+    python packaging/ci_report.py release-kind 0.3.0             # draft（0.4.0 之前：內部測試，不公開）或 public
     python packaging/ci_report.py notes packaging/release-notes.md dist/GestureToy-Setup-0.3.0.exe reports/release-notes.md \
         --version 0.3.0                                          # Release 的說明：範本＋安裝檔的 SHA-256＋來源
 
@@ -338,6 +339,43 @@ def read_version(root: Path = ROOT) -> str:
     return version
 
 
+# 擁有者（2026-12）：0.4.0 之前的版本還沒做好，**不公開**——Release 建成 draft（不會建出公開的 tag），
+# 從 0.4.0 起才是公開的 prerelease。release-notes.md 的 <!-- internal --> 那一段只留在 draft 裡。
+PUBLIC_FROM = (0, 4, 0)
+_PRE = re.compile(r"^(a|b|c|rc|alpha|beta|pre|preview|dev)", re.I)
+
+
+def version_key(ver: str) -> tuple[tuple[int, ...], int]:
+    """'0.3.0' → ((0, 3, 0), 1)；'0.4.0rc1'、'0.4.0.dev2' → ((0, 4, 0), 0)：預發行排在同號的正式版前面（跟 PEP 440 一樣）。"""
+    m = re.match(r"^v?(\d+(?:\.\d+)*)(.*)$", ver.strip())
+    if not m:
+        raise ValueError(f"not a version: {ver!r}")
+    nums = tuple(int(x) for x in m.group(1).split("."))
+    nums = nums + (0,) * max(0, len(PUBLIC_FROM) - len(nums))
+    rest = m.group(2).lstrip(".-_")
+    return nums, 0 if rest and _PRE.match(rest) else 1
+
+
+def is_public(ver: str) -> bool:
+    """這個版本的 Release 能不能公開（0.4.0 起）；之前的建成 draft。"""
+    return version_key(ver) >= (PUBLIC_FROM, 1)
+
+
+def release_kind(ver: str) -> int:
+    try:
+        print("public" if is_public(ver) else "draft")
+    except ValueError as exc:
+        annotate("error", str(exc), title="release")
+        return 1
+    return 0
+
+
+def _internal_block(body: str, keep: bool) -> str:
+    """<!-- internal --> … <!-- /internal -->：draft 留下內容（拿掉標記），公開的整段拿掉。"""
+    pat = re.compile(r"^<!-- internal\b[^\n]*-->\n(.*?)^<!-- /internal -->\n", re.S | re.M)
+    return pat.sub(lambda m: m.group(1) if keep else "", body)
+
+
 def version() -> int:
     try:
         print(read_version())
@@ -358,7 +396,7 @@ def sha256_file(path: Path) -> str:
 def notes(template: Path, setup: Path, out: Path, ver: str, env=os.environ) -> int:
     """Release 的說明＝checked-in 的範本（{version} 換掉）＋這一次建出來的安裝檔的 SHA-256 與來源。"""
     digest = sha256_file(setup)
-    body = _read(template).replace("{version}", ver).rstrip()
+    body = _internal_block(_read(template), keep=not is_public(ver)).replace("{version}", ver).rstrip()
     rows = [f"| 檔案 | `{setup.name}`（{_mb(setup.stat().st_size)}） |", f"| SHA-256 | `{digest}` |",
             f"| 核對檔 | `{setup.name}.sha256`（內容：`<SHA-256> *{setup.name}`） |"]
     sha = env.get("GITHUB_SHA", "")
@@ -418,6 +456,8 @@ def main(argv: list[str] | None = None) -> int:
     nf.add_argument("--title", required=True)
     sub.add_parser("verdict")
     sub.add_parser("version")
+    rk = sub.add_parser("release-kind")
+    rk.add_argument("version")
     nt = sub.add_parser("notes")
     nt.add_argument("template", type=Path)
     nt.add_argument("setup", type=Path)
@@ -445,6 +485,8 @@ def main(argv: list[str] | None = None) -> int:
         return newfiles(args.folder, args.listing, args.title)
     if args.cmd == "version":
         return version()
+    if args.cmd == "release-kind":
+        return release_kind(args.version)
     if args.cmd == "notes":
         return notes(args.template, args.setup, args.out, args.version)
     return verdict()

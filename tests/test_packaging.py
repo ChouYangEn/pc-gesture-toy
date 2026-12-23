@@ -593,6 +593,47 @@ def test_release_notes_get_the_version_and_the_setup_hash(ci, tmp_path):
     assert ci.outputs()["sha256"] == hashlib.sha256(setup.read_bytes()).hexdigest()
 
 
+# ---------------------------------------------------------------- 擁有者：0.4.0 之前的版本不公開（draft）
+
+@pytest.mark.parametrize("ver,public", [("0.3.0", False), ("0.3.9", False), ("0.3", False), ("v0.3.0", False),
+                                        ("0.4.0rc1", False), ("0.4.0b2", False), ("0.4.0.dev3", False),
+                                        ("0.4.0", True), ("v0.4.0", True), ("0.4", True), ("0.4.0.post1", True),
+                                        ("0.4.1", True), ("0.10.0", True), ("1.0.0", True)])
+def test_versions_before_0_4_0_are_never_public(ci, ver, public):
+    assert ci.PUBLIC_FROM == (0, 4, 0)
+    assert ci.is_public(ver) is public
+    assert ci.main(["release-kind", ver]) == 0
+
+
+def test_the_current_version_is_released_as_what_the_owner_decided(ci, capsys):
+    ver = ci.read_version()
+    ci.main(["release-kind", ver])
+    assert capsys.readouterr().out.strip() == ("public" if ci.is_public(ver) else "draft")
+
+
+def test_workflow_creates_drafts_below_0_4_0_and_never_duplicates_them():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    release = text[text.index("- name: Publish the GitHub prerelease"):]
+    run = release[release.index("run: |"):]
+    # 同一個版本已經有 Release（含 draft：draft 沒有公開的 tag）→ 跳過；再看 tag
+    assert run.index("gh release view $tag") < run.index("git/ref/tags/$tag") < run.index("gh release create")
+    assert "python packaging/ci_report.py release-kind $version" in run
+    assert "if ($kind -eq 'draft') { $flags += '--draft' }" in run and "$flags = @('--prerelease')" in run
+    assert "@flags" in run[run.index("gh release create"):] and "--prerelease\n" not in run  # prerelease 一律、draft 照版本
+
+
+def test_release_notes_say_internal_only_for_drafts(ci, tmp_path):
+    setup = tmp_path / "GestureToy-Setup-0.3.0.exe"
+    setup.write_bytes(b"MZ" + b"\0" * 18)
+    for ver, internal in (("0.3.0", True), ("0.4.0", False)):
+        out = tmp_path / f"notes-{ver}.md"
+        assert ci.notes(PACKAGING / "release-notes.md", setup, out, ver, {}) == 0
+        text = out.read_text(encoding="utf-8")
+        assert ("內部測試版（不公開）" in text) is internal, ver
+        assert "<!--" not in text and "測試版（Beta）" in text  # 標記一律拿掉；Beta 的說明一律在
+        assert ("第一個公開的版本是 v0.4.0" in text) is internal
+
+
 def test_workflow_publishes_a_prerelease_only_when_everything_passed():
     text = WORKFLOW.read_text(encoding="utf-8")
     release = text[text.index("- name: Publish the GitHub prerelease"):]

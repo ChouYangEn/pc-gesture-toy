@@ -97,7 +97,8 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 兩條路，選一條：
 
 - **安裝程式（不用裝 Python，建議）**：**下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**。
-  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**，
+  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**
+  （**第一個公開的安裝程式是 v0.4.0**；在那之前請用下面的 start.bat），
   雙擊、照著精靈按下一步（不用系統管理員），裝完從 **開始** 功能表的 **GestureToy** 開。鏡頭套件與手部模型都包在裡面。
   細節在下面「[不想裝 Python：安裝程式](#不想裝-python安裝程式)」。
 - **start.bat（從原始碼跑、要改程式）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），

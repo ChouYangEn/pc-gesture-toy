@@ -1,3 +1,8 @@
+<!-- internal: 0.4.0 之前的版本才留這一段（ci_report.py notes 照版本留下或拿掉；docs/build.md「發 Release」） -->
+> **內部測試版（不公開）**：v{version} 還沒做好，所以這個 Release 是 **draft**，只有 repo 的擁有者看得到，
+> 也沒有公開的 tag。給擁有者自己裝來試；**第一個公開的版本是 v0.4.0**。
+
+<!-- /internal -->
 > **測試版（Beta）／預覽版（prerelease）**：GestureToy v{version} 是測試版。由 GitHub Actions 在 Windows 上自動建置，
 > 通過了整套測試、`start.bat check`、exe 的自我檢查（`--selftest`），並且在同一台機器上**真的安裝、啟動、跑著的時候升級、
 > 跑著的時候解除安裝**過一次；但**還沒有在真的 webcam 上試過**。滑鼠、鍵盤、快捷鍵、設定畫面可以照常用，

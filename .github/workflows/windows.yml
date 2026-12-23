@@ -254,8 +254,11 @@ jobs:
 
       # 只有 push 到 main、而且全部綠了才發 Release（同一個 run，不另外花分鐘數）：預覽版（測試版）——還沒在真的 webcam 上試過。
       # PR、手動按的 run 建一樣的安裝程式（artifact 下載得到），但不發。
+      # 擁有者：0.4.0 之前的版本不公開——建成 draft（還是標 prerelease；draft 不會建出公開的 tag），0.4.0 起才公開
+      # （ci_report.py release-kind；版本照 PEP 440 比，0.4.0rc1 也算之前）。
       # 附件＝安裝檔＋它的 .sha256（跟 KaraStrum、MuSheefacT 一樣；沒有可攜 zip：參考專案也沒有，docs/build.md）。
-      # tag＝v<pyproject.toml 的版本>、指到這次的 commit；那個 tag 已經存在就跳過（之後的 push 不會失敗、不會重複發）。
+      # tag＝v<pyproject.toml 的版本>、指到這次的 commit；那個版本已經有 Release（含 draft：draft 沒有公開的 tag，
+      # 只看 tag 會重複建 draft，所以先問 gh release view）或 tag 已經存在就跳過（之後的 push 不會失敗、不會重複發）。
       # 要發新版：把 pyproject.toml 與 gesture_toy/__init__.py 的版本一起往上加。
       - name: Publish the GitHub prerelease
         id: release
@@ -270,19 +273,32 @@ jobs:
           $version = python packaging/ci_report.py version
           if ($LASTEXITCODE -ne 0) { Write-Host $version; exit 1 }
           $tag = "v$version"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "::notice title=release::a release for $tag already exists (published or draft), so no new release was made (bump the version in pyproject.toml and gesture_toy/__init__.py to publish another)"
+            exit 0
+          }
           gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "::notice title=release::tag $tag already exists, so no new release was made (bump the version in pyproject.toml and gesture_toy/__init__.py to publish another)"
             exit 0
           }
+          $kind = python packaging/ci_report.py release-kind $version
+          if ($LASTEXITCODE -ne 0) { Write-Host $kind; exit 1 }
+          $flags = @('--prerelease')
+          if ($kind -eq 'draft') { $flags += '--draft' }
           $setup = "dist/GestureToy-Setup-$version.exe"
           python packaging/ci_report.py notes packaging/release-notes.md $setup reports/release-notes.md --version $version
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh release create $tag $setup "$setup.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "GestureToy $tag Beta (Windows x64)" --notes-file reports/release-notes.md --prerelease
+          gh release create $tag $setup "$setup.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "GestureToy $tag Beta (Windows x64)" --notes-file reports/release-notes.md @flags
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error title=release::gh release create $tag failed (exit $LASTEXITCODE)"
             exit 1
           }
           $url = gh release view $tag --repo $env:GITHUB_REPOSITORY --json url --jq .url
-          Write-Host "::notice title=release::published $tag as a prerelease with $(Split-Path $setup -Leaf) and its .sha256: $url"
+          if ($kind -eq 'draft') {
+            Write-Host "::notice title=release::created $tag as a DRAFT prerelease (internal test build, not public; the first public version is 0.4.0) with $(Split-Path $setup -Leaf) and its .sha256: $url"
+          } else {
+            Write-Host "::notice title=release::published $tag as a prerelease with $(Split-Path $setup -Leaf) and its .sha256: $url"
+          }
           exit 0
