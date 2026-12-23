@@ -307,6 +307,17 @@ def test_hand_search_uses_the_one_hand_model_between_second_hand_searches():
     assert "".join(pattern) == "2111112111112"  # 每 6 格找一次第二隻手
     s.ran(False, 2)
     assert not s.one()                      # 兩隻手：每一格都用兩隻手的
+    s.ran(False, 1, edge=True)
+    assert not s.one()                      # 一隻手、但在畫面邊上：每一格都用兩隻手的（只追一隻的那個在邊上比較早跟丟）
+    s.ran(False, 1, edge=False)
+    assert s.one()
+
+
+def test_at_edge_reads_the_palm_centre_of_the_first_hand():
+    def res(x, y):
+        return SimpleNamespace(hand_landmarks=[[SimpleNamespace(x=x, y=y)] * 21])
+    assert camera._at_edge(res(0.05, 0.5)) and camera._at_edge(res(0.5, 0.95))
+    assert not camera._at_edge(res(0.5, 0.5)) and not camera._at_edge(SimpleNamespace(hand_landmarks=[]))
 
 
 def test_mediapipe_hands_falls_back_to_the_two_hand_model_in_the_same_frame(monkeypatch):

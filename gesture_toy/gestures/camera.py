@@ -363,6 +363,7 @@ DEVICE_GATE = DeviceGate()
 
 
 SECOND_HAND_EVERY = 6  # 只看到一隻手的時候：每幾格才用「兩隻手」的模型找一次第二隻手（:class:`HandSearch`）
+ONE_HAND_EDGE = 0.15   # 手掌中心離畫面邊這麼近（比例）：每一格都用兩隻手的模型（它每一格都找手掌，手在邊上比較不會跟丟）
 
 
 class HandSearch:
@@ -373,24 +374,39 @@ class HandSearch:
     MediaPipe 不能中途改 ``num_hands``，所以建兩個：上一格只有一隻手 → 這一格用只追一隻手的那個，每 :data:`SECOND_HAND_EVERY`
     格（30 fps 時一秒 5 次）才用兩隻手的那個找第二隻手；找到第二隻就每一格都用兩隻手的；只追一隻的那個跟丟了，同一格馬上
     改用兩隻手的再找一次（不會少看一格）。代價：第二隻手伸進來最多晚 :data:`SECOND_HAND_EVERY` 格才被看到（雙手張開停住要 1 秒，
-    另一隻手的武裝要停 0.5 秒，都在裡面）。純 Python：只決定這一格用哪一個（測試直接造）。"""
+    另一隻手的武裝要停 0.5 秒，都在裡面）。手在畫面邊上（:data:`ONE_HAND_EDGE`）每一格都用兩隻手的：只追一隻的那個在最邊上
+    比較早跟丟（量過：小的手在左右邊 5% 就丟，兩隻手的追到 0.1～0.3%；邊上 15% 改用兩隻手的之後一樣），偵測範圍不能因為省時間變小。
+    純 Python：只決定這一格用哪一個（測試直接造）。"""
 
     def __init__(self, every: int = SECOND_HAND_EVERY) -> None:
         self.every = max(1, every)
         self.last = 0     # 上一格看到幾隻手
         self.since = 0    # 離上一次用兩隻手的模型幾格
+        self.edge = False  # 上一格那隻手在畫面邊上
 
     def one(self) -> bool:
         """這一格先用只追一隻手的那個嗎。"""
-        return self.last == 1 and self.since < self.every - 1
+        return self.last == 1 and not self.edge and self.since < self.every - 1
 
-    def ran(self, one: bool, n: int) -> None:
+    def ran(self, one: bool, n: int, edge: bool = False) -> None:
         self.since = self.since + 1 if one else 0
         self.last = n
+        self.edge = edge
 
 
 def _count(result) -> int:
     return len(getattr(result, "hand_landmarks", None) or [])
+
+
+def _at_edge(result) -> bool:
+    """結果裡的第一隻手，手掌中心（手腕＋四個指根）離畫面邊 < :data:`ONE_HAND_EDGE` 嗎（座標是 0～1，跟鏡像無關）。"""
+    try:
+        pts = result.hand_landmarks[0]
+        x = sum(float(pts[i].x) for i in (0, 5, 9, 13, 17)) / 5
+        y = sum(float(pts[i].y) for i in (0, 5, 9, 13, 17)) / 5
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return False
+    return min(x, y, 1.0 - x, 1.0 - y) < ONE_HAND_EDGE
 
 
 class _MediaPipeHands:
@@ -426,10 +442,11 @@ class _MediaPipeHands:
         if self._one is not None and search.one():
             result = self._one.detect_for_video(image, ts_ms)
             if _count(result) == 1:
-                search.ran(True, 1)
+                search.ran(True, 1, _at_edge(result))
                 return result
         result = self._landmarker.detect_for_video(image, ts_ms)  # 兩隻手的（或只追一隻的跟丟了：同一格再找一次）
-        search.ran(False, _count(result))
+        n = _count(result)
+        search.ran(False, n, n == 1 and _at_edge(result))
         return result
 
     def close(self) -> None:
