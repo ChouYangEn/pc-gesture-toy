@@ -1,4 +1,4 @@
-"""掃原始碼守規矩：UTF-8 一律明寫、不准 shell=True、影像不落地、只綁 127.0.0.1、.ps1 只能 ASCII、沒有個資。"""
+"""掃原始碼守規矩：UTF-8 一律明寫、不准 shell=True、影像不落地、MediaPipe 不給路徑、只綁 127.0.0.1、.ps1 只能 ASCII、沒有個資。"""
 
 from __future__ import annotations
 
@@ -76,6 +76,15 @@ def test_camera_frames_never_leave_memory():
     """影像不寫檔、不編碼、不顯示：這些 OpenCV 函式整個套件都不准出現。"""
     forbidden = re.compile(r"\b(imwrite|imencode|VideoWriter|imshow|namedWindow)\b")
     hits = [f"{f.relative_to(ROOT)}" for f in PKG.rglob("*.py") if forbidden.search(f.read_text(encoding="utf-8"))]
+    assert not hits, hits
+
+
+def test_mediapipe_never_gets_a_file_path():
+    """MediaPipe 的原生程式在 Windows 上用 ANSI 開檔：路徑有中文（中文的使用者名稱）就開不了（v0.3.0 的 CI）。
+    模型一律由 Python 讀成 bytes 給 ``model_asset_buffer``（``camera.base_options``），程式與工具都不准給 ``model_asset_path``。"""
+    given = re.compile(r"""model_asset_path\s*=|["']model_asset_path["']""")
+    files = [*PKG.rglob("*.py"), *(ROOT / "tools").glob("*.py"), *(ROOT / "packaging").glob("*.py")]
+    hits = [f"{f.relative_to(ROOT)}" for f in files if given.search(f.read_text(encoding="utf-8"))]
     assert not hits, hits
 
 

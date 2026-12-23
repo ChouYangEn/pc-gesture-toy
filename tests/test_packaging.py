@@ -150,6 +150,72 @@ def test_frozen_selftest_insists_on_the_bundled_camera_parts(frozen, tmp_path):
     assert r.failed, lines
 
 
+def _fake_camera_packages(monkeypatch) -> dict:
+    """假的 OpenCV／numpy／MediaPipe（``importlib.util.find_spec`` 找得到）；回傳的 dict 記下交給 MediaPipe 的 ``BaseOptions``。"""
+    import importlib.machinery
+    import types
+    from dataclasses import dataclass
+
+    seen: dict = {}
+
+    @dataclass
+    class BaseOptions:  # mediapipe 1.x 的欄位
+        model_asset_path: str | None = None
+        model_asset_buffer: bytes | None = None
+        cpu_num_threads: int | None = None
+
+    class Landmarker:
+        def detect_for_video(self, image, ts):
+            return types.SimpleNamespace(hand_landmarks=[])
+
+        def close(self):
+            seen["closed"] = True
+
+    def create(options):
+        seen["base_options"] = options["base_options"]
+        return Landmarker()
+
+    def module(name: str, **attrs) -> None:
+        mod = types.ModuleType(name)
+        mod.__spec__ = importlib.machinery.ModuleSpec(name, None)
+        mod.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, mod)
+
+    module("cv2", __version__="0-fake", COLOR_BGR2RGB=4, flip=lambda f, code: f, cvtColor=lambda f, code: f)
+    module("numpy", __version__="0-fake", uint8="uint8", zeros=lambda shape, dtype=None: shape)
+    module("mediapipe", __version__="0-fake", Image=lambda image_format, data: data,
+           ImageFormat=types.SimpleNamespace(SRGB=1))
+    module("mediapipe.tasks")
+    module("mediapipe.tasks.python", BaseOptions=BaseOptions, vision=types.SimpleNamespace(
+        HandLandmarkerOptions=lambda **kw: kw, RunningMode=types.SimpleNamespace(VIDEO="VIDEO"),
+        HandLandmarker=types.SimpleNamespace(create_from_options=create)))
+    return seen
+
+
+def test_selftest_hands_the_model_to_mediapipe_as_bytes_from_a_chinese_folder(frozen, monkeypatch, tmp_path):
+    """v0.3.0 第一次在 Windows CI 裝進「測試 使用者\\GestureToy 程式」：裝好的 exe ``--selftest`` 的鏡頭那一項
+    ``FileNotFoundError('Unable to open file at …\\_internal\\models\\hand_landmarker.task')``——MediaPipe 的原生程式
+    在 Windows 上用 ANSI 開檔。模型改由 Python 讀、``model_asset_buffer`` 給（``camera.base_options``）。
+    Linux 的 MediaPipe 開得了 UTF-8 的路徑，所以這裡看的是**給了什麼**（bytes、沒有路徑），不是等它壞。"""
+    seen = _fake_camera_packages(monkeypatch)
+    internal = tmp_path / "測試 使用者" / "GestureToy 程式" / "_internal"
+    (internal / "models").mkdir(parents=True)
+    model = internal / "models" / modelmod.MODEL_NAME
+    model.write_bytes(b"\x00fake hand model\xff")
+    monkeypatch.setattr(sys, "_MEIPASS", str(internal))
+    monkeypatch.setattr(modelmod, "MODEL_SHA256", hashlib.sha256(model.read_bytes()).hexdigest())
+    lines: list[str] = []
+    r = Report(lines.append)
+    selftest.check_camera(r, tmp_path)
+    text = "\n".join(lines)
+    want = f"[OK] Hand model (bundled, SHA-256 ok, {selftest.NON_ASCII_NOTE}) loads and runs"
+    assert not r.failed and want in text, text
+    assert seen["base_options"].model_asset_path is None
+    assert seen["base_options"].model_asset_buffer == model.read_bytes() and seen["closed"]
+    # 冒煙測試把 exe 裝進中文資料夾，找的就是這一行（兩邊的字要一樣）
+    assert f'$modelLine = "{want}"' in SMOKE_PS1.read_text(encoding="utf-8")
+
+
 # ---------------------------------------------------------------- packaging/launcher.py：exe 的入口
 
 @pytest.fixture
@@ -622,12 +688,16 @@ def test_workflow_creates_drafts_below_0_4_0_and_never_duplicates_them():
     assert "@flags" in run[run.index("gh release create"):] and "--prerelease\n" not in run  # prerelease 一律、draft 照版本
 
 
-def test_release_notes_say_internal_only_for_drafts(ci, tmp_path):
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_release_notes_say_internal_only_for_drafts(ci, tmp_path, eol):
+    """CRLF：Windows 的 checkout（git 的 autocrlf）——v0.3.0 在 Windows CI 上公開版的說明留下了 <!-- internal --> 標記。"""
     setup = tmp_path / "GestureToy-Setup-0.3.0.exe"
     setup.write_bytes(b"MZ" + b"\0" * 18)
+    template = tmp_path / "release-notes.md"
+    template.write_bytes((PACKAGING / "release-notes.md").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", eol))
     for ver, internal in (("0.3.0", True), ("0.4.0", False)):
         out = tmp_path / f"notes-{ver}.md"
-        assert ci.notes(PACKAGING / "release-notes.md", setup, out, ver, {}) == 0
+        assert ci.notes(template, setup, out, ver, {}) == 0
         text = out.read_text(encoding="utf-8")
         assert ("內部測試版（不公開）" in text) is internal, ver
         assert "<!--" not in text and "測試版（Beta）" in text  # 標記一律拿掉；Beta 的說明一律在
@@ -799,7 +869,7 @@ INNO_BUILTINS = {
     "ParamCount", "ParamStr", "CompareText", "Trim", "GetEnv", "ExpandConstant", "AddBackslash",
     "RemoveBackslashUnlessRoot", "FileExists", "GetVersionNumbers", "Log", "Exec", "IntToStr", "SysErrorMessage",
     "CreateOleObject", "GetExceptionMessage", "WizardIsTaskSelected", "DeleteFile", "DirExists", "DelTree",
-    "ExtractFileName", "RemoveDir", "UninstallSilent", "SuppressibleMsgBox", "FmtMessage", "CustomMessage", "MsgBox",
+    "ExtractFileName", "ExtractFileDir", "RemoveDir", "UninstallSilent", "SuppressibleMsgBox", "FmtMessage", "CustomMessage", "MsgBox",
 }
 
 
@@ -844,6 +914,10 @@ def test_smoke_test_covers_install_upgrade_and_both_uninstall_choices():
     for want in ("--selftest", '"--no-browser", "--port"', "run\\instance.json", "install-2.log",
                  "GestureToy.exe --stop: exit code 0", "uninstall-1.log", "uninstall-2.log",
                  "your settings are kept (default)", "settings removed (/DELETEUSERDATA)",
-                 "nothing written into the program folder", "[switch]$WithShortcuts", "exit $fails.Count"):
+                 "nothing written into the program folder", "[switch]$WithShortcuts", "exit $fails.Count",
+                 "upgrade without autostart removed the Startup shortcut", "Start menu shortcut starts the installed exe"):
         assert want in smoke, want
+    # 捷徑的目標一律用 Unicode 的 API 讀：WScript.Shell 把中文讀成「??」（v0.3.0 的 CI）
+    assert "IShellLinkW" in smoke and "-ComObject Shell.Application" in smoke and "-ComObject WScript.Shell" not in smoke
+    assert "CreateOleObject('Shell.Application')" in _section("Code") and "CreateOleObject('WScript.Shell')" not in _section("Code")
     assert "StopGestureToy" in _section("Code") and "GestureToy.exe --stop: exit code" in _section("Code")

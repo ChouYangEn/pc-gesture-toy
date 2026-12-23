@@ -675,8 +675,14 @@ def test_a_stuck_old_thread_still_blocks_the_new_open_until_it_lets_go(bench, tm
         rt.shutdown()
 
 
-def test_after_giving_up_the_camera_switch_retries(bench, tmp_path, platform):
-    bench.closed_backends = {0}
+@pytest.mark.parametrize("os_name", ["nt", "posix"])
+def test_after_giving_up_the_camera_switch_retries(bench, tmp_path, platform, monkeypatch, os_name):
+    """runtime 開的鏡頭照**這台機器**的作業系統挑後端（``camera.backends``）。v0.3.0 在 Windows CI 上這一項一直失敗：
+    只關了 CAP_ANY，Windows 先試的 DirectShow 照樣打得開，所以永遠等不到 error（不是太慢）。
+    每個後端都關掉，兩種作業系統的順序都跑一次（在 Linux 上也走得到 Windows 那條路）。"""
+    real = cameramod.backends
+    monkeypatch.setattr(cameramod, "backends", lambda _os=None: real(os_name))
+    bench.closed_backends = {0, 700, 1400}  # CAP_ANY、CAP_DSHOW、CAP_MSMF：哪一個都打不開
     rt, _ = make_runtime(tmp_path, platform)
     try:
         rt.camera_on()

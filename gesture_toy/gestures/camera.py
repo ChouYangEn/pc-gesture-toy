@@ -133,8 +133,16 @@ def inference_threads(cores: int | None = None) -> int:
 
 
 def base_options(model: Path, BaseOptions) -> object:
-    """``BaseOptions``：模型＋執行緒數（舊版 mediapipe 沒有 ``cpu_num_threads`` 就不給）。"""
-    kw = {"model_asset_path": str(model)}
+    """``BaseOptions``：模型＋執行緒數（舊版 mediapipe 沒有 ``cpu_num_threads`` 就不給）。**建 Hand Landmarker 一律經過這裡。**
+
+    模型由 Python 讀成 bytes、用 ``model_asset_buffer`` 交給 MediaPipe，**永遠不給路徑**（``model_asset_path``）：
+    MediaPipe 的原生程式在 Windows 上用系統的 ANSI 編碼開檔，路徑裡有中文就開不了
+    （``FileNotFoundError: Unable to open file at …``）。台灣很多 Windows 使用者名稱是中文，安裝位置
+    （``%LOCALAPPDATA%\\Programs\\GestureToy``）與狀態資料夾（``%LOCALAPPDATA%\\GestureToy``）都在它底下——
+    v0.3.0 第一次在 CI 裝進中文資料夾，裝好的 exe 的 ``--selftest`` 就撞到這個。Python 讀檔走 Unicode 的 API，沒有這個問題。
+    SHA-256 在這之前驗過（``model.ensure_model``）；mediapipe 0.10 與 1.x 的 ``BaseOptions`` 都有 ``model_asset_buffer``。
+    """
+    kw = {"model_asset_buffer": Path(model).read_bytes()}
     if "cpu_num_threads" in getattr(BaseOptions, "__dataclass_fields__", {}):
         kw["cpu_num_threads"] = inference_threads()
     return BaseOptions(**kw)

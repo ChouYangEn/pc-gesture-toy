@@ -192,16 +192,20 @@ begin
 end;
 
 { 開機啟動的捷徑：這次沒勾（例如升級時把勾拿掉），而「啟動」資料夾裡的 GestureToy.lnk 開的就是這一份，就刪掉它；
-  開別的東西的（例如 tools\autostart.ps1 給原始碼版建的）不動。 }
+  開別的東西的（例如 tools\autostart.ps1 給原始碼版建的）不動。
+  捷徑的目標用 Shell.Application 讀（Unicode）：WScript.Shell 的捷徑物件走系統的 ANSI 編碼，安裝資料夾有系統編碼
+  沒有的字（例如中文的使用者名稱、英文版 Windows）就讀成「??」、永遠對不上（v0.3.0 的 CI 冒煙測試）。 }
 function ShortcutTarget(Lnk: String): String;
 var
-  WshShell, ShellLink: Variant;
+  ShellApp, LnkFolder, LnkItem, LnkObj: Variant;
 begin
   Result := '';
   try
-    WshShell := CreateOleObject('WScript.Shell');
-    ShellLink := WshShell.CreateShortcut(Lnk);
-    Result := ShellLink.TargetPath;
+    ShellApp := CreateOleObject('Shell.Application');
+    LnkFolder := ShellApp.NameSpace(ExtractFileDir(Lnk));
+    LnkItem := LnkFolder.ParseName(ExtractFileName(Lnk));
+    LnkObj := LnkItem.GetLink;
+    Result := LnkObj.Path;
   except
     Log('cannot read ' + Lnk + ': ' + GetExceptionMessage);
   end;

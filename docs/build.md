@@ -71,6 +71,30 @@ PyInstaller 建的 exe 偶爾會被防毒（含 Windows Defender）誤判，因�
   設定也可以直接在 GestureToy 的「設定」畫面改。
 - 環境變數 `GESTURE_TOY_HOME` 會把設定與本機資料都改到那一個資料夾（測試用）；安裝程式的解除安裝也認得它。
 
+### 路徑裡有中文
+
+台灣很多 Windows 使用者名稱是中文，所以程式資料夾（`%LOCALAPPDATA%\Programs\GestureToy`）、設定、本機資料的路徑
+**都可能有中文**；CI 的冒煙測試就裝在名稱有中文與空格的資料夾（runner 的系統編碼是 cp1252，中文全都不在裡面）。
+v0.3.0 第一次這樣裝，裝好的 exe 開不了手部模型：MediaPipe 的原生程式在 Windows 上用系統的 ANSI 編碼開檔
+（`FileNotFoundError: Unable to open file at …\GestureToy 程式\_internal\models\hand_landmarker.task`）。
+之後盤點了每一個把路徑交給原生程式（或 COM）的地方：
+
+| 交給誰 | 怎麼給 | 中文路徑 |
+|---|---|---|
+| MediaPipe：手部模型 | **Python 讀成 bytes、給 `model_asset_buffer`**（`camera.base_options`，鏡頭與 `--selftest` 都經過它；`test_rules.py` 擋 `model_asset_path`） | 修好了；冒煙測試看裝好的 exe 的 selftest 有沒有「Hand model (bundled, SHA-256 ok, from a non-ASCII folder) loads and runs」 |
+| MediaPipe：CA 憑證（`BaseOptions` 自己帶 `certifi` 的路徑） | UTF-8 的路徑 | 沒看到本機模型會讀它（看起來是從網路拿模型才用）；同一個 selftest 從中文資料夾真的建 landmarker、跑一格，讀不到的話那一行會失敗 |
+| 手部模型的下載、暫存檔（`.part`）、SHA-256 | Python 的 `open`、`os.replace` | 沒問題（Python 在 Windows 上一律用 Unicode 的 API） |
+| OpenCV | 只開鏡頭（裝置編號）；隱私規矩本來就不准 `imwrite`／`VideoWriter`，也沒有 `imread`（`tools/perf_report.py` 用 `imdecode` 解 Python 讀的 bytes） | 沒有路徑 |
+| pywebview／WebView2 | `private_mode`：資料夾是 pywebview 自己在 `%TEMP%` 開的，經 .NET 的字串（Unicode）給 WebView2；視窗圖示用 `ExtractIconW` | 沒問題 |
+| pythonnet（`clr_loader`） | `Python.Runtime.dll` 的路徑用 UTF-8 給它自己的載入器 | selftest 的「pythonnet loads」在冒煙測試裡就是從中文資料夾載入 |
+| 系統匣圖示（pystray） | 存成暫存的 .ico、`LoadImageW` | 沒問題 |
+| Win32（`win32.py`、`instance.py`、launcher 的訊息框） | 全部是 `…W` 的 API；`win32.py` 不碰任何圖示或檔案路徑 | 沒問題 |
+| 子行程、開檔案與網址 | argv list（`CreateProcessW`）、`os.startfile`（`ShellExecuteW`） | 沒問題 |
+| 安裝程式的 `[Code]`：「啟動」資料夾的捷徑開的是不是這一份 | `Shell.Application` 讀捷徑的目標（Unicode）；原本的 `WScript.Shell` 走 ANSI，讀成 `??`、永遠對不上 | 修好了；冒煙測試升級時拿掉「自動啟動」，看捷徑有沒有被刪 |
+| `tools/autostart.ps1`（原始碼版的開機啟動） | 用 `WScript.Shell` 建捷徑（ANSI） | **沒有修、沒有驗**：系統編碼（cp950）有的字（常用的繁體中文）應該沒問題；沒有的字（Big5 以外的罕用字）目標可能會壞。只影響原始碼版 |
+
+新的地方要把路徑交給原生程式：先想能不能給 bytes；不行就要在冒煙測試（中文資料夾）裡真的跑到它。
+
 ### 升級
 
 **下載新版的 GestureToy-Setup 直接執行就好**：同一個 AppId，所以它認得已經裝了、裝回同一個資料夾、沿用你上次勾的選項；
@@ -324,7 +348,7 @@ GestureToy 怎麼對應：
 | Build | PyInstaller one-folder、視窗程式、瘦身（log 在 `reports/pyinstaller.txt`，拿掉了什麼在 `reports/pruned.txt`） |
 | Selftest | `dist\GestureToy\GestureToy.exe --selftest`，180 秒內要結束碼 0；`APPDATA`／`LOCALAPPDATA` 指到暫存資料夾，跑完 exe 資料夾**多一個檔都算失敗** |
 | Build the installer | `powershell -File packaging\build.ps1 -PinnedInno`（Windows PowerShell 5.1，跟擁有者的 .bat 同一支）：下載固定的 Inno Setup 6.7.4、編出 `GestureToy-Setup-X.Y.Z.exe`＋`.sha256`；summary 列出程式資料夾與安裝檔的大小、`_internal` 裡最大的幾樣、瘦身拿掉了什麼 |
-| Install, run, upgrade and uninstall it | `packaging\smoke_test.ps1 -WithShortcuts`（runner 用完就丟，所以捷徑都真的建、真的檢查），一項一行 `[OK]`／`[XX]`：裝（檔案、登錄、三種捷徑）→ 裝好的 exe `--selftest` → 真的起來（首頁、`run\instance.json`、設定檔出現）→ **跑著的時候再裝一次**（安裝程式先 `--stop`、仍是同一筆登錄、程式資料夾沒有多檔）→ **跑著的時候解除安裝**（先 `--stop`；程式、登錄、捷徑都不見、設定與 log 保留、run 檔不見）→ 再裝一次、`/DELETEUSERDATA` 解除安裝（設定與本機資料也不見）。安裝／解除安裝的 log 一起放進 `ci-reports` |
+| Install, run, upgrade and uninstall it | `packaging\smoke_test.ps1 -WithShortcuts`（runner 用完就丟，所以捷徑都真的建、真的檢查），一項一行 `[OK]`／`[XX]`：裝（檔案、登錄、三種捷徑：目標用 Unicode 的 `IShellLinkW` 讀，開始功能表的那個真的打開一次、看跑起來的是不是裝好的 exe，再 `--stop`）→ 裝好的 exe `--selftest`（含「從中文資料夾載入手部模型」那一行）→ 真的起來（首頁、`run\instance.json`、設定檔出現）→ **跑著的時候再裝一次**（安裝程式先 `--stop`、仍是同一筆登錄、程式資料夾沒有多檔；這次不勾「自動啟動」：「啟動」資料夾的捷徑要被刪、另外兩個留著）→ **跑著的時候解除安裝**（先 `--stop`；程式、登錄、捷徑都不見、設定與 log 保留、run 檔不見）→ 再裝一次、`/DELETEUSERDATA` 解除安裝（設定與本機資料也不見）。安裝／解除安裝的 log 一起放進 `ci-reports` |
 | Upload | 安裝程式本身（`archive: false`：下載下來就是那個 exe，不會再包一層 zip），冒煙測試過了才上傳 |
 | Verdict | 一行看完全部；任何一區不是 success（包括被跳過）就讓 job 失敗 |
 | Release | **只在 push 到 `main`、而且前面全部 success 才跑**：tag `v<版本>` 已經存在就只留一個 notice 跳過；不存在就 `gh release create`（預覽版、指到這次的 commit、附上安裝程式與 `.sha256`） |
@@ -346,7 +370,7 @@ gh api repos/<owner>/<repo>/check-runs/<job_id>/annotations \
 ```
 
 CI 驗不到的（要在擁有者的 Windows 上手動看）：真的鏡頭、真的送鍵與視窗聚焦（runner 沒有使用者在操作）、
-原生視窗（WebView2）＋系統匣模式下的 `--stop`（CI 用的是不開視窗的 `--no-browser`）、安裝精靈的畫面與「要不要刪資料」的對話框
+原生視窗（WebView2）＋系統匣模式下的 `--stop`（CI 的檢查都用不開視窗的 `--no-browser`；從捷徑打開的那一次是原生視窗，`--stop` 有沒有讓它自己結束只記一行 `[--]`，不算成敗）、安裝精靈的畫面與「要不要刪資料」的對話框
 （CI 是靜默安裝）、SmartScreen 與防毒的反應、擁有者的 cp950 系統編碼（runner 是 cp1252，能抓到同一類錯，但不是同一個編碼）。
 
 ---

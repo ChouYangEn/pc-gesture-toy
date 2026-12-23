@@ -307,6 +307,7 @@ def _fake_camera_modules(detect_ms: float = 25.0, fail_after: int | None = None)
     @dataclass
     class BaseOptions:
         model_asset_path: str | None = None
+        model_asset_buffer: bytes | None = None
         cpu_num_threads: int | None = None
 
     class Landmarker:
@@ -363,7 +364,8 @@ class _Sink:
 @pytest.fixture
 def fake_camera(monkeypatch, tmp_path):
     _FakeCap.instances.clear()
-    model = tmp_path / "hand_landmarker.task"
+    model = tmp_path / "測試 使用者" / "hand_landmarker.task"  # 台灣常見的中文使用者名稱＋空格（v0.3.0 的 CI 撞到的）
+    model.parent.mkdir()
     model.write_bytes(b"fake")
 
     def start(**kw):
@@ -393,6 +395,9 @@ def test_camera_worker_reads_and_infers_on_separate_threads(fake_camera):
     assert not w.is_alive()
     assert cap.props.get(38) == 1                                     # 緩衝只要一格
     assert created["options"]["base_options"].cpu_num_threads in (1, 2)  # MediaPipe 的執行緒數
+    # 模型讀成 bytes 給 MediaPipe、不給路徑：原生程式在 Windows 上開不了有中文的路徑（camera.base_options）
+    assert created["options"]["base_options"].model_asset_buffer == b"fake"
+    assert created["options"]["base_options"].model_asset_path is None
     frames = [c for c in calls if c[0] >= 0]
     stamps = [ts for _, ts, _ in frames]
     assert stamps == sorted(set(stamps))                              # VIDEO 模式的時間戳嚴格遞增
@@ -520,7 +525,7 @@ def test_report_explains_a_dim_room_and_a_busy_cpu():
     assert "提示" not in ok
 
 
-def test_mediapipe_threads_and_older_mediapipe_without_the_option():
+def test_mediapipe_threads_and_older_mediapipe_without_the_option(tmp_path):
     from gesture_toy.gestures import camera
 
     assert camera.inference_threads(2) == 1 and camera.inference_threads(4) == 2 and camera.inference_threads(16) == 2
@@ -528,11 +533,37 @@ def test_mediapipe_threads_and_older_mediapipe_without_the_option():
     @dataclass
     class OldBaseOptions:  # mediapipe 0.10：沒有 cpu_num_threads
         model_asset_path: str | None = None
+        model_asset_buffer: bytes | None = None
 
     @dataclass
     class NewBaseOptions:
         model_asset_path: str | None = None
+        model_asset_buffer: bytes | None = None
         cpu_num_threads: int | None = None
 
-    assert camera.base_options(Path("m.task"), OldBaseOptions) == OldBaseOptions("m.task")
-    assert camera.base_options(Path("m.task"), NewBaseOptions).cpu_num_threads == camera.inference_threads()
+    model = tmp_path / "m.task"
+    model.write_bytes(b"model")
+    assert camera.base_options(model, OldBaseOptions) == OldBaseOptions(model_asset_buffer=b"model")
+    assert camera.base_options(model, NewBaseOptions).cpu_num_threads == camera.inference_threads()
+
+
+def test_the_real_mediapipe_gets_the_model_as_bytes_not_a_chinese_path(tmp_path):
+    """裝好的 exe 在「測試 使用者\\GestureToy 程式」裡開不了模型（v0.3.0 的 CI：MediaPipe 的原生程式在 Windows 上用 ANSI 開檔）。
+    用**這台機器上真的 mediapipe** 的 ``BaseOptions`` 確認：給的是 bytes、沒有路徑，原生程式拿到的也一樣（1.x 的 ``to_ctypes``、
+    0.10 的 ``to_pb2``）。Linux 開得了 UTF-8 的路徑，所以看給了什麼，不等它壞。"""
+    tasks = pytest.importorskip("mediapipe.tasks.python")
+    from gesture_toy.gestures import camera
+
+    folder = tmp_path / "測試 使用者" / "GestureToy 程式"
+    folder.mkdir(parents=True)
+    model = folder / "hand_landmarker.task"
+    data = b"\x00not a real model\xff" * 3
+    model.write_bytes(data)
+    opts = camera.base_options(model, tasks.BaseOptions)
+    assert opts.model_asset_path is None and opts.model_asset_buffer == data
+    if hasattr(opts, "to_ctypes"):  # mediapipe 1.x：交給原生程式的 C 結構
+        c = opts.to_ctypes()
+        assert c.model_asset_path is None and c.model_asset_buffer_count == len(data)
+    else:  # mediapipe 0.10：protobuf
+        pb = opts.to_pb2()
+        assert not pb.model_asset.file_name and pb.model_asset.file_content == data
