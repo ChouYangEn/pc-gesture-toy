@@ -138,6 +138,8 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/gestures/{gesture}/simulate"),
         (("POST",), "/api/camera"),
         (("POST",), "/api/camera/install"),
+        # 實驗室的空中滑鼠：只收 {"on": bool}，要先在設定裡打開（→ docs/security.md「實驗室：空中滑鼠」）
+        (("POST",), "/api/lab/air-mouse"),
         (("POST",), "/api/ui/hide"),
         (("POST",), "/api/ui/panel"),
         (("POST",), "/api/ui/show"),

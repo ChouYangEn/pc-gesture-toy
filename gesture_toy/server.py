@@ -376,6 +376,20 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
                                 status_code=409)
         return JSONResponse({"started": True}, status_code=202)
 
+    @app.post("/api/lab/air-mouse", dependencies=guarded)
+    async def lab_air_mouse(request: Request) -> JSONResponse:
+        """實驗室的空中滑鼠：開始／停止。只收 ``{"on": true|false}``；要先在設定裡打開（``[air_mouse] enabled``），
+        不然 409。不收任何座標、按鍵、目標：游標只跟著鏡頭裡的手走（→ docs/security.md「實驗室：空中滑鼠」）。"""
+        body = await _json(request)
+        on = body.get("on")
+        if set(body) - {"on"} or not isinstance(on, bool):
+            raise HTTPException(status_code=422, detail='body must be {"on": true|false}')
+        try:
+            state = await run_in_threadpool(rt.air_mouse_set, on, "ui")
+        except GestureError as exc:
+            return _gesture_error(exc)
+        return JSONResponse({"air_mouse": state})
+
     @app.post("/api/ui/hide", dependencies=guarded)
     async def ui_hide() -> dict:
         await run_in_threadpool(rt.ui_hide, "ui")
