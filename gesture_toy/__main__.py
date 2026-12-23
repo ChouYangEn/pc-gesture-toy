@@ -5,6 +5,7 @@
     python -m gesture_toy --camera on     # 這次開鏡頭（不改設定檔）
     python -m gesture_toy --dry-run       # 什麼都不真的做（Linux 上一律是這樣）
     python -m gesture_toy --fake-camera   # 合成的手（示範用，隱含 --dry-run）
+    GestureToy.exe --selftest out.txt     # 打包好的 exe 自己檢查一遍（CI 跑它；exe 沒有主控台，結果寫進檔案）
 """
 
 from __future__ import annotations
@@ -28,8 +29,10 @@ log = logging.getLogger("gesture_toy")
 
 
 def home_dir() -> Path:
-    env = os.environ.get("GESTURE_TOY_HOME")
-    return Path(env) if env else configmod.REPO_ROOT / "var"
+    """本機狀態（模型、瀏覽器設定檔、log）。你的設定檔在 paths.config_dir()。"""
+    from . import paths
+
+    return paths.state_dir()
 
 
 def _utf8_stdio() -> None:
@@ -83,6 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="跟 --doctor 一起用：需要的時候在 .venv 裡 pip install（requirements 變了或套件不見了）")
     p.add_argument("--list-profiles", action="store_true",
                    help="列出 Chrome／Edge／Firefox 的帳號（網址動作的 profile 要寫的名字）就結束")
+    p.add_argument("--selftest", nargs="?", const="", metavar="REPORT",
+                   help="檢查這一份程式本身（套件、網頁、設定、手部模型、本機 server）就結束；"
+                        "給了檔名就把結果也寫進那個檔（打包好的 exe 沒有主控台）")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"GestureToy {__version__}")
     return p
@@ -118,6 +124,10 @@ def list_profiles() -> int:
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
     args = build_parser().parse_args(argv)
+    if args.selftest is not None or (args.doctor and getattr(sys, "frozen", False)):  # exe 沒有 .venv／pip：--doctor＝自我檢查
+        from . import selftest
+
+        return selftest.run(report=Path(args.selftest) if args.selftest else None, say=_say)
     if args.list_profiles:
         return list_profiles()  # 在開 log 檔之前：信箱一個字都不會進 log
     if args.doctor:
