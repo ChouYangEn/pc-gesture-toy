@@ -292,3 +292,341 @@ def test_dock_gives_up_quietly_when_the_window_never_appears(example_config, tmp
     assert rt._dock_when_ready(wait=0.05, step=0.01) is False
     assert sum(1 for c in plat.calls if c[0] == "dock-try") >= 2
     rt.shutdown()
+
+
+# ---------------------------------------------------------------- v0.4.0 P4：一個指示、那條光、暫停、收起是最後一格、open_at、idle_collapse
+# 設計：docs/plans/v040-experience.md 3.7、6.3、6.4、§11 P4；settings-redesign.md §7、§11.2。
+# 純函式（nav.js 的 window.GTIndicator）用 node 在一個假的 window 裡跑（沒有 node 就 skip）；真的點一遍、量延遲（A14、A15）
+# 是 tests/e2e/e2e.cjs 的「P4」那一段。
+
+import json  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from gesture_toy import indicator  # noqa: E402
+from gesture_toy.gestures.detector import MISS_REASONS  # noqa: E402
+from gesture_toy.platform import overlay  # noqa: E402
+
+WEB = Path(__file__).resolve().parent.parent / "gesture_toy" / "web"
+NAV_JS = WEB / "nav.js"
+
+PRESENCE_CASES = [
+    {"state": "off", "mode": "", "edge": ""},
+    {"state": "engaged", "mode": "nav", "edge": ""},
+    {"state": "engaged", "mode": "mouse", "edge": ""},
+    {"state": "engaged", "mode": "scroll", "edge": ""},
+    {"state": "engaged", "mode": "", "edge": ""},
+    {"state": "engaged", "mode": "mouse", "edge": "left"},
+    {"state": "engaged", "mode": "nav", "edge": "bottom"},
+    {"state": "paused", "mode": "mouse", "edge": ""},
+    {"state": "paused", "mode": "", "edge": "top"},
+]
+
+HARNESS = r"""
+const vm = require('vm');
+const fs = require('fs');
+const ctx = { window: {}, console, setTimeout, clearTimeout };
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
+const I = ctx.window.GTIndicator;
+const cases = JSON.parse(process.argv[2]);
+const out = { presence: [], locked: [], fallback: {}, pick: {}, strip: {}, parts: ctx.window.GTParts.map((p) => p.name),
+  miss: I.MISS_SAY, why: I.WHY_TEXT, hand: I.HAND_SOURCES };
+for (const p of cases) {
+  out.presence.push(I.of({ presence: p }, false));
+  out.locked.push(I.of({ presence: p, locked: true }, false));
+}
+out.fallback = {
+  airMoving: I.of({ presence: { state: 'off' }, air: { active: true, paused: false } }, false),
+  airPaused: I.of({ presence: { state: 'off' }, air: { active: true, paused: true } }, false),
+  navPinch: I.of({ presence: { state: 'off' } }, true),
+  nothing: I.of({}, false),
+  presenceWins: I.of({ presence: { state: 'paused', mode: 'nav' }, air: { active: true } }, true),
+};
+const ids = ['desktop', 'media', 'tools', 'web', 'snip'];
+const P = (mode, extra) => I.pickOpenAt(mode, Object.assign({ ids, last: 'web', playing: false, media: ['media'], hand: true }, extra || {}));
+out.pick = {
+  smartPlayingHand: P('smart', { playing: true }),
+  smartPlayingMouse: P('smart', { playing: true, hand: false }),
+  smartPlayingNoMediaOrb: P('smart', { playing: true, media: [] }),
+  smartIdle: P('smart'),
+  smartNoLast: P('smart', { last: '' }),
+  smartGoneLast: P('smart', { last: 'deleted' }),
+  last: P('last', { playing: true }),
+  top: P('top', { playing: true }),
+  status: P('status'),
+  empty: I.pickOpenAt('smart', { ids: [] }),
+};
+out.strip = {
+  off: I.stripOf({ vs: 'off', progress: 0, hand: false }),
+  watching: I.stripOf({ vs: 'watching', progress: 0, hand: true }),
+  arming: I.stripOf({ vs: 'arming', progress: 0.43, hand: true }),
+  armed: I.stripOf({ vs: 'armed', progress: 0.8, hand: true }),
+  over: I.stripOf({ vs: 'arming', progress: 7, hand: true }),
+  fired: I.stripOf({ vs: 'fired', progress: 1, hand: false }),
+};
+const cfg = (n, keys) => ({ camera: { num_hands: n }, gestures: { both_hold: 1.2 }, hotkeys: keys ? { 'ui.lock': keys } : {} });
+out.pauseHow = {
+  twoResume: I.pauseHow(cfg(2), true), twoPause: I.pauseHow(cfg(2), false), oneResume: I.pauseHow(cfg(1), true),
+  oneKeys: I.pauseHow(cfg(1, ['Ctrl', 'Alt', 'P']), true), twoKeys: I.pauseHow(cfg(2, ['Ctrl', 'Alt', 'P']), false), none: I.pauseHow(null, true),
+};
+out.system = {
+  fromEvent: ['session', 'secure', 'game', ''].map((code) => I.systemPause({ session: 'active', fullscreen: 'none', paused: !!code, code })),
+  fromState: [I.systemPause({ session: 'locked', fullscreen: 'none' }), I.systemPause({ session: 'active', fullscreen: 'game' }), I.systemPause(null)],
+  ind: ['session', 'secure', 'game'].map((code) => I.of({ system: { paused: true, code }, locked: true, presence: { state: 'engaged', mode: 'mouse', edge: 'left' } }, false)),
+  say: I.SYSTEM_SAY,
+};
+out.waiting = [I.camWaiting({ state: 'off', message: '鏡頭被別的程式用著' }), I.camWaiting({ state: 'off', message: '' }),
+  I.camWaiting({ state: 'watching', message: 'x' }), I.camWaiting({ state: 'error', message: 'x' }), I.camWaiting(null)];
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@pytest.fixture(scope="module")
+def ind():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("沒有 node")
+    r = subprocess.run([node, "-e", HARNESS, str(NAV_JS), json.dumps(PRESENCE_CASES)], capture_output=True, text=True,
+                       encoding="utf-8", shell=False, check=False, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_one_palette_for_the_web_and_the_cursor_halo():
+    """狀態球、那條光、橫幅（app.css 的 --ind-*）跟游標旁的光圈（P3，indicator.COLORS）是同一套顏色。"""
+    css = (WEB / "app.css").read_text(encoding="utf-8")
+    root = css[css.index(":root {"):css.index("}", css.index(":root {"))]
+    web = dict(re.findall(r"--ind-(\w+):\s*(#[0-9a-fA-F]{6})", root))
+    assert web == indicator.COLORS
+    assert indicator.COLORS["engaged"] == "#22d3ee" and indicator.COLORS["paused"] == "#fbbf24"  # 青＝接手、琥珀＝暫停
+    for state in ("off", "engaged", "paused"):
+        assert f'[data-presence="{state}"] {{ --ind: var(--ind-{state}); }}' in css
+
+
+def test_the_halo_hook_covers_every_overlay_state():
+    assert set(indicator.HALO_COLOR) == set(overlay.STATES)
+    assert indicator.rgb("engaged") == (0x22, 0xD3, 0xEE)
+    assert indicator.rgb("dragging") == indicator.rgb("engaged") and indicator.rgb("warn") == indicator.rgb("paused")
+    assert indicator.halo_state(None) is None and indicator.halo_state({"state": "off"}) is None
+    assert indicator.halo_state({"state": "engaged", "edge": "nowhere"}) == "engaged"  # 不認得的邊＝沒有預警
+    for case in PRESENCE_CASES:
+        got = indicator.halo_state(case)
+        assert got is None or got in overlay.STATES
+
+
+def test_the_web_and_the_halo_say_the_same_thing_for_a_presence_event(ind):
+    """一個 presence 事件（P1）：網頁的 GTIndicator.of() 跟光圈的 indicator.halo_state()／word() 說同一件事。"""
+    for case, web, web_locked in zip(PRESENCE_CASES, ind["presence"], ind["locked"]):
+        assert web["state"] == case["state"]
+        assert web["mode"] == ("" if case["state"] == "off" else case["mode"])
+        expect = None if web["state"] == "off" else "warn" if web["edge"] and web["state"] == "engaged" else web["state"]
+        assert indicator.halo_state(case) == expect, case
+        assert indicator.word(case) == web["word"], case
+        # 暫停全部手勢：不管手在做什麼，都是暫停（手回來也不會自己繼續）
+        assert web_locked["state"] == "paused" and web_locked["locked"] and web_locked["edge"] == ""
+        assert indicator.halo_state(case, locked=True) == "paused" and indicator.word(case, locked=True) == web_locked["word"]
+    words = {(c["state"], c["mode"]): w["word"] for c, w in zip(PRESENCE_CASES, ind["presence"])}
+    assert words[("engaged", "nav")] == "選" and words[("engaged", "mouse")] == "滑鼠" and words[("engaged", "scroll")] == "捲"
+    assert words[("paused", "mouse")] == "暫停中" and words[("off", "")] == ""
+
+
+def test_before_p1_the_indicator_falls_back_to_the_air_mouse_and_the_pinch(ind):
+    fb = ind["fallback"]
+    assert (fb["airMoving"]["state"], fb["airMoving"]["mode"], fb["airMoving"]["word"]) == ("engaged", "mouse", "滑鼠")
+    assert (fb["airPaused"]["state"], fb["airPaused"]["word"]) == ("paused", "暫停中")
+    assert (fb["navPinch"]["state"], fb["navPinch"]["mode"]) == ("engaged", "nav")
+    assert fb["nothing"]["state"] == "off"
+    assert (fb["presenceWins"]["state"], fb["presenceWins"]["mode"], fb["presenceWins"]["from"]) == ("paused", "nav", "presence")
+
+
+def test_open_at_preselects_and_says_why(ind):
+    """6.3 C：smart＝正在播 → 媒體（用手叫出才打開那一疊），否則上次用的；last、top、status；叫出本身什麼都不執行。"""
+    p = ind["pick"]
+    assert p["smartPlayingHand"] == {"index": 1, "open": True, "why": "playing"}
+    assert p["smartPlayingMouse"] == {"index": 1, "open": False, "why": "playing"}  # 滑鼠點出來：只放焦點（點下去才不會反而關掉）
+    assert p["smartPlayingNoMediaOrb"] == {"index": 3, "open": False, "why": "last"}
+    assert p["smartIdle"] == {"index": 3, "open": False, "why": "last"}
+    assert p["smartNoLast"] == p["smartGoneLast"] == {"index": 0, "open": False, "why": ""}
+    assert p["last"] == {"index": 3, "open": False, "why": "last"}  # last 不看在不在播
+    assert p["top"] == {"index": 0, "open": False, "why": ""}
+    assert p["status"] == {"index": -1, "open": True, "why": ""}
+    assert p["empty"]["index"] == 0
+    assert ind["why"] == {"playing": "因為正在播放", "last": "上次用的"}
+    assert set(ind["hand"]) == {"gesture", "simulate"}
+
+
+def test_the_collapsed_strip_shows_how_far_you_got(ind):
+    s = ind["strip"]
+    assert s["off"] == {"arm": "", "fill": 0, "hand": False}
+    assert s["watching"] == {"arm": "", "fill": 0, "hand": True}           # 看到手：亮一點
+    assert s["arming"]["arm"] == "arming" and 0.4 <= s["arming"]["fill"] <= 0.45  # 從下往上填
+    assert s["armed"] == {"arm": "armed", "fill": 0.8, "hand": True}         # 準備好：綠，剩下的時間
+    assert s["over"]["fill"] == 1 and s["fired"]["arm"] == ""
+
+
+def test_miss_lines_only_for_real_swipes_not_everyday_motion(ind):
+    """那條光說「差一點：再滑遠一點」只給準備好了卻沒滑成的；沒準備就滑（拿杯子、打字）不說，不然一直在閃。"""
+    miss = ind["miss"]
+    assert set(miss) <= set(MISS_REASONS)
+    assert "too_early" not in miss and "closed" not in miss
+    assert miss["too_short"] == "差一點：再滑遠一點"
+
+
+def test_the_indicator_part_writes_all_three_places_from_one_value(ind):
+    nav = NAV_JS.read_text(encoding="utf-8")
+    assert ind["parts"] == ["indicator"]  # 從 window.GTParts 接進來（不改 app.js）
+    paint = nav[nav.index("function paint(force)"):nav.index("function paintStrip()")]
+    assert "[strip(), $('#air-banner'), $('#nav-hint'), body]" in paint and "L.indicator(ind)" in paint
+    assert "setData(n, 'presence', ind.state)" in paint
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    hook = orbs[orbs.index("indicator(next) {"):orbs.index("preselect(source) {")]
+    assert "setData(s, 'presence', ind.state)" in hook and "$('#o-status')" in hook
+    grid = (WEB / "grid.js").read_text(encoding="utf-8")
+    assert "indicator(next) {" in grid and "$('#orb')" in grid[grid.index("indicator(next) {"):]
+
+
+def test_clicking_the_status_orb_pauses_and_the_stack_is_still_reachable():
+    """settings-redesign §7 第 1 條：狀態球點一下＝暫停／繼續；那一疊改成長按、右鍵、旁邊的箭頭（鍵盤 Enter 照舊）。"""
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    click = orbs[orbs.index("function onStatusClick()"):orbs.index("function onStatusDown(e)")]
+    assert "canPause()" in click and "core.run('ui.lock')" in click and "openStatus('mouse')" in click
+    assert "const canPause = () => core.camOn() || !!S.locked;" in orbs  # 鏡頭關著又沒暫停：點了照舊打開那一疊
+    mount = orbs[orbs.index("      mount() {"):orbs.index("      unmount() {")]
+    for wire in ("'contextmenu', onStatusMenu", "'pointerdown', onStatusDown", "insertBefore(statusMore"):
+        assert wire in mount, wire
+    assert "b.id = 'o-status-more'" in orbs and "HOLD_MS" in orbs
+    keys = orbs[orbs.index("      onKey(e) {"):]
+    assert "if (focusOrb === -1) { openStatus('key'); break; }" in keys
+    page = orbs[orbs.index("function renderStatusPage"):orbs.index("function coverageBox")]
+    assert "'暫停手勢'" in page and "'手勢鎖'" not in page
+
+
+def test_the_grid_has_the_hide_stop_too():
+    """0.3.0 的方塊格沒有「收起」那一格：現在首頁最後一格就是它（沒有數字、不能編輯、捏著選也走得到）。"""
+    grid = (WEB / "grid.js").read_text(encoding="utf-8")
+    render = grid[grid.index("function renderTiles"):grid.index("function hideTile")]
+    assert "if (!stack.length) wrap.append(hideTile(items.length));" in render
+    tile = grid[grid.index("function hideTile"):grid.index("function renderCrumbs")]
+    assert "tile-num" not in tile and "core.hide()" in tile and "contextmenu" not in tile
+    keys = grid[grid.index("      onKey(e) {"):grid.index("      status(st) {")]
+    assert "case 'End'" in keys and "!isHideTile(t)" in keys  # End 到它；數字鍵不會按到它
+    assert "(focus + 1) % n" not in keys  # 不繞回去
+    assert "navInfo()" in grid and "kind: isHideTile(t) ? 'hide'" in grid
+
+
+def test_end_lands_on_the_hide_orb_and_the_ends_bounce():
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "case 'End': e.preventDefault(); if (open) close(); setOrbFocus(orbs.length); break;" in orbs
+    assert "if (next === focusOrb) { bump(" in orbs
+    reveal = orbs[orbs.index("function reveal(box, node)"):orbs.index("function edges(box)")]
+    assert "Math.min(h + 8," in reveal  # 上下各留一格
+    nav = NAV_JS.read_text(encoding="utf-8")
+    assert "bump(info, ev.delta)" in nav and "function placeCount" in nav and "'第 ' +" in nav
+    css = (WEB / "nav.css").read_text(encoding="utf-8")
+    assert ".nav-end {" in css and ".nav-count {" in css
+
+
+def test_new_motion_respects_prefers_reduced_motion():
+    nav_css = (WEB / "nav.css").read_text(encoding="utf-8")
+    reduced = nav_css[nav_css.index("@media (prefers-reduced-motion: reduce)"):]
+    assert ".nav-end" in reduced
+    orbs_css = (WEB / "orbs.css").read_text(encoding="utf-8")
+    tail = orbs_css[orbs_css.rindex("prefers-reduced-motion"):]
+    assert 'o-status[data-presence="paused"] .o-status-orb' in tail and '[data-state="waiting"] .o-status-orb' in tail and "animation: none" in tail
+    app_css = (WEB / "app.css").read_text(encoding="utf-8")
+    assert ".edge-strip.is-fired span" in app_css[app_css.index("@media (prefers-reduced-motion: reduce)"):]
+
+
+def test_the_background_does_not_repaint_every_frame():
+    """A14／A15：以前背景三團光 filter: blur(80px)、地上的格子動 background-position，沒有 GPU 時一格 60～100 ms，
+    叫出來的那一下要等它。現在漸層本來就柔、格子只動 transform。"""
+    css = (WEB / "app.css").read_text(encoding="utf-8")
+    orb_bg = re.search(r"\.orb-bg \{[^}]*\}", css).group(0)
+    assert "filter" not in orb_bg
+    floor = css[css.index("@keyframes floor"):css.index("\n", css.index("@keyframes floor"))]
+    assert "transform" in floor and "background-position" not in floor
+
+
+def test_open_at_and_idle_collapse_reach_the_page():
+    for v in ("smart", "last", "top", "status"):
+        assert parse(f'[launcher]\nopen_at = "{v}"\n').public()["launcher_opts"]["open_at"] == v
+    assert parse("").public()["launcher_opts"] == {"open_at": "smart", "idle_collapse": 5.0, "after_run": "auto", "frequent": True}
+    assert parse("[launcher]\nidle_collapse = 0\n").launcher_opts.idle_collapse == 0  # 0＝不收
+    with pytest.raises(ConfigError) as exc:
+        parse('[launcher]\nopen_at = "middle"\nidle_collapse = 600\n')
+    text = "\n".join(exc.value.problems)
+    assert "open_at" in text and "idle_collapse" in text
+    nav = NAV_JS.read_text(encoding="utf-8")
+    idle = nav[nav.index("function armIdle()"):nav.index("const interacted")]
+    assert "launcher_opts" in idle and "idle_collapse" in idle and "core.hide()" in idle
+    ui = nav[nav.index("function onUi(ev, fresh)"):nav.index("function checkUsable()")]
+    assert "if (ev.source === 'gesture') armIdle(); else cancelIdle();" in ui  # 只有手勢叫出來的會自己收回去
+    assert "L.preselect(ev.source || 'ui')" in ui and "if (!fresh || ev.already) return;" in ui
+
+
+def test_pause_and_resume_are_explained_for_one_hand_too(ind):
+    """[camera] num_hands = 1（P13）：鏡頭只看一隻手，「雙手張開停住」比不出來——那就說狀態球（有綁的話再說快捷鍵）。"""
+    h = ind["pauseHow"]
+    assert h["twoResume"] == "點狀態球或雙手張開停住 1.2 秒就繼續"
+    assert h["twoPause"] == "點狀態球或雙手張開停住 1.2 秒就暫停"
+    assert h["oneResume"] == "點狀態球就繼續" and "雙手" not in h["oneKeys"]
+    assert h["oneKeys"] == "點狀態球或按 Ctrl+Alt+P就繼續"
+    assert h["twoKeys"] == "點狀態球、按 Ctrl+Alt+P或雙手張開停住 1.2 秒就暫停"
+    assert h["none"].startswith("點狀態球")
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    page = orbs[orbs.index("function renderStatusPage"):orbs.index("function coverageBox")]
+    assert "pauseHow(S.config, true)" in page and "pauseHow(S.config, false)" in page
+    assert "'開著：雙手張開停住 '" not in page and "雙手張開停住也能解開" not in page  # 寫死的「雙手」說法都換掉了
+    cover = orbs[orbs.index("function updateCoverage()"):orbs.index("function openStatus(")]
+    assert "oneHand() ? '一隻手" in cover and "'偵測整個畫面、兩隻手'" not in cover
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "（雙手張開停住解開）" not in app and "unlockHow()" in app[app.index("case 'lock':"):]
+    status = app[app.index("function status()"):app.index("function renderStatus()")]
+    assert "vs === 'locked') sub = unlockHow()" in status
+
+
+def test_a_camera_waiting_to_retry_is_not_drawn_as_off(ind):
+    """P13：鏡頭「關＋原因」＝開不到、在等每 30 秒一次的安靜重試（它還想開著）：狀態球、那條光、方塊格的大圓球都畫成「等鏡頭」。"""
+    assert ind["waiting"] == [True, False, False, False, False]
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "waiting: '等鏡頭'" in orbs and "setData(s, 'state', vs);" in orbs
+    grid = (WEB / "grid.js").read_text(encoding="utf-8")
+    assert "orb.dataset.state = vs;" in grid and "'等鏡頭'" in grid
+    nav = NAV_JS.read_text(encoding="utf-8")
+    assert "setData(body, 'camwait'" in nav
+    app_css = (WEB / "app.css").read_text(encoding="utf-8")
+    assert 'body[data-camwait="true"] .edge-strip span' in app_css
+    assert app_css.index('body[data-cam="off"] .edge-strip span') < app_css.index('body[data-camwait="true"] .edge-strip span')
+    assert '[data-state="waiting"]' in (WEB / "orbs.css").read_text(encoding="utf-8")
+
+
+def test_the_cursor_halo_draws_with_the_same_palette():
+    """P3 的光圈（overlay.STYLE）跟網頁的狀態球、那條光是同一套顏色：每一種光圈的顏色＝indicator.rgb(那一種)。"""
+    for state, (_how, color, _r, _w) in overlay.STYLE.items():
+        assert color == indicator.rgb(state), state
+
+
+def test_system_pauses_are_shown_on_the_indicator(ind):
+    """P3：鎖定、UAC（安全畫面）、全螢幕遊戲讓手勢全部暫停——狀態球、那條光說是哪一種，好了自己繼續。"""
+    sysd = ind["system"]
+    assert sysd["fromEvent"] == ["session", "secure", "game", ""]
+    assert sysd["fromState"] == ["session", "", ""]  # /api/state 只有 {session, fullscreen}：遊戲要等事件
+    assert [i["state"] for i in sysd["ind"]] == ["paused"] * 3
+    assert [i["word"] for i in sysd["ind"]] == ["鎖定中", "UAC", "遊戲中"]
+    assert all(i["edge"] == "" and i["locked"] and i["from"] == "system" for i in sysd["ind"])
+    assert sysd["say"] == {"session": "電腦鎖定中", "secure": "系統對話框（UAC）開著", "game": "全螢幕遊戲中：手勢暫停"}
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "if (ind.system) return { label: '暫停中', sub: ind.say" in orbs
+    nav = NAV_JS.read_text(encoding="utf-8")
+    stop = nav[nav.index("const STOP_WORD = {"):nav.index("};", nav.index("const STOP_WORD = {"))]
+    assert "session:" in stop  # 空中滑鼠因為電腦鎖定停了（P3 的 air_mouse_stop("session")）
+
+
+def test_the_thin_strip_drops_what_does_not_fit():
+    """全螢幕影片時那一條只有 4 DIP（P3）：直排的那一行字放不下就不畫（原因在 title），其他跟著變細。"""
+    css = (WEB / "app.css").read_text(encoding="utf-8")
+    thin = css[css.index("@media (max-width: 8px)"):css.index("@media (prefers-reduced-motion: reduce)")]
+    assert ".edge-say { display: none; }" in thin and ".edge-fill" in thin
