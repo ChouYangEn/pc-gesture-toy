@@ -1,0 +1,60 @@
+# GestureToy 內建工具組：常用編輯（kit.edit）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.8）。
+#
+# P6 要做的：重做、全選、預設收起的剪下（danger）與存檔、建議手勢（貼上、復原只建議要停 ≥ 0.8 秒的）。
+# **預設不放在首頁**（home = false）：從選單點「複製」沒有意義（焦點、選取都在別的視窗），它是給手勢用的
+# （「操作與按鍵」、精靈的「常用的」）。想要一顆球的人自己拉到首頁。寫法與規矩：docs/kits.md。
+
+[pack]
+id = "edit"
+name = "常用編輯"
+summary = "複製、貼上、復原（給手勢用）"
+menu = "kit.edit"
+
+[kit]
+order = 60
+home = false
+default = true
+version = "0.4.0"
+
+[launcher]
+items = ["kit.edit"]
+
+[[actions]]
+id = "kit.edit"
+type = "menu"
+label = "編輯"
+icon = "pencil"
+color = "#a3e635"
+category = "編輯"
+hint = "給手勢用：送到你原本在用的視窗"
+items = ["kit.edit.copy", "kit.edit.paste", "kit.edit.undo"]
+
+[[actions]]
+id = "kit.edit.copy"
+type = "hotkey"
+label = "複製"
+icon = "box"
+color = "#a3e635"
+category = "編輯"
+hint = "Ctrl+C"
+keys = ["ctrl", "c"]
+
+[[actions]]
+id = "kit.edit.paste"
+type = "hotkey"
+label = "貼上"
+icon = "download"
+color = "#a3e635"
+category = "編輯"
+hint = "Ctrl+V"
+keys = ["ctrl", "v"]
+
+[[actions]]
+id = "kit.edit.undo"
+type = "hotkey"
+label = "復原"
+icon = "back"
+color = "#a3e635"
+category = "編輯"
+hint = "Ctrl+Z"
+keys = ["ctrl", "z"]

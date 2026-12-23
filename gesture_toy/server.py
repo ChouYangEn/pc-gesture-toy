@@ -608,8 +608,9 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
             continue
         router = APIRouter(prefix=f"/api/{ext.prefix}", dependencies=guarded)
         ext.routes(router, kit)
-        if router.routes:
-            app.include_router(router)
+        # 一條一條放進 app（不用 include_router：新版 FastAPI 會包成一個沒有 path 的 _IncludedRouter，
+        # 白名單的測試就看不到它底下的路由了）。前綴與 token 的 dependency 在 router 建路由時已經套上
+        app.router.routes.extend(router.routes)
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return GuardMiddleware(app, rt.port)  # type: ignore[return-value]

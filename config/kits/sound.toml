@@ -1,0 +1,62 @@
+# GestureToy 內建工具組：聲音（kit.sound）——**P5 放的空殼**，P7 補完（docs/plans/v040-experience.md 1.4）。
+#
+# P7 要做的：系統音量（看得到現在幾 %）、麥克風靜音（Core Audio，platform/audio.py；做不到就不出現）。
+# 那時候項目改成內建的 sound.*（契約 7.2），舊的 id 寫進 [kit] renamed（例如 "kit.sound.volume_up" = "sound.volume_up"），
+# 綁在舊 id 上的手勢會自己跟過去。寫法與規矩：docs/kits.md。
+#
+# 不單獨佔一顆球（home = false）：開著的時候放在「媒體」那一顆的最後面；想要獨立一顆球的人在設定把它拉到首頁。
+
+[pack]
+id = "sound"
+name = "聲音"
+summary = "大聲、小聲、靜音（媒體鍵）"
+menu = "kit.sound"
+
+[kit]
+order = 50
+home = false
+default = true
+version = "0.4.0"
+
+[launcher]
+items = ["kit.sound"]
+
+[[actions]]
+id = "kit.sound"
+type = "menu"
+label = "音量"
+icon = "volume-up"
+color = "#fb923c"
+category = "聲音"
+hint = "大聲、小聲、靜音"
+items = ["kit.sound.volume_up", "kit.sound.volume_down", "kit.sound.mute"]
+
+[[actions]]
+id = "kit.sound.volume_up"
+type = "hotkey"
+label = "大聲一點"
+icon = "volume-up"
+color = "#fb923c"
+category = "聲音"
+hint = "鍵盤的「音量＋」：送到哪個視窗都一樣"
+keys = ["volumeup"]
+
+[[actions]]
+id = "kit.sound.volume_down"
+type = "hotkey"
+label = "小聲一點"
+icon = "volume-down"
+color = "#fb923c"
+category = "聲音"
+hint = "鍵盤的「音量－」"
+keys = ["volumedown"]
+
+[[actions]]
+id = "kit.sound.mute"
+type = "hotkey"
+label = "靜音"
+icon = "mute"
+color = "#fb923c"
+category = "聲音"
+hint = "鍵盤的「靜音」：再按一次取消"
+keys = ["mute"]

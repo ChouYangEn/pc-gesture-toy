@@ -72,9 +72,12 @@ async function step(name, fn) {
 }
 
 // ---------------------------------------------------------------- 起一份 GestureToy
-function freshHome() {
+// opts.seed：全新的設定資料夾（第一次啟動從 v0.4.0 的種子複製）；沒給＝放一份 0.3.0 的設定（tests/fixtures/actions-v030.toml：
+// 有選單、子選單、左右滑綁桌面）——這個檔的每一段都是照它寫的（P5 換了種子，只有 P5 那一段用全新的）
+function freshHome(opts) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-e2e-'));
   temps.push(home);
+  if (!(opts && opts.seed)) fs.copyFileSync(path.join(ROOT, 'tests', 'fixtures', 'actions-v030.toml'), path.join(home, 'actions.toml'));
   const local = path.join(home, 'local');
   for (const sub of [['Google', 'Chrome']]) {
     const dir = path.join(local, ...sub, 'User Data');
@@ -95,8 +98,8 @@ function freePort() {
   });
 }
 
-async function startApp(extra) {
-  const { home, local } = freshHome();
+async function startApp(extra, opts) {
+  const { home, local } = freshHome(opts);
   const port = await freePort();
   return new Promise((resolve, reject) => {
     const child = spawn(PY, ['-m', 'gesture_toy', '--dry-run', '--no-browser', '--port', String(port), ...extra], {
@@ -1310,6 +1313,111 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 P5 內建工具組（那一包的；P0 先留位置，只改這一段）
   if (want('p5')) {
+    // 全新的設定資料夾：v0.4.0 的種子（首頁 5 顆：媒體、瀏覽器、視窗與桌面、截圖、我的；只綁三個手勢）、第一次問要放哪幾組
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await step('p5: a fresh install has five orbs and asks once which kits to keep', async () => {
+      await page.waitForSelector('.o-slot');
+      const st = await api(page, '/api/state');
+      ok(JSON.stringify(st.config.launcher) === JSON.stringify(['kit.media', 'kit.browser', 'kit.windows', 'kit.capture', 'my']),
+        'the seed home row (' + st.config.launcher + ')');
+      ok(st.kits && st.kits.choose === true && st.kits.active.length === 6, 'kits are on and the choice is pending');
+      ok((await page.$$('.o-slot:not(.o-slot-hide)')).length === 5, 'five orbs');
+      ok(st.config.bindings.length === 3, 'three gestures bound (' + st.config.bindings.map((b) => b.gesture) + ')');
+      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
+      ok(/要放哪幾組/.test(await page.textContent('.modal-title')), 'the first-run choice is a dialog');
+      ok((await page.$$('.kit-pick input:checked')).length === 6, 'the defaults are ticked');
+      await page.click('.kit-pick:has(input[value="capture"])');
+      await page.click('.modal-actions >> text=開始用');
+      await page.waitForFunction(() => document.querySelectorAll('.o-slot:not(.o-slot-hide)').length === 4, null, { timeout: 5000 });
+      const st2 = await api(page, '/api/state');
+      ok(!st2.kits.choose && !st2.kits.enabled.includes('capture'), 'the choice is written (' + st2.kits.enabled + ')');
+      ok(JSON.stringify(st2.config.launcher) === JSON.stringify(['kit.media', 'kit.browser', 'kit.windows', 'my']),
+        'the home row follows the choice');
+    });
+    await step('p5: browser keys are not sent when notepad is in front (not sent, not an error)', async () => {
+      const r = await api(page, '/api/actions/kit.browser.refresh', {});
+      ok(r.status === 200 && r.ok === false && r.skipped === true && /瀏覽器/.test(r.message), 'skipped with a reason (' + r.message + ')');
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'not sent: the launcher stays');
+      // 送給別的視窗的快捷鍵：先收起啟動器再送（執行之後＝收起）
+      const m = await api(page, '/api/actions/kit.windows.show_desktop', {});
+      ok(m.ok === true, 'a windows key is sent');
+      ok(await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 }).then(() => true, () => false),
+        'after_run: the launcher collapsed first');
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 });
+      await settled(page, 400);
+      await clearToasts(page);
+    });
+    await step('p5: settings show the built-in kits; hide an item, then back to the built-in look', async () => {
+      await openSettings(page);
+      ok(/媒體/.test(await page.textContent('.set-item[data-id="kit.media"] .set-item-text b')), 'the home row names the kit orb');
+      await page.click('.set-item[data-id="kit.media"] .set-item-main');
+      await page.waitForSelector('.kit-items .kit-item');
+      ok(/媒體/.test(await page.textContent('#set-title')), 'clicking a kit orb opens the kit page');
+      ok(await page.isVisible('.kit-actions >> text=變成我自己的'), 'the kit buttons are there');
+      await page.click('.kit-item[data-id="media.target_next"] .kit-check');
+      await page.waitForSelector('.kit-item.is-hidden[data-id="media.target_next"]');
+      let list = await api(page, '/api/kits/list');
+      let media = list.kits.find((k) => k.id === 'media');
+      ok(JSON.stringify(media.hide) === '["media.target_next"]', 'hide is written (' + media.hide + ')');
+      ok((await api(page, '/api/state')).config.actions['kit.media'].items.indexOf('media.target_next') < 0, 'the orb lost the item');
+      await page.click('.kit-actions >> text=回到內建的樣子');
+      await page.click('.modal-actions >> text=回到內建的樣子');
+      await page.waitForSelector('.kit-item:not(.is-hidden)[data-id="media.target_next"]');
+      list = await api(page, '/api/kits/list');
+      media = list.kits.find((k) => k.id === 'media');
+      ok(!media.customized && media.hide.length === 0, 'back to the built-in look');
+    });
+    await step('p5: after_run on the edit page, and making a kit your own', async () => {
+      await settingsHome(page);
+      await page.click('.set-item[data-id="my"] .set-item-main');
+      await page.click('.set-item[data-id="my.youtube"] .set-item-main');
+      await page.waitForSelector('.kit-after');
+      await page.click('.kit-after [role="radio"] >> text=留著');
+      await saveFoot(page);
+      const s = await settingsOf(page);
+      ok((s.actions.find((a) => a.id === 'my.youtube') || {}).after_run === 'stay', 'after_run is saved');
+      await settingsHome(page);
+      await link(page, '內建工具組');
+      await page.click('.kit-row[data-kit="windows"] .set-item-main');
+      await page.click('.kit-actions >> text=變成我自己的');
+      await page.click('.modal-actions >> text=變成我的');
+      await page.waitForFunction(() => !document.querySelector('.kit-items'), null, { timeout: 5000 });
+      const st = await api(page, '/api/state');
+      ok(st.config.launcher.includes('my-windows') && !st.config.launcher.includes('kit.windows'), 'your copy took its place');
+      ok(!st.kits.enabled.includes('windows') && st.config.actions['my-windows.show_desktop'], 'the kit is off, the items are yours');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
+
+    // 0.3.0 的設定檔：什麼都不變；設定首頁問一次「0.4.0 有做好的工具組」
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await step('p5: a 0.3.0 config is untouched and can add kits from the settings', async () => {
+      await page.waitForSelector('.o-slot');
+      const st = await api(page, '/api/state');
+      ok(st.config.launcher[0] === 'desktop' && !st.kits.declared && !st.kits.choose, 'nothing changed, nothing asked at start');
+      ok(!(await page.$('.modal .kit-chooser')), 'no first-run dialog for an old config');
+      await openSettings(page);
+      await page.waitForSelector('.kit-upgrade');
+      await page.click('.kit-upgrade >> text=看看');
+      await page.waitForSelector('.kit-row');
+      await page.click('.kit-upgrade >> text=照建議加入');
+      await page.waitForFunction(() => !document.querySelector('.kit-upgrade'), null, { timeout: 5000 });
+      const st2 = await api(page, '/api/state');
+      ok(st2.kits.declared && st2.kits.active.length >= 4, 'the suggested kits are on (' + st2.kits.active + ')');
+      ok(st2.config.launcher.slice(0, 6).join() === st.config.launcher.join() && st2.config.launcher.includes('kit.media'),
+        'your orbs stay first, the kit orbs come after');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P10 操作與按鍵、小抄（那一包的；P0 先留位置，只改這一段）

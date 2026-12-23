@@ -476,8 +476,13 @@ def test_kits_pointing_at_kits_or_items_that_do_not_exist_still_load():
 
 
 def test_the_seed_config_still_loads_unchanged():
+    """P0：種子照樣讀得進來。P5 換了種子（內建工具組、只綁三個手勢；tests/test_kits.py 守它的內容）：
+    它開的每一組都真的有、沒有指到不存在的東西；0.3.0 的種子（tests/fixtures/actions-v030.toml）沒有 [kits]。"""
     cfg = configmod.parse(paths.seed_config().read_text(encoding="utf-8-sig"))
-    assert cfg.kits.enabled == () and cfg.hotkeys.keys == {}
+    assert cfg.kits.enabled and cfg.kits.active == cfg.kits.enabled and cfg.kits.notes == ()
+    assert cfg.hotkeys.keys == {}
+    old = configmod.load(Path(__file__).resolve().parent / "fixtures" / "actions-v030.toml")
+    assert old.kits.enabled == () and not old.kits.declared and old.hotkeys.keys == {}
 
 
 # ---------------------------------------------------------------- 設定畫面的寫入
