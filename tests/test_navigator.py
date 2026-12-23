@@ -327,3 +327,21 @@ def test_the_web_gets_plain_json():
     pub = [e.public() for e in evs]
     assert all(p["type"] == "nav" and p["hand"] == "right" for p in pub)
     assert [p["op"] for p in pub] == ["start", "activate", "end"]
+
+
+# ---------------------------------------------------------------- 讓給手勢庫、被中斷
+
+def test_a_still_pinch_yields_to_a_bound_pose_but_a_moving_one_does_not():
+    nav = Navigator(NavConfig(acceleration="off"))
+    frames = script(ready() + [(0.5, (3, 3), None, True)])
+    feed(nav, frames)
+    assert nav.yields("right") and not nav.yields("left")
+    t = frames[-1][0]
+    end = nav.abort(t, "gesture")
+    assert [(e.op, e.data["reason"]) for e in end] == [("end", "gesture")]
+    more = feed(nav, script([(0.5, (3, 3), None, True), (0.2, (3, 3), None, False)], t0=t + 1 / FPS))
+    assert not more  # 還捏著的那一次不會又變成新的一次；放開也不進入
+    nav2 = Navigator(NavConfig(acceleration="off"))
+    feed(nav2, script(ready() + [(0.2, (3, 3), None, True), (0.6, (3, 3), (3, 4), True)]))
+    assert not nav2.yields("right")  # 已經選過了：手勢庫讓它（那隻手的手勢不觸發）
+    assert nav2.abort(5.0, "off") and nav2.abort(5.0, "off") == []

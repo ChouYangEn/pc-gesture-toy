@@ -101,8 +101,8 @@ class AirMouse:
         self._lock = threading.RLock()
         self._reset(0.0)
 
-    def _reset(self, t: float) -> None:
-        self.started_at = t
+    def _reset(self, t: float | None) -> None:
+        self.started_at = t  # None＝第一格進來時才開始算（鏡頭的時鐘不一定跟呼叫 start 的人一樣）
         self.owner: str | None = None
         self.seen_since: float | None = None
         self.last_seen: float | None = None
@@ -123,7 +123,7 @@ class AirMouse:
             self.cfg = cfg
             self.filter.min_cutoff, self.filter.beta = cfg.min_cutoff, cfg.beta
 
-    def start(self, t: float) -> bool:
+    def start(self, t: float | None = None) -> bool:
         with self._lock:
             if self.active:
                 return False
@@ -191,6 +191,8 @@ class AirMouse:
 
     def _update(self, t: float, samples: Mapping[str, HandSample], out: list[dict]) -> None:
         cfg = self.cfg
+        if self.started_at is None:
+            self.started_at = t
         hand, s = self._pick(t, samples)
         if s is None:
             if self.dragging:  # 手不見了：鍵絕對不能一直按著

@@ -17,6 +17,7 @@
 - 最後一個動作是換頁的話，放開不再進入（換頁本身就是那個動作）。手在捏著的時候離開畫面＝取消。
 - 收成右邊一條時：捏住不動 ``summon_hold`` 秒＝展開（``summon``）；這一次的捏到放開為止都不再做別的。
 - 正在導覽的那隻手（含放開後 ``after`` 秒）不觸發任何手勢：``busy(hand, t)``（runtime 拿它過濾手勢庫的 fire）。
+  例外：還沒選過、沒換過頁的捏讓給手勢庫（``yields``）——綁了「OK」「捏」的人停住照樣觸發，那一次捏就不算導覽。
 
 加速（``acceleration``）：像滑鼠的指標加速，手動得快，一個手掌距離走的格數變多（off｜low｜high）。
 
@@ -171,6 +172,7 @@ class Navigator:
         self.seen_since: dict[str, float] = {}
         self.last_seen: dict[str, float] = {}
         self.busy_until: dict[str, float] = {}
+        self.need_release: set[str] = set()  # 被中斷的捏：要先放開，同一次捏不會又變成新的一次
         self.point_hand: str | None = None
         self.point_since: float | None = None
         self.point_sent: float | None = None
@@ -179,9 +181,17 @@ class Navigator:
     # ------------------------------------------------------------ 對外
 
     def set_config(self, cfg: NavConfig) -> None:
-        self.cfg = cfg
-        if not cfg.enabled:
-            self.reset()
+        self.cfg = cfg  # 關掉的話，下一格 runtime 會 abort（網頁收得到 end）
+
+    def abort(self, t: float, reason: str) -> list[NavEvent]:
+        """不能再導覽了（鎖上、開了別的畫面、空中滑鼠開了…）：進行中的那一次結束（不進入），網頁把提示收掉。"""
+        out: list[NavEvent] = []
+        if self.session is not None:
+            self.need_release.add(self.session.hand)
+            self._finish(t, self.session, reason, out)
+        if self.point_hand is not None:
+            self._stop_point()
+        return out
 
     def reset(self) -> None:
         self.session = None
@@ -200,6 +210,12 @@ class Navigator:
         if hand in HANDS:
             return self._busy(hand, t)
         return False
+
+    def yields(self, hand: str | None) -> bool:
+        """這隻手正在捏、但還沒選過也沒換過頁：讓給手勢庫。綁了「OK」「捏」這種靜態手勢的人，停住觸發了那個手勢，
+        這次捏就不算導覽（runtime 接著呼叫 :meth:`abort`，放開也不會進入）。"""
+        s = self.session
+        return s is not None and s.hand == hand and s.moves == 0 and not s.last_op and not s.consumed
 
     def _busy(self, hand: str, t: float) -> bool:
         s = self.session
@@ -221,6 +237,8 @@ class Navigator:
         if not self.cfg.enabled:
             return out
         for h in HANDS:
+            if h not in samples or not samples[h].pinching:
+                self.need_release.discard(h)
             if h in samples:
                 if t - self.last_seen.get(h, -math.inf) > LOST_GRACE:
                     self.seen_since[h] = t  # 剛進畫面（或離開夠久又回來）
@@ -241,7 +259,7 @@ class Navigator:
     def _maybe_start(self, t: float, samples: Mapping[str, HandSample]) -> _Session | None:
         for h in self._order():
             smp = samples.get(h)
-            if smp is None or not smp.pinching or not self.allowed(h):
+            if smp is None or not smp.pinching or not self.allowed(h) or h in self.need_release:
                 continue
             s = _Session(h, t)
             s.tap_ok = t - self.seen_since.get(h, t) >= self.cfg.settle
