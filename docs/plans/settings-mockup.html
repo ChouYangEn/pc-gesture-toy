@@ -55,7 +55,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.1); }
 
 .tabs { display: flex; gap: 6px; padding: 12px 14px 0; }
-.tabs button { flex: 1; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); color: var(--muted);
+.tabs { flex-wrap: wrap; }
+.tabs button { flex: 1 1 40%; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); color: var(--muted);
   border-radius: 999px; min-height: 32px; font-size: 12.5px; font-weight: 650; }
 main { padding: 4px 14px 40px; }
 h2 { display: flex; align-items: baseline; gap: 8px; margin: 18px 2px 6px; font-size: 11px; letter-spacing: .14em; font-weight: 650; color: var(--faint); }
@@ -126,6 +127,15 @@ kbd { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 9px; backgro
 .log small { display: block; color: var(--muted); font-size: 11.5px; }
 .log .fix { align-self: center; border-radius: 999px; padding: 3px 9px; font-size: 11.5px; color: var(--cyan); background: none; border: 1px solid rgba(34,211,238,.4); }
 .ok { color: var(--green); } .miss { color: var(--red); } .hold { color: var(--amber); }
+.ring { position: relative; height: 150px; margin: 10px auto 6px; width: 250px; }
+.ring span { position: absolute; display: grid; place-items: center; text-align: center; font-size: 12px; line-height: 1.25; min-width: 68px; min-height: 36px; padding: 4px 8px;
+  border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.14); }
+.ring .r-up { top: 0; left: 50%; transform: translateX(-50%); border-color: var(--cyan); box-shadow: 0 0 16px -6px var(--cyan); color: #fff; }
+.ring .r-down { bottom: 0; left: 50%; transform: translateX(-50%); color: var(--muted); }
+.ring .r-left { left: 0; top: 50%; transform: translateY(-50%); }
+.ring .r-right { right: 0; top: 50%; transform: translateY(-50%); }
+.ring .r-mid { left: 50%; top: 50%; transform: translate(-50%,-50%); min-width: 30px; min-height: 30px; border-radius: 50%; color: var(--cyan); border-color: rgba(34,211,238,.5); }
+.row { grid-template-columns: 112px 1fr; }
 [hidden] { display: none !important; }
 .foot { margin-top: 18px; font-size: 11.5px; color: var(--faint); line-height: 1.6; }
 </style>
@@ -153,6 +163,7 @@ kbd { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 9px; backgro
   <button type="button" role="tab" data-tab="map" aria-selected="true">操作與按鍵</button>
   <button type="button" role="tab" data-tab="wizard" aria-selected="false">快捷鍵變手勢</button>
   <button type="button" role="tab" data-tab="log" aria-selected="false">剛剛發生什麼</button>
+  <button type="button" role="tab" data-tab="mouse" aria-selected="false">滑鼠的鍵</button>
 </nav>
 
 <main>
@@ -332,6 +343,49 @@ kbd { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 9px; backgro
     </ul>
     <p class="foot">「不是我要的」直接打開那個觸發的微調，預選「鈍一級／只在展開時／關掉」。</p>
   </section>
+
+  <!-- ============================================================ 滑鼠的每一個鍵（v040-experience.md 第 9 節） -->
+  <section id="tab-mouse" hidden>
+    <div class="note info">拇指碰<b>食指</b>＝左鍵，碰<b>中指</b>＝右鍵；按著拖就是拖。其他不常用的，捏住等一下會出來。</div>
+
+    <h2>移動</h2>
+    <div class="card"><div class="op"><b>移動手</b><small>移游標 · 慢＝準、快＝遠</small></div>
+      <div class="chips"><span class="chip">游標跟的是指根，不是指尖：點的時候不會跑</span></div></div>
+
+    <h2>👌 拇指碰食指 <span>左鍵</span></h2>
+    <div class="card">
+      <div class="row"><label>一下</label><div><b>左鍵</b></div></div>
+      <div class="row"><label>兩下／三下</label><div><b>雙擊／選一整段</b></div></div>
+      <div class="row"><label>捏住＋移動</label><div><b>拖</b>　<small style="color:var(--muted)">移超過約 2 公分才開始</small></div></div>
+      <div class="row"><label>捏住等一下</label><div><b>更多…</b>　<small style="color:var(--muted)">0.6 秒，不要動</small></div></div>
+      <div class="ring" role="img" aria-label="更多：往上中鍵、往右右鍵、往左下一下加 Ctrl、往下取消">
+        <span class="r-up">中鍵</span><span class="r-left">下一下<br>加 Ctrl</span><span class="r-mid">●</span><span class="r-right">右鍵</span><span class="r-down">取消</span>
+      </div>
+      <div class="meter-cap"><span>往一個方向移、放開＝在原本那一點按那個鍵</span><span>原地放開＝取消</span></div>
+    </div>
+
+    <h2>🤏 拇指碰中指 <span>第二顆鍵</span></h2>
+    <div class="card">
+      <div class="row"><label>一下</label><div><b>右鍵</b></div></div>
+      <div class="row"><label>捏住＋上下左右</label><div><b>捲動</b>　<small style="color:var(--muted)">甩一下會繼續滑</small></div></div>
+    </div>
+
+    <h2>兩隻手</h2>
+    <div class="card">
+      <div class="row"><label>都捏住，拉開／靠近</label><div><b>放大／縮小</b>　<small style="color:var(--muted)">Ctrl＋滾輪</small></div></div>
+      <div class="row"><label>都張開停住</label><div><b style="color:var(--red)">全部停</b>　<small style="color:var(--muted)">Esc 也是</small></div></div>
+    </div>
+
+    <h2>離開一下</h2>
+    <div class="card">
+      <div class="row"><label>✊ 握拳、手放下</label><div><b style="color:var(--amber)">暫停</b>　<small style="color:var(--muted)">游標留著；按著的鍵會放開</small></div></div>
+      <div class="row"><label>碰真的滑鼠</label><div><b style="color:var(--amber)">讓開</b>　<small style="color:var(--muted)">停 1 秒後接回</small></div></div>
+    </div>
+
+    <h2>認不出是哪根手指的時候</h2>
+    <div class="card"><div class="note">兩根手指都靠近拇指 → <b>什麼都不送</b>（寧可漏一次，不按錯鍵）。<br>你的中指常認不準？右鍵也可以改走「更多」。拇指碰無名指＝中鍵：校正時量過分得開才能開。</div></div>
+    <p class="foot">草圖。數字是起始值，要在真鏡頭上量過。</p>
+  </section>
 </main>
 
 <script>
@@ -339,10 +393,10 @@ kbd { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 9px; backgro
 (function () {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
-  const TITLES = { map: '操作與按鍵', wizard: '把快捷鍵變成手勢', log: '剛剛發生什麼' };
+  const TITLES = { map: '操作與按鍵', wizard: '把快捷鍵變成手勢', log: '剛剛發生什麼', mouse: '你的手就是滑鼠' };
   function tab(name) {
     $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
-    ['map', 'wizard', 'log'].forEach((t) => { $('#tab-' + t).hidden = t !== name; });
+    ['map', 'wizard', 'log', 'mouse'].forEach((t) => { $('#tab-' + t).hidden = t !== name; });
     $('#title').textContent = TITLES[name];
     window.scrollTo(0, 0);
   }
@@ -375,7 +429,7 @@ kbd { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 9px; backgro
     $('#edge-warn').hidden = !warn;
   }
   $('#p-next').addEventListener('click', () => { i = (i + 1) % STATES.length; paint(); });
-  if (location.hash === '#wizard' || location.hash === '#log') tab(location.hash.slice(1));
+  if (['#wizard', '#log', '#mouse'].includes(location.hash)) tab(location.hash.slice(1));
   const m = /state=(\d)/.exec(location.search);
   if (m) { i = Number(m[1]) % STATES.length; paint(); }
   if (/mode=advanced/.test(location.search)) $('.mode button[data-mode="advanced"]').click();
