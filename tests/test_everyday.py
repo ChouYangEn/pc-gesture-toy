@@ -485,7 +485,7 @@ E2E = ROOT / "tests" / "e2e" / "e2e.cjs"
 
 
 @pytest.mark.parametrize("item", [
-    pytest.param("A8", marks=pending("P8", why="精靈還沒有；e2e 的那一步要標「A8」並數點擊")),
+    "A8",  # P8：e2e 的 p8 那一段（兩個入口，數點擊、步數、時間）
     pytest.param("A10", marks=pending("P11", "P4", why="440 px 每一頁的檢查（主控台、toast 蓋住、名字）還沒有標「A10」的那一步")),
     pytest.param("A14", marks=pending("P4", why="那條光／球對手勢的反應時間（performance.now）還沒有標「A14」的那一步")),
     pytest.param("A15", marks=pending("P4", why="叫出 → 可以操作的時間還沒有標「A15」的那一步")),

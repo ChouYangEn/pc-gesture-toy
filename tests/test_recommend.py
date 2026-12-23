@@ -639,3 +639,25 @@ def test_trying_a_gesture_never_runs_the_action(app):
     c.post("/api/gestures/pose.thumbs_up/simulate", headers=auth())
     rt.executor.shutdown(wait=True)
     assert opened()
+
+
+# ================================================================ 網頁那一半的掛載點（真的點過的在 tests/e2e/e2e.cjs 的 p8 那一段）
+
+WEB = Path(__file__).resolve().parent.parent / "gesture_toy" / "web"
+
+
+def test_the_web_hooks_the_wizard_plugs_into_are_there():
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    current = app[app.index("function currentPanel()"):app.index("function syncPanel(")]
+    assert current.index("partPanel()") < current.index("settings.isOpen()")  # 疊在最上面的精靈先說
+    assert "typeof p.panel !== 'function'" in app[app.index("function partPanel()"):]
+    ctl = (WEB / "controls.js").read_text(encoding="utf-8")
+    for hook in ("core.parts.call('controlsTools', tools)", "core.parts.call('sheetFoot', foot, closeSheet)",
+                 "core.parts.call('searchEmpty', s.input.value.trim(), hits)", "typeof it.run === 'function'", "'has-wizard'"):
+        assert hook in ctl, hook
+    wiz = (WEB / "wizard.js").read_text(encoding="utf-8")
+    for name in ("panel() {", "openWizard: open", "stackFoot", "controlsTools", "sheetFoot", "searchEmpty", "homeTop(", "menuTop(",
+                 "core.parts.claim('wizardPick'", "core.parts.call('wizardFile'", "p.wizardSave", "'/api/controls/check'",
+                 "'/api/settings/apply'", "'/api/wizard/plan'", "'/api/wizard/tried'", "'/api/wizard/start'", "'/api/wizard/foreground'"):
+        assert name in wiz, name
+    assert "return !W ? '' : W.step === 4 ? 'practice' : 'settings';" in wiz  # 開著＝只顯示；試一次＝只回報
