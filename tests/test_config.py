@@ -48,7 +48,7 @@ def test_example_config_is_harmless(example_config):
     # 範例裡沒有真的路徑、真的名字：只有公開網站、C:/work/… 與 ~
     for a in example_config.actions.values():
         if a.type == "url":
-            assert a.url.startswith(("https://", "ms-settings:"))
+            assert a.url.startswith(("https://", "ms-settings:", "shell:"))  # shell:Screenshots：截圖的資料夾（P6）
         if a.cwd:
             assert a.cwd.startswith("C:/work/")
         if a.type == "open":

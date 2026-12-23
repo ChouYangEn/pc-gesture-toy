@@ -1,0 +1,119 @@
+# GestureToy 內建工具組：簡報（kit.slides）——選配，預設沒開
+#
+# 內建工具組＝一顆做好的球（寫法與規矩：docs/kits.md；這一組每一項：docs/kits.md「簡報」；設計：
+# docs/plans/v040-experience.md 1.10）。設定 → 內建工具組 → 簡報 →「開」；第一次啟動的選擇裡也有（預設沒勾）。
+#
+# - 大部分簡報軟體通用的鍵：從頭放映（F5）、下一張（PageDown，簡報筆也是送這個）、上一張（PageUp）、黑畫面（B）、結束（Esc）。
+# - **只送給簡報軟體、看 PDF 的程式與瀏覽器**（[kit.foreground]，同瀏覽器那一組的檢查）：PageDown、B 在別的程式裡是別的意思。
+#   不是、或讀不到最前面是什麼 → 不送，結果是「沒送出」＋原因。用別的程式放簡報的人：[kits.slides] any_app = true。
+# - 放映時通常是用手勢（啟動器收著，鍵直接送到放映的視窗）；從啟動器按會先收起、把焦點還給簡報才送（gesture_toy/kitsend.py）。
+# - 擴充組那邊的「簡報遙控（範例）」（config/packs/slides.toml）是同一組鍵的擴充組寫法範例；要用就開這一組。
+
+[pack]
+id = "slides"
+name = "簡報"
+summary = "下一張、上一張、從頭放映、黑畫面、結束（只送給簡報軟體與瀏覽器）"
+menu = "kit.slides"
+
+[pack.suggested_bindings]
+"fingers.1000.swipe_right" = "kit.slides.next"   # 食指停一下往右滑：下一張
+"fingers.1000.swipe_left" = "kit.slides.prev"    # 食指停一下往左滑：上一張
+
+[kit]
+order = 70
+home = true                 # 開的時候放一顆球在首頁（放映前點「從頭放映」）
+default = false             # 新使用者預設沒開
+version = "0.4.0"
+hidden = ["kit.slides.from_here", "kit.slides.white"]
+
+[kit.foreground]
+# 簡報軟體（PowerPoint、PowerPoint Viewer、LibreOffice Impress、WPS 簡報）、看 PDF 的程式、瀏覽器（Google 簡報、Canva…）
+apps = ["powerpnt", "pptview", "soffice", "soffice.bin", "wpp",
+        "acrord32", "acrobat", "sumatrapdf",
+        "chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "whale"]
+name = "簡報軟體或瀏覽器"
+option = "any_app"
+
+[launcher]
+items = ["kit.slides"]
+
+[[actions]]
+id = "kit.slides"
+type = "menu"
+label = "簡報"
+icon = "slides"
+color = "#22d3ee"
+category = "簡報"
+hint = "只送給你原本在用的簡報軟體或瀏覽器"
+items = ["kit.slides.start", "kit.slides.next", "kit.slides.prev", "kit.slides.black", "kit.slides.end",
+         "kit.slides.from_here", "kit.slides.white"]
+
+[[actions]]
+id = "kit.slides.start"
+type = "hotkey"
+label = "從頭放映"
+icon = "play"
+color = "#22d3ee"
+category = "簡報"
+hint = "F5（PowerPoint、LibreOffice、WPS）；在瀏覽器裡 F5 是重新整理，Google 簡報要用它自己的「投影播放」"
+keys = ["f5"]
+
+[[actions]]
+id = "kit.slides.next"
+type = "hotkey"
+label = "下一張"
+icon = "next"
+color = "#22d3ee"
+category = "簡報"
+hint = "PageDown：下一張（或下一個動畫），跟簡報筆送的鍵一樣"
+keys = ["pagedown"]
+
+[[actions]]
+id = "kit.slides.prev"
+type = "hotkey"
+label = "上一張"
+icon = "prev"
+color = "#22d3ee"
+category = "簡報"
+hint = "PageUp：上一張"
+keys = ["pageup"]
+
+[[actions]]
+id = "kit.slides.black"
+type = "hotkey"
+label = "黑畫面"
+icon = "moon"
+color = "#94a3b8"
+category = "簡報"
+hint = "B：畫面先變黑（大家看你），再按一次回來"
+keys = ["b"]
+
+[[actions]]
+id = "kit.slides.end"
+type = "hotkey"
+label = "結束放映"
+icon = "stop"
+color = "#94a3b8"
+category = "簡報"
+hint = "Esc：回到編輯的畫面"
+keys = ["esc"]
+
+[[actions]]
+id = "kit.slides.from_here"
+type = "hotkey"
+label = "從這一張放映"
+icon = "play-pause"
+color = "#22d3ee"
+category = "簡報"
+hint = "Shift+F5（PowerPoint、LibreOffice）：從現在選到的這一張開始放"
+keys = ["shift", "f5"]
+
+[[actions]]
+id = "kit.slides.white"
+type = "hotkey"
+label = "白畫面"
+icon = "sun"
+color = "#94a3b8"
+category = "簡報"
+hint = "W：畫面先變白，再按一次回來"
+keys = ["w"]

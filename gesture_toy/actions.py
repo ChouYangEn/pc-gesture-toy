@@ -113,13 +113,22 @@ class Dispatcher:
     def _run(self, a: Action, source: str) -> ActionResult:
         log.info("動作 %s（%s，來源 %s）", a.id, a.type, source)
         if a.type == "hotkey":
+            from . import kitsend  # P6：讓開、還焦點、只有一個桌面（gesture_toy/kitsend.py）
+
             if source == "ui" and self._hide_first(a):
-                # 從選單按的：先把選單收起來，快捷鍵才會送到你原本的視窗
+                # 從選單按的：先把選單收起來、等它真的不見、把焦點還給你原本的視窗，快捷鍵才會送到那裡
                 self.ui.ui_hide(source)
                 time.sleep(self.hide_delay)
+                kitsend.hand_back(self.ui, self.platform)
             self.platform.send_hotkey(list(a.keys))
             shown = " + ".join(keymod.display(k) for k in a.keys)
-            return self._result(a, source, True, f"已送出 {shown}")
+            return self._result(a, source, True, f"已送出 {shown}" + kitsend.note(self.platform, a.keys))
+
+        if a.type == "mouse":
+            # 內建的 mouse.*（P6）：滑鼠的側鍵，送到游標底下的視窗（gesture_toy/kitsend.py）
+            from . import kitsend
+
+            return self._result(a, source, True, kitsend.click(self, a, source))
 
         if a.type == "command":
             cwd = expand_path(a.cwd) if a.cwd else None

@@ -52,6 +52,7 @@ KIT_FIELDS = ("hide", "show", "extra", "order")
 KIT_OPTIONS: dict[str, dict[str, type]] = {
     "browser": {"any_app": bool},     # 1.5：不檢查最前面是不是瀏覽器
     "media": {"thumbnail": bool},     # 1.3：「現在在播」的縮圖
+    "slides": {"any_app": bool},      # 1.10（P6）：不檢查最前面是不是簡報軟體或瀏覽器
 }
 ITEM_FIELDS = ("label", "icon", "color", "hint", "after_run", "confirm")  # [kits.item."<id>"] 只能改這幾個（不能改送什麼）
 # 工具組檔的 [kit] 表（docs/kits.md）
@@ -1197,8 +1198,10 @@ class KitsExt(Extension):
 
     def _foreground(self, rule: ForegroundRule) -> str | None:
         """最前面（啟動器出現之前）是不是這一組要的程式；不是、讀不到＝不送，說為什麼（標題、路徑不進訊息：會進 log）。"""
+        from . import kitsend  # P6：跟「焦點還給誰」同一個視窗（GestureToy 自己在最前面＝叫出之前的那一個）
+
         try:
-            fg = self.rt.platform.last_foreground()
+            fg = kitsend.target(self.rt)
         except Exception:  # noqa: BLE001 — 讀不到就當作不確定：不送
             log.debug("last_foreground 失敗", exc_info=True)
             fg = None

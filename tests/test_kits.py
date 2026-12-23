@@ -494,7 +494,8 @@ def test_the_any_app_option_turns_the_check_off(rt_with):
         pytest.skip("沒有瀏覽器那一組")
     plat = DryRunPlatform()
     rt = rt_with('[kits]\nenabled = ["browser"]\n', plat)
-    item = next(i for i in rt.config.actions["kit.browser"].items)
+    rule = kitmod.catalog().kits["browser"].foreground
+    item = next(i for i in rt.config.actions["kit.browser"].items if i not in rule.skip)  # 側鍵不檢查（P6）
     assert rt.run_action(item, "ui").skipped
     rt.config = parse('[kits]\nenabled = ["browser"]\n[kits.browser]\nany_app = true\n')
     assert rt.run_action(item, "ui").ok
