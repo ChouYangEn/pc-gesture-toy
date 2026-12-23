@@ -542,6 +542,7 @@
     function onMiss(ev) {
       const text = MISS_SAY[ev.reason];
       if (!text || ['has-practice', 'has-settings', 'has-modal'].some((c) => body.classList.contains(c))) return; // 練習場自己說得更細
+      if (IND.current.state === 'paused') return; // 暫停中（手勢鎖、鎖定、遊戲）：滑成了也不會執行，不要叫人「再滑遠一點」
       if (isStrip()) { flash('is-miss', 900); say(text); }
       else {
         const L = core.layout();

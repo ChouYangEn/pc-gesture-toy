@@ -585,13 +585,14 @@ body[data-cam="on"] .edge-strip::after { opacity: 1; }
 body[data-cam="off"] .edge-strip span { opacity: .5; animation: none; } /* 鏡頭關著：暗一點（還是點得到） */
 /* 等鏡頭（開不到、等每 30 秒一次的安靜重試，P13）：還想開著——紫色、慢慢呼吸，不是關著的暗 */
 body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gradient(180deg, var(--violet), #6d5bd0); box-shadow: 0 0 8px var(--violet); animation: strip-breathe 3.2s ease-in-out infinite; }
-.edge-strip[data-hand="true"] span { width: 5px; margin-left: -2.5px; filter: brightness(1.4) saturate(1.2); } /* 看到手：亮一點 */
+.edge-strip[data-hand="true"] span { width: 5px; margin-left: -2.5px; filter: brightness(1.4) saturate(1.2); animation: none; } /* 看到手：亮一點（不呼吸） */
 /* 一個指示：接手中＝青、暫停＝琥珀（慢慢呼吸）；暫停全部手勢上面多一個 ⏸；快出畫面了＝橘色閃 */
 .edge-strip[data-presence="engaged"] span { background: var(--ind); box-shadow: 0 0 10px var(--ind), 0 0 22px color-mix(in srgb, var(--ind) 50%, transparent); animation: none; }
 .edge-strip[data-presence="paused"] span { background: var(--ind); box-shadow: 0 0 8px var(--ind); animation: strip-breathe 3.2s ease-in-out infinite; }
-.edge-strip[data-locked="true"]::before {
-  content: ""; position: absolute; z-index: 2; top: 11px; left: 50%; width: 6px; height: 8px; margin-left: -3px;
-  border-left: 2px solid var(--ind-paused); border-right: 2px solid var(--ind-paused); background: #05060c;
+.edge-strip[data-locked="true"]::before { /* ⏸：兩條琥珀色的短棒，外面一圈深色（亮的那條光上也看得出來） */
+  content: ""; position: absolute; z-index: 2; top: 12px; left: 50%; width: 6px; height: 9px; margin-left: -3px;
+  background: linear-gradient(90deg, var(--ind-paused) 0 2px, #05060c 2px 4px, var(--ind-paused) 4px 6px);
+  box-shadow: 0 0 0 1.5px #05060c;
 }
 /* 張開手掌停住：從下往上填滿（青→白）；準備好了：變綠，剩下的時間慢慢退回去 */
 .edge-fill {
@@ -610,10 +611,10 @@ body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gra
 @keyframes strip-fired { 0% { width: 12px; margin-left: -6px; filter: brightness(2); box-shadow: 0 0 14px #fff, 0 0 32px var(--cyan); } }
 /* 準備好了卻沒滑成：琥珀色閃兩下＋一行直的字「差一點：再滑遠一點」（1.5 秒；滑鼠停上去也看得到） */
 .edge-strip.is-miss span { background: var(--ind-paused); box-shadow: 0 0 10px var(--ind-paused); animation: strip-refused .3s ease-in-out 2; }
-.edge-say {
-  position: absolute; z-index: 3; top: 16px; left: 0; right: 0; max-height: calc(100% - 24px); margin: 0 auto; overflow: hidden;
-  writing-mode: vertical-rl; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .15s ease;
-  font: 700 10px/12px var(--font); letter-spacing: 1px; color: #fde68a; text-shadow: 0 0 6px #000, 0 0 2px #000;
+.edge-say { /* 一個字一行（不用 writing-mode：直排在沒有中文直排字型的機器上會疊在一起） */
+  position: absolute; z-index: 3; top: 14px; left: 50%; width: 11px; margin-left: -5.5px; max-height: calc(100% - 22px); overflow: hidden;
+  white-space: normal; word-break: break-all; text-align: center; pointer-events: none; opacity: 0; transition: opacity .15s ease;
+  font: 700 10px/11px var(--font); color: #fde68a; text-shadow: 0 0 4px #000, 0 0 2px #000, 0 0 1px #000;
 }
 .edge-strip.has-say .edge-say { opacity: 1; }
 .edge-strip.has-say span { opacity: .3; }
@@ -659,7 +660,7 @@ body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gra
   .edge-strip span, .edge-fill { width: 2px; margin-left: -1px; }
   .edge-strip[data-hand="true"] span { width: 3px; margin-left: -1.5px; }
   .edge-say { display: none; }
-  .edge-strip[data-locked="true"]::before { width: 3px; margin-left: -1.5px; border-left-width: 1px; border-right-width: 1px; }
+  .edge-strip[data-locked="true"]::before { display: none; } /* 琥珀色的那條光就說了暫停；⏸ 塞不下 */
   .edge-strip.is-fired span { width: 4px; margin-left: -2px; }
 }
 @media (prefers-reduced-motion: reduce) {

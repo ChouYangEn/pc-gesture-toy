@@ -100,7 +100,7 @@
       label.textContent = HIDE_LABEL;
       const detail = document.createElement('span');
       detail.className = 'tile-detail';
-      detail.textContent = '收到背景；上滑或快捷鍵叫回來';
+      detail.textContent = '收到背景（Esc）';
       b.append(top, label, detail);
       b.addEventListener('click', () => core.hide());
       b.addEventListener('mouseenter', () => setFocus(i, false));
