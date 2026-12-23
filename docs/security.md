@@ -13,6 +13,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 | 同一個網路的別台電腦 | 連你的 port | 只綁 `127.0.0.1` |
 | 有人改了 HTTP 請求的內容 | 叫 server 執行**任意**指令、網址、路徑 | API 只收「設定檔裡的 id」，沒有收指令的端點 |
 | 鏡頭 | 影像外流 | 影像不落地、不上網、不送給網頁 |
+| 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開／手不見都會停；不點剛進畫面、在畫面邊上的手；點擊有頻率上限（見下面「實驗室：空中滑鼠」） |
 
 **不在範圍內**：已經能在你電腦上執行程式、或能改你的設定檔（`%APPDATA%\GestureToy\actions.toml`）的人——他本來就能做任何事。
 設定檔是可信的（它就是「你允許 GestureToy 做什麼」的清單）。
@@ -68,6 +69,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/actions/{id}` | 執行設定檔裡的那一個動作 |
    | `POST /api/gestures/{name}/simulate` | 模擬一個**能綁的手勢名稱**（`gestures/registry.py`：目錄的 id、舊名字、格式正確的 `custom.<id>`，可以加 `left.`／`right.`），跟真的手勢走同一條綁定 |
    | `POST /api/camera` | `{"on": true｜false}` |
+   | `POST /api/lab/air-mouse` | `{"on": true｜false}`：實驗室的空中滑鼠開始／停止。只收這一個欄位（多的、型別不對：422）；設定檔裡 `[air_mouse] enabled` 沒打開、手勢鎖著、鏡頭開不了：409。**不收任何座標、按鍵、目標**：游標只跟著鏡頭裡的手走（下面「實驗室：空中滑鼠」） |
    | `POST /api/camera/install` | 一鍵安裝鏡頭套件。**沒有參數**：argv 寫死成 `[這個 python, -m, pip, install, -r, <repo>/requirements-camera.txt]`（`camera_install.pip_argv`、`shell=False`），只在 `.venv` 裡、Python 3.11～3.15、不是 exe 時才提供；請求內容一律不看（`test_endpoint_takes_no_parameters`）。進度用 SSE 的 `camera_install` 事件推 |
    | `POST /api/ui/hide` | 收起（原生視窗：縮成右邊一條／藏到系統匣；瀏覽器視窗：縮小） |
    | `POST /api/ui/show` | 展開（點那一條光）。沒有參數 |
@@ -120,6 +122,34 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - 原子寫入（暫存檔＋`os.replace`）、UTF-8；壞掉的檔案跳過、列在設定畫面，不會讓程式起不來；`schema` 比這一版新的不讀。
 - 引擎不是執行緒安全的：server 執行緒（錄製、改設定）跟鏡頭執行緒（每一格）共用 `runtime._det_lock`。
 
+## 用手操作工具列（`gesture_toy/gestures/navigator.py`）
+
+- 捏住上下選、放開進入、左右換頁：**它不執行任何東西**，只送 `nav` 事件（SSE）給網頁，網頁照鍵盤那一套移動焦點；
+  「進入」跟按 Enter、用滑鼠點一樣，用 id 呼叫 `POST /api/actions/{id}`。沒有新的執行路徑、沒有新的端點。
+- 只在鏡頭開著、啟動器展開、沒有開設定／練習場／手勢盒、手勢沒鎖、沒在錄手勢時才導覽；`--fake-camera` 的合成手不導覽。
+- 手剛伸進畫面就捏的不算「點一下」；捏著時手離開畫面＝取消；捏住不動 3 秒再放開＝取消；用手捏關不了鏡頭（`orbs.js` 的 `navGuard`）。
+- 正在操作的那隻手不觸發手勢（一個動作不會同時是導覽又是手勢）；細節在 [gestures.md](gestures.md)「用手操作工具列」。
+
+## 實驗室：空中滑鼠（`gesture_toy/lab/air_mouse.py`、`gesture_toy/platform/mouse.py`）
+
+開著的時候**你的食指就是滑鼠：它可以點到任何東西**（包括「刪除」「送出」）。所以：
+
+- **預設關**（`[air_mouse] enabled = false`）。打開之後還要再按一下才開始：全域快捷鍵（預設 Ctrl+Alt+M，只有打開了才註冊）、
+  或設定「實驗室」那一頁的「開始」（`POST /api/lab/air-mouse`，只收 `{"on": bool}`）。手勢、HTTP 都不能指定游標去哪、點哪。
+- **一定看得到它開著**：開始時把啟動器叫出來，最上面一條紅黃色會閃的橫幅「空中滑鼠開啟中」＋停止鍵；收成右邊一條時那一條變紅黃色。
+- **停下來的方法很多，而且馬上停**：Esc（開著的時候註冊成全域快捷鍵，停了就放掉，Esc 回到原本的用途）、Ctrl+Alt+M、雙手張開停住
+  （那一下只停空中滑鼠，不會同時把手勢鎖上）、橫幅的「停止」、手勢鎖鎖上、手離開鏡頭 `lost_stop` 秒（預設 3）、設定裡關掉、
+  結束 GestureToy、滑鼠送不出去（例如前景是系統管理員的視窗）。**停的時候一定先放開按著的鍵**；拖曳中手不見了也馬上放開
+  （`test_losing_the_hand_mid_drag_releases_the_button_immediately`）。
+- **不會亂點**（數字寫死在程式裡，不給調）：手剛進畫面 0.4 秒內、指尖或手掌在畫面邊上 4% 以內（正在進來或離開）的捏不點；
+  點擊等 0.1 秒才送出，這段時間手不見了就取消；兩次點擊至少隔 0.35 秒（拖曳的按下也算一次）
+  （`test_no_click_right_after_the_hand_enters_the_frame`、`test_no_click_at_the_edge_of_the_frame`、
+  `test_click_is_cancelled_when_the_hand_leaves_right_after`、`test_clicks_are_rate_limited`）。
+- 控制游標的那隻手不觸發任何手勢；空中滑鼠開著時不導覽工具列；錄自訂手勢時自動停。
+- **平台層才動游標**：`platform/mouse.py`。Windows：`SendInput` 的 `MOUSEINPUT`（絕對座標、`MOUSEEVENTF_VIRTUALDESK`、
+  per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
+- 影像的規矩照舊：空中滑鼠只用 21 個點裡的指尖、指根、手掌中心；設定頁的預覽一樣只畫點。
+
 ## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）
 
 - argv 寫死：`[這個 python, -m, pip, install, --disable-pip-version-check, --progress-bar, off, -r, <repo>/requirements-camera.txt]`，
@@ -167,7 +197,11 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 
 ## 隱私：鏡頭
 
-- 鏡頭**預設關閉**；UI 右上角隨時看得到狀態、隨時可以關；關掉＝`VideoCapture.release()`，裝置被釋放。
+- 鏡頭**啟動就開**（`[camera] enabled = true`，擁有者 2026-12 決定：試用時一直都要開）——但**只在鏡頭套件與手部模型都已經在這台電腦上**時
+  （`runtime.camera_ready`：安裝版包在裡面；從原始碼跑則是裝過、下載過之後）；**啟動時不會為了它連網下載**，沒裝就照常啟動、按鏡頭開關一鍵安裝。
+  不想一開就開：寫 `enabled = false`（舊的設定檔寫的是 `false`，照樣不開）。開著時一定看得到：啟動時狀態那一疊是打開的，
+  寫著「● 鏡頭開啟中 · 影像不存檔、不上傳」，狀態球右上角紅點、收成一條時上面也有紅點；隨時可以關（狀態球、`C`、系統匣），
+  關掉＝`VideoCapture.release()`，裝置被釋放。
 - 每一格畫面在 `gestures/camera.py` 的迴圈裡：翻轉 → 轉 RGB → 交給 MediaPipe → 拿到 21 個點 → **畫面就丟掉**。
   不寫檔、不編碼成圖片、不送到網路、不送給網頁。`test_camera_frames_never_leave_memory` 確認整個套件沒有
   `imwrite`／`imencode`／`VideoWriter`／`imshow`。
