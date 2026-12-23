@@ -117,6 +117,20 @@ python -m pytest                       # 全部測試（不需要鏡頭、不送
 node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node＋playwright）
 ```
 
+## 開源（公開 repo）
+
+這個 repo 是公開的，**歷史也是**：寫進 commit 的東西刪掉了還是看得到。
+
+- 給外人看的文件：[CONTRIBUTING.md](CONTRIBUTING.md)（開發、規矩、怎麼加動作與手勢、PR）、[SECURITY.md](SECURITY.md)
+  （私下回報漏洞，不放信箱）、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)、`.github/ISSUE_TEMPLATE/`（回報問題、功能建議或新手勢）、
+  `.github/PULL_REQUEST_TEMPLATE.md`。規矩改了，CONTRIBUTING 的表一起改。
+- 個資守門員（`tests/test_rules.py`）：`test_no_personal_data_in_repo` 掃 **git 會公開的每一個文字檔**（追蹤的＋沒被 .gitignore
+  擋的），抓真的使用者資料夾（Windows／macOS／Linux）、example 網域以外的信箱、各家 token 與私鑰、Claude session 連結、
+  Windows 預設電腦名稱、內網 IP、高亂度的長字串；`test_personal_data_rules_catch_real_looking_data` 釘住正反例；
+  `test_images_carry_no_metadata` 擋截圖裡的 EXIF／XMP；`test_gitignore_keeps_local_state_out` 確認設定、狀態、venv、
+  建置產物、模型、log、`.env` 不會被 `git add`。誤判了就改虛構的範例或補正反例，**不要放寬成什麼都過**。
+- 不寫進 repo 的：擁有者或任何人的名字（GitHub 帳號只出現在網址與發行者欄位）、信箱、真的路徑、帳號、私人專案的名字與內容。
+
 ## 測試
 
 - 手勢庫接上 GestureToy：`tests/test_gesture_link.py`（一個動作只觸發一次、舊名字、只評估有綁的、參數、目錄端點、錄自訂手勢）；
