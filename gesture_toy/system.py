@@ -274,7 +274,7 @@ class SystemExt(Extension):
         keys = [(keymod.lookup(k) or SimpleNamespace(name=k)).name for k in getattr(action, "keys", ())]
         if not keys or all(k in GLOBAL_KEYS for k in keys):
             return None
-        fg = self._target()
+        fg = self.target()
         if fg is not None and fg.elevated:
             return NOT_SENT_ELEVATED
         return None
@@ -293,8 +293,9 @@ class SystemExt(Extension):
             return None
         return None if fg is None or self._is_own(fg) else fg
 
-    def _target(self) -> Any:
-        """快捷鍵會送到哪個視窗：現在最前面的（不是我們的）；我們在最前面＝叫出之前的那一個。"""
+    def target(self) -> Any:
+        """快捷鍵會送到哪個視窗：現在最前面的（不是我們的）；我們在最前面＝叫出之前的那一個。
+        ``kitsend.target``（P6：工具組的鍵送給誰）也問這裡——同一條規則只有一份。只在記憶體，不要寫進 log。"""
         return self._read_foreground() or self._fg
 
     def on_ui(self, op: str, source: str) -> None:

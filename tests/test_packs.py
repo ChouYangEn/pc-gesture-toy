@@ -155,6 +155,16 @@ def test_the_builtin_example_is_stable_and_not_in_the_seed(slides):
     assert not [a for a in seed.actions if a.startswith("slides")]
 
 
+def test_the_builtin_pack_is_only_the_format_example(slides):
+    """``config/packs/slides.toml`` 跟內建的「簡報」工具組（``config/kits/slides.toml``）是同一組鍵：決定是留著當擴充組的
+    **寫法範例**（id 不改），所以名字、說明要說清楚它是範例、要用簡報開那一組，而且那一組送得出範例的每一個鍵（用工具組不會少東西）。"""
+    assert slides.name.startswith("擴充組範例") and "「簡報」工具組" in slides.summary
+    kit = packmod.parse((paths.kits_dir() / "slides.toml").read_text(encoding="utf-8"), builtin=True, kit=True)
+    kit_keys = {tuple(a["keys"]) for a in kit.actions if a.get("type") == "hotkey"}
+    assert {tuple(a["keys"]) for a in slides.actions[1:]} <= kit_keys
+    assert not [p for p in packmod.load_all().values() if p.builtin and p.id != "slides"]   # 範例只有這一個
+
+
 def test_suggested_gestures_are_low_risk_free_in_the_seed_and_not_bound_by_adding(slides, store):
     risk = {g["id"]: g["risk"] for g in catalog()}
     seed = configmod.load(SEED)

@@ -243,7 +243,7 @@ def test_suppressed_gestures_say_why_in_the_log_and_the_feed(tmp_path, platform,
     assert not actions
     ev = [e for e in got if e["type"] == "gesture"][-1]
     assert ev["suppressed"] == "lock" and ev["why"] == SKIP_WHY["lock"] and ev["locked"]
-    assert "右手向左滑被略過：手勢鎖著" in caplog.text
+    assert "右手向左滑被略過：暫停手勢中" in caplog.text
     r.locked = False
     r.handle_gesture("motion.swipe_left", "gesture", hand="right", skip="nav")
     assert "右手向左滑被略過：這隻手正在操作工具列" in caplog.text

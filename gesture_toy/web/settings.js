@@ -1043,16 +1043,16 @@
       min_change: ['至少多幾個手掌', '個手掌', '兩手距離至少要變這麼多'],
       swipe_distance: ['快的一下至少滑多遠（手掌）', '個手掌', '很快的一下，走這麼遠就觸發'],
       swipe_time: ['快的一下要在幾秒內', '秒', '超過就改看整段滑動'],
-      arm_window: ['解鎖後幾秒內要滑', '秒', '超過就要重新解鎖'],
+      arm_window: ['準備好後幾秒內要滑', '秒', '超過就要重新準備'],
       // [gestures] 其他的數字（設定檔才調得到；存檔被擋時錯誤訊息用這些名字）
       sensitivity: ['滑動靈敏度', '', 'easy｜normal｜strict'],
-      arm_hold: ['張開手掌停幾秒解鎖', '秒', '停這麼久才算解鎖（武裝）'],
-      both_hold: ['雙手張開停幾秒', '秒', '手勢鎖的開關'],
+      arm_hold: ['張開手掌停幾秒準備好', '秒', '停這麼久才算準備好'],
+      both_hold: ['雙手張開停幾秒', '秒', '暫停手勢的開關'],
       still_tolerance: ['停住時最多晃多少（手掌）', '個手掌', '晃超過就重新算'],
       min_swipe_distance: ['滑動最短距離（畫面高）', '倍畫面高', '手離鏡頭遠時，至少也要走這麼多'],
       lost_grace: ['手不見多久還算同一筆（秒）', '秒', '掉幾格不中斷'],
       smoothing: ['手的位置平滑', '', '越大越穩、越慢'],
-      require_thumb: ['解鎖要大拇指也張開', '', ''],
+      require_thumb: ['準備時大拇指也要張開', '', ''],
       pinch_on: ['捏住的門檻', '', '拇指到食指的距離小於這個（手掌）算捏住'],
       pinch_off: ['放開的門檻', '', '大於這個（手掌）算放開'],
       pointer_smoothing: ['食指指標平滑', '', '越大越穩、越慢'],
@@ -1091,7 +1091,7 @@
     function oneHandText(bound) {
       return '鏡頭設成只看一隻手（[camera] num_hands = 1，比較省）：雙手手勢不會觸發'
         + (bound.length ? '——綁了動作、現在不會有反應的：' + bound.join('、') : '')
-        + '。手勢鎖用狀態球裡的開關解開、空中滑鼠用 Esc 或快捷鍵停。要用雙手手勢：設定檔改成 num_hands = 2。';
+        + '。暫停手勢用狀態球裡的開關繼續、空中滑鼠用 Esc 或快捷鍵停。要用雙手手勢：設定檔改成 num_hands = 2。';
     }
     function practiceThis(id) { close(); core.openPanel('practice', { target: id }); }
     function simulateGesture(key) {
@@ -1211,7 +1211,7 @@
         const lv = LEVELS.find((x) => x[0] === k) || LEVELS[0];
         desc.textContent = lv[2] + '。一筆滑 ' + core.num(p.stroke_distance) + ' 個手掌（約 ' + Math.round(p.stroke_distance * 9) + ' 公分）、'
           + core.num(p.stroke_time) + ' 秒內滑完就算' + (p.up_scale < 1 ? '；往上的距離打 ' + Math.round(p.up_scale * 100) + ' 折' : '')
-          + (p.exit_ratio < 1 ? '；滑出畫面邊緣也算' : '') + '。解鎖後 ' + core.num(p.arm_window) + ' 秒內滑。';
+          + (p.exit_ratio < 1 ? '；滑出畫面邊緣也算' : '') + '。準備好後 ' + core.num(p.arm_window) + ' 秒內滑。';
       };
       const seg = segmented(LEVELS.map(([k, label]) => [k, label]), cur, (k) => {
         const values = { sensitivity: k };
@@ -1265,7 +1265,7 @@
         head.append(gestureOrb(g, true), t);
         card.append(head);
         if (g.category !== 'fingers') card.append(el('small', 'set-help set-fact', fpick.mask === '1111'
-          ? '四指全開＝張開手掌：要先張開手掌停住 ' + core.num(((S().config || {}).gestures || {}).arm_hold || 0.5) + ' 秒武裝，再滑（大拇指也要張開）。'
+          ? '四指全開＝張開手掌：要先張開手掌停住 ' + core.num(((S().config || {}).gestures || {}).arm_hold || 0.5) + ' 秒準備好，再滑（大拇指也要張開）。'
           : '食指＋中指左右滑就是「V 手勢左右滑」：大拇指要收起來，比 V 停一下再滑。'));
         if (g.risk_note) card.append(note(g.risk_note, g.risk === 'low' ? '' : 'warn'));
         bindingControls(g, () => draw()).forEach((n) => card.append(n));
@@ -1278,7 +1278,7 @@
         box.append(card);
         box.append(section('哪些綁了', el('span', 'set-count', '點一格＝選它')));
         box.append(F.matrix(el, idx, snap.bindings, fpick, (p) => { fpick = p; draw(); }));
-        const legend = el('small', 'set-help set-fact', '● 哪隻手都可以　左／右＝只綁那隻手　淡的格子＝原本就有的手勢（四指全開＝武裝後滑動、食指＋中指左右＝V 手勢）');
+        const legend = el('small', 'set-help set-fact', '● 哪隻手都可以　左／右＝只綁那隻手　淡的格子＝原本就有的手勢（四指全開＝準備好後滑動、食指＋中指左右＝V 手勢）');
         box.append(legend);
       }
       draw();
@@ -1305,7 +1305,7 @@
       return li;
     }
 
-    // 綁定：揮手這種誤觸風險高、又不用先武裝的，綁之前先問一次（手指組合的「高」是很難比穩，要先停住再滑，不問）
+    // 綁定：揮手這種誤觸風險高、又不用先準備的，綁之前先問一次（手指組合的「高」是很難比穩，要先停住再滑，不問）
     // after：存好、重讀目錄之後要做什麼（預設整個畫面重畫）
     function bindGesture(g, key, value, sel, after) {
       const label = (key.startsWith('left.') ? '左手' : key.startsWith('right.') ? '右手' : '') + g.name;
@@ -1315,7 +1315,7 @@
         const m = core.modal({
           title: '「' + g.name + '」很容易誤觸', icon: 'shield', tone: 'warn',
           body: [el('p', 'modal-text', g.risk_note || '誤觸風險高。'),
-            el('p', 'modal-note', '它不用先張開手掌武裝：任何時候比到都會觸發。只綁不怕被誤觸的動作（叫出選單、手勢鎖），不要綁關機、刪除這類的。')],
+            el('p', 'modal-note', '它不用先張開手掌準備：任何時候比到都會觸發。只綁不怕被誤觸的動作（叫出選單、暫停手勢），不要綁關機、刪除這類的。')],
           actions: [{ label: '取消', onClick: () => { m.close(); if (sel) sel.value = (snap.bindings || {})[key] || ''; } },
             { label: '還是要綁', primary: true, onClick: () => { m.close(); doIt(); } }],
         });
@@ -1335,7 +1335,7 @@
       setTitle(g.name);
       const head = el('div', 'set-card set-menu-head set-ghead');
       const t = el('div', 'set-item-text');
-      const meta = [g.category_label, g.two_hands ? '兩隻手' : '一隻手', g.clutch ? '要先武裝' : '', g.fires ? '' : '連續'].filter(Boolean).join(' · ');
+      const meta = [g.category_label, g.two_hands ? '兩隻手' : '一隻手', g.clutch ? '要先準備' : '', g.fires ? '' : '連續'].filter(Boolean).join(' · ');
       t.append(el('b', '', g.name), el('small', '', meta));
       const tags = el('div', 'set-tags');
       const gone = oneHand() && g.two_hands;
@@ -1348,11 +1348,11 @@
       if (gone) body.append(note('鏡頭設成只看一隻手（[camera] num_hands = 1）：這個雙手手勢比不出來，綁了動作也不會有反應。要用它：設定檔改成 num_hands = 2。', 'warn'));
       const facts = [];
       const arm = (S().config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
-      if (g.clutch) facts.push('為什麼要先武裝（張開手掌停住 ' + core.num(arm.arm_hold) + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；武裝後 ' + core.num(arm.arm_window) + ' 秒內做才算。');
+      if (g.clutch) facts.push('為什麼要先準備（張開手掌停住 ' + core.num(arm.arm_hold) + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；準備好後 ' + core.num(arm.arm_window) + ' 秒內做才算。');
       if (g.gate && !g.clutch) facts.push('要先比「' + core.gestureMeta(g.gate).text + '」。');
       if (g.category === 'fingers') {
         facts.push('停住就是開關：這幾根手指比好、停 ' + core.num(g.effective.hold !== undefined ? g.effective.hold : g.params.hold) + ' 秒，再從那裡快速滑出去（不必先張開手掌）。大拇指不管。');
-        facts.push('滑多遠、多快跟武裝後的滑動用同一組數字、同一個裁判（上面「手勢」頁的滑動靈敏度；設定檔 [gestures] 的 sensitivity 與 swipe_*、stroke_*）；這裡只調停多久、冷卻。');
+        facts.push('滑多遠、多快跟準備好後的滑動用同一組數字、同一個裁判（上面「手勢」頁的滑動靈敏度；設定檔 [gestures] 的 sensitivity 與 swipe_*、stroke_*）；這裡只調停多久、冷卻。');
       }
       if (g.uses) facts.push('建議用途：' + g.uses);
       facts.forEach((f) => body.append(el('small', 'set-help set-fact', f)));
@@ -1536,8 +1536,8 @@
       body.append(field('錄幾次', segmented([[3, '3 次'], [5, '5 次（建議）'], [8, '8 次']], f.samples, (k) => { f.samples = k; }, '錄幾次'),
         '次數多、角度多，之後換個姿勢坐也認得；至少 3 次才能完成。'));
       if (f.kind === 'motion') {
-        body.append(field('怎麼開始', segmented([['still', '手先停住'], ['clutch', '先張開手掌武裝']], f.start, (k) => { f.start = k; }, '怎麼開始'),
-          '「先張開手掌武裝」比較不會誤觸（跟內建的滑動一樣），但要多一個步驟。'));
+        body.append(field('怎麼開始', segmented([['still', '手先停住'], ['clutch', '先張開手掌準備']], f.start, (k) => { f.start = k; }, '怎麼開始'),
+          '「先張開手掌準備」比較不會誤觸（跟內建的滑動一樣），但要多一個步驟。'));
       }
       const errBox = el('div', 'set-errors');
       errBox.hidden = true;

@@ -69,7 +69,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **v0.4.0 的每一包從自己的檔接進來**（契約：[docs/plans/v040-contract.md](docs/plans/v040-contract.md)，`tests/test_contract.py` 釘住）：
   runtime／server 的掛載點只在 `hooks.py`（`hooks.EXTENSIONS` 一包一個模組、`Extension` 的方法、`SETTINGS_OPS`），
   網頁的只在 `app.js` 的 `window.GTParts`（`settings.js` 的 `homeTop`／`menuTop`／`editExtra`、`orbs.js` 的 `stackHead`／`stackFoot`、
-  `#parts-layer`）；事件名只用 `events.EVENTS`；`ActionResult.skipped`＝沒送出（不是錯誤）。共用的 `runtime.py`、`server.py`、`app.js`、
+  `#parts-layer`）；事件名只用 `events.EVENTS`；`ActionResult.skipped`＝沒送出（不是錯誤：網頁是黃色的「沒送出：原因」；`confirm`＞0＝要再按一次，寫在那一列上）。共用的 `runtime.py`、`server.py`、`app.js`、
   `settings.js`、`index.html` 各包不直接改；誰擁有哪個檔看契約第 8 節。
 
 ## 慣例
@@ -138,13 +138,15 @@ gesture_toy/
   runtime.py    設定＋平台＋鏡頭＋偵測器＋事件＋外殼
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
   events.py     執行緒 → asyncio → SSE；EVENTS＝事件名的唯一一張表
-  hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS
-  （v0.4.0 各包的模組，P0 先放空殼）system.py（P3：鎖定、全螢幕、系統管理員）、kits.py（P5：內建工具組、after_run）、
+  hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS；
+                before_action 回 AskAgain＝沒送出、要再按一次（結果帶 confirm 秒數，網頁寫在那一列上）
+  （v0.4.0 各包的模組；還沒併回的那幾包是 P0 的空殼）system.py（P3：鎖定、全螢幕、系統管理員；叫出之前的前景視窗＝`SystemExt.target()`）、kits.py（P5：內建工具組、after_run）、
                 kitsend.py（P6：工具組的鍵送給誰——從啟動器按先讓開、還焦點；滑鼠側鍵 mouse.*；只有一個桌面時說一聲；S-A：留著的鍵還焦點）、
                 handoff.py（S-A：手在選球還是當游標——啟動器展開＝選、收起＝游標；剛收起的保護期、不連發）、
-                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）、
+                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄、「不是我要的」、第一次的導覽 onboarding.json）、
                 wizard.py（P8：新增工具的精靈：範本、一樣的動作、/api/wizard/；推薦哪幾個手勢是 registry.recommend，衝突只問 controls）
   perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）
+  indicator.py  一個指示、一套顏色（關／接手中／暫停…）的 Python 那一半：游標旁的光圈用；跟 web/app.css 的 --ind-* 一模一樣（test_sidebar.py）
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
                 media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）、
@@ -164,17 +166,21 @@ gesture_toy/
                 設定的「媒體與聲音」）、icons.js、favicon.svg；
                 v0.4.0 各包（window.GTParts，P0 先放空殼）：kits、controls、wizard、myfiles、onboarding、log、help、calibrate（.js／.css）
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
-config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）
+config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）。內建的只有寫法範例
+                              slides.toml（「擴充組範例：簡報遙控」，id 不改；要用簡報＝「簡報」工具組）
+config/kits/                  內建工具組（開著＝每次啟動從這裡讀，不複製進你的設定；docs/kits.md）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
-tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）、
-                              perf_report.py（量哪裡花時間：Python 管線、手勢要幾秒、鏡頭排隊的模型、選配的 MediaPipe 推論）
+tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright；v0.4.0 的種子）、build-installer.bat（自己建 exe 與安裝程式）、
+                              perf_report.py（量哪裡花時間：Python 管線、手勢要幾秒、鏡頭排隊的模型、選配的 MediaPipe 推論）、
+                              acceptance_report.py（v0.4.0 的驗收表：A1～A18 每一條過了沒、量到的數字；docs/acceptance.md）
 packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單（notices.py＋
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
 .github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
 docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、presence.md（手的狀態）、
-                              packs.md（擴充組）、plans/（v0.4.0 的計畫）、screenshots/
+                              packs.md（擴充組）、kits.md（內建工具組）、acceptance.md（v0.4.0 的驗收：A1～A18、M1～M13 在哪裡量、怎麼跑）、
+                              plans/（v0.4.0 的計畫與契約）、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
 

@@ -775,7 +775,7 @@
         const type = (core.TYPE_LABEL || {})[a.type] || a.type;
         const label = a.id === 'ui.lock' ? '暫停全部手勢' : a.id === 'ui.toggle' || a.id === 'ui.hide' ? '收起啟動器' : a.label;
         const words = [a.label, a.hint, a.category, type, (a.keycaps || []).join('+'), (a.keywords || []).join(' '),
-          a.type === 'url' || a.type === 'open' ? a.detail : '', a.id === 'ui.lock' ? '暫停 手勢鎖' : ''].join(' ');
+          a.type === 'url' || a.type === 'open' ? a.detail : '', a.id === 'ui.lock' ? '暫停手勢 鎖 lock' : ''].join(' ');
         out.push({ kind: a.type === 'menu' ? 'menu' : 'action', id: a.id, label, sub: [where, type].filter(Boolean).join(' · '),
           icon: a.icon || (a.type === 'menu' ? 'stack' : 'bolt'), color: a.color, words });
       });
