@@ -45,9 +45,10 @@ PyInstaller 建的 exe 偶爾會被防毒（含 Windows Defender）誤判，因�
 - **出錯時會跳訊息框**：例如設定檔有錯、port 被佔用——原本印在主控台上的字會顯示在框裡，也存在
   `%LOCALAPPDATA%\GestureToy\logs\last-exit.txt`；當掉的話是 `logs\crash.txt`。已經在跑了再雙擊一次，只會把在跑的那個叫到前面。
 - **鏡頭不用另外裝**：OpenCV、MediaPipe、手部模型都已經在 exe 裡，第一次開鏡頭也不連網。
-- **怎麼結束**：系統匣圖示（右下角）加進來之前，請用 工作管理員 → GestureToy → **結束工作**。
-  （主控台版的 start.bat 是關掉黑色視窗。）
-- `--doctor` 在 exe 裡等於 `--selftest`（exe 沒有 .venv、pip 可以查）。
+- **怎麼結束**：右下角系統匣的 GestureToy 圖示 →「結束」。用一般瀏覽器視窗（`[app] shell = "browser"`）
+  時沒有系統匣，請用 工作管理員 → GestureToy → **結束工作**。（主控台版的 start.bat 是關掉黑色視窗。）
+- `--doctor`（檢查這台電腦：設定檔、瀏覽器、port）在 exe 裡也能用，套件那幾項會顯示「bundled」；
+  `--selftest` 檢查的是這一份程式本身（下面）。
 
 ---
 

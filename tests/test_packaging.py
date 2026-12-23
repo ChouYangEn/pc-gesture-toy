@@ -109,13 +109,6 @@ def test_frozen_selftest_insists_on_the_bundled_camera_parts(frozen, tmp_path):
     assert r.failed, lines
 
 
-def test_doctor_in_the_frozen_app_is_the_selftest(frozen, monkeypatch):
-    seen = {}
-    monkeypatch.setattr(selftest, "run", lambda **kw: seen.setdefault("kw", kw) and 0)
-    cli.main(["--doctor"])  # exe 裡沒有 .venv／pip 可以查
-    assert "kw" in seen
-
-
 # ---------------------------------------------------------------- packaging/launcher.py：exe 的入口
 
 @pytest.fixture

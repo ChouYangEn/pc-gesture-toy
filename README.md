@@ -75,7 +75,8 @@ GitHub 上 **Actions** → **windows** → 最新一次綠色勾勾的 run → �
 - **整個資料夾一起留著**（`_internal\` 是它的 Python 與套件）；鏡頭套件與手部模型都已經在裡面，不用另外裝、不連網。
 - 設定檔在 `%APPDATA%\GestureToy\actions.toml`（第一次執行時從範例建立；跟 start.bat 版用的是同一份）、
   log 在 `%LOCALAPPDATA%\GestureToy\logs\`——都不在 exe 旁邊，升級不會不見。
-- 沒有黑色主控台；出錯會跳訊息框。自我檢查：`start /wait GestureToy.exe --selftest %TEMP%\gt.txt`。
+- 沒有黑色主控台；出錯會跳訊息框。結束：系統匣的 GestureToy 圖示 →「結束」。
+  自我檢查：`start /wait GestureToy.exe --selftest %TEMP%\gt.txt`。
 
 下載、第一次執行（SmartScreen、防毒誤判）、自己用 `tools\build-exe.bat` 建、CI 做了什麼：[docs/build.md](docs/build.md)。
 

@@ -7,7 +7,7 @@ exe 是視窗程式（``console=False``）：沒有主控台，``sys.stdout``／
    跳一個訊息框，也寫進 ``%LOCALAPPDATA%\\GestureToy\\logs\\last-exit.txt``（paths.state_dir()）。已經在跑（結束碼 4）不算錯。
 2. 沒接住的例外：寫進 ``logs\\crash.txt``，跳訊息框，結束碼 1。
 
-``--selftest``（與凍結狀態下的 ``--doctor``）時**不跳任何框**：CI 沒有人按「確定」，框會卡住整個 job。
+``--selftest`` 時**不跳任何框**：CI 沒有人按「確定」，框會卡住整個 job。
 當機的話改把 traceback 寫進 selftest 的報告檔。
 """
 
@@ -46,7 +46,7 @@ class _Tail(io.TextIOBase):
 
 
 def _quiet(argv: list[str]) -> bool:
-    return "--selftest" in argv or "--doctor" in argv
+    return "--selftest" in argv
 
 
 def _selftest_report(argv: list[str]) -> Path | None:

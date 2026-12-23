@@ -124,7 +124,7 @@ def list_profiles() -> int:
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
     args = build_parser().parse_args(argv)
-    if args.selftest is not None or (args.doctor and getattr(sys, "frozen", False)):  # exe 沒有 .venv／pip：--doctor＝自我檢查
+    if args.selftest is not None:
         from . import selftest
 
         return selftest.run(report=Path(args.selftest) if args.selftest else None, say=_say)
