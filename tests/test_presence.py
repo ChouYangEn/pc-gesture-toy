@@ -1018,11 +1018,15 @@ def test_a_relaxed_half_curled_hand_is_not_a_fist_for_the_toolbar_but_is_for_the
         assert q.tracks["right"].blocked == "fist", consumer  # 真的拳頭兩邊都是離合器
 
 
-def test_the_edge_band_only_warns_and_only_the_very_edge_holds_settling():
-    """手掌中心在 4%～8% 那一圈（預警帶）：照樣對位、接手；在最邊上（< 4%）才不對位。"""
-    for x, want in ((0.06, "present"), (0.02, "settling")):
-        p = Presence()
-        ctx = Ctx(mode="nav", consumer="nav")
-        for i in range(30):
-            p.update(i / 30, {"right": hand(x, 0.5, 0.15, pose="open", handedness="right")}, ctx)
-        assert p.tracks["right"].phase == want, x
+@pytest.mark.parametrize("consumer, at, want", [
+    ("nav", (0.06, 0.5), "present"), ("mouse", (0.06, 0.5), "present"),    # 預警帶（4%～8%）：照樣對位
+    ("mouse", (0.02, 0.5), "settling"), ("mouse", (0.5, 0.98), "settling"),  # 空中滑鼠：最邊上（< 4%）不對位
+    ("nav", (0.02, 0.5), "present"), ("nav", (0.5, 0.02), "present"),       # 用手選：左、右、上的最邊上照常
+    ("nav", (0.5, 0.98), "settling"),                                       # 下緣（鍵盤、桌上的手）不對位
+])
+def test_the_edge_band_only_warns_and_only_the_very_edge_holds_settling(consumer, at, want):
+    p = Presence()
+    ctx = Ctx(mode=consumer, consumer=consumer)
+    for i in range(30):
+        p.update(i / 30, {"right": hand(at[0], at[1], 0.15, pose="open", handedness="right")}, ctx)
+    assert p.tracks["right"].phase == want
