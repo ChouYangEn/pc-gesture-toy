@@ -29,7 +29,7 @@
   const CAM_LABEL = {
     off: '鏡頭關閉', starting: '鏡頭啟動中', watching: '偵測中', idle: '偵測中',
     arming: '停住…', armed: '已武裝', cooldown: '觸發！', fired: '觸發！',
-    error: '鏡頭錯誤', unavailable: '鏡頭套件未安裝',
+    error: '鏡頭錯誤', unavailable: '鏡頭套件未安裝', locked: '手勢鎖著',
   };
   const CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11],
     [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
@@ -45,6 +45,8 @@
     flashUntil: 0,
     feed: [],
     points: null,
+    hands: [],          // 每隻手：{hand: left|right, points, pointer, pinch, open}（只有座標）
+    locked: false,      // 手勢鎖（雙手張開停住）
     aspect: 4 / 3,
     lastOutput: null,   // 最後一次指令輸出（抽屜關掉之後還叫得回來）
     replayUntil: 0,
@@ -166,6 +168,7 @@
     const c = S.camera.state;
     if (!camOn()) return c === 'off' && !camSupported() ? 'unavailable' : c;
     if (c === 'starting') return 'starting';
+    if (S.locked) return 'locked';
     if (performance.now() < S.flashUntil) return 'fired';
     return S.det.state === 'idle' ? 'watching' : S.det.state;
   }
@@ -184,6 +187,7 @@
     else if (vs === 'watching') sub = S.points ? '張開手掌停住' : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
+    else if (vs === 'locked') sub = '雙手張開停住 1 秒解開';
     else if (vs === 'starting') sub = S.camera.message || '';
     else if (vs === 'error') sub = S.camera.message || '看訊息';
     if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
@@ -598,7 +602,11 @@
   const replaying = () => performance.now() < S.replayUntil;
 
   function onGesture(ev) {
-    const meta = GESTURE_META[ev.gesture] || { icon: 'spark', text: ev.gesture };
+    const meta = GESTURE_META[ev.gesture] || (ev.gesture === 'both_palms' ? { icon: 'hands', text: '雙手張開' } : { icon: 'spark', text: ev.gesture });
+    if (practice) practice.onEvent(ev);
+    if (ev.practice) return; // 練習場：只是練習，不進紀錄
+    if (ev.hand && !replaying()) meta.text = (ev.hand === 'left' ? '左手' : '右手') + meta.text;
+    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（手勢鎖著，沒有執行）'); return; }
     if (replaying()) {
       if (!S.feed.length) pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'));
       return;
@@ -651,6 +659,7 @@
     applyConfig(st.config);
     setCamera(st.camera);
     if (st.shell && st.shell.mode === 'strip') setStrip(true);
+    S.locked = !!st.locked;
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
@@ -662,8 +671,16 @@
     switch (ev.type) {
       case 'hello': S.replayUntil = performance.now() + 600; applyState(ev.state); break;
       case 'camera': setCamera({ state: ev.state, message: ev.message }); break;
-      case 'detector': S.det = ev; S.detAt = performance.now(); break;
-      case 'landmarks': S.points = ev.points; if (ev.aspect) S.aspect = ev.aspect; break;
+      case 'detector': S.det = ev; S.detAt = performance.now(); if (practice) practice.onEvent(ev); break;
+      case 'landmarks': S.points = ev.points; S.hands = ev.hands || []; if (ev.aspect) S.aspect = ev.aspect; break;
+      case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
+      case 'lock':
+        S.locked = !!ev.locked;
+        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（雙手張開停住解開）' : '手勢鎖解開了');
+        pushFeed('info', 'lock', S.locked ? '手勢鎖上了' : '手勢鎖解開了');
+        renderStatus();
+        if (layout && layout.render) { layout.render(); }
+        break;
       case 'gesture': onGesture(ev); break;
       case 'action': onAction(ev); break;
       case 'camera_install': onCameraInstall(ev); break;
@@ -672,11 +689,13 @@
         else if (ev.op === 'hide') setVisible(false);
         else if (ev.op === 'strip') setStrip(true);
         else if (ev.op === 'settings') openSettings();
+        else if (ev.op === 'panel') openPanel(ev.panel);
         break;
       case 'config':
         $('#banner').hidden = true;
         applyConfig(ev.config);
         if (settings) settings.refresh();
+        if (practice && practice.isOpen()) practice.refresh();
         pushFeed('info', 'spark', '設定已重新載入');
         break;
       case 'config_error': {
@@ -716,6 +735,7 @@
   function onKey(e) {
     if (onModalKey(e)) return;
     if (settings && settings.isOpen()) { settings.onKey(e); return; }
+    if (practice && practice.isOpen()) { practice.onKey(e); return; }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (!S.config || !layout) return;
     if (!S.visible) {
@@ -748,6 +768,7 @@
       if (S.camera.state !== 'off') renderStatus();
       if (layout.frame) layout.frame(now);
     }
+    if (practice) practice.frame(now);
     requestAnimationFrame(frame);
   }
 
@@ -757,6 +778,15 @@
     if (!settings && window.GTSettings) settings = window.GTSettings(core);
     if (settings) settings.open(opts || {});
   }
+  // ---------------------------------------------------------------- 練習場、手勢盒（practice.js）
+  let practice = null;
+  function openPanel(name) {
+    if (!practice && window.GTPractice) practice = window.GTPractice(core);
+    if (!practice) return;
+    if (settings && settings.isOpen()) settings.close();
+    practice.open(name);
+  }
+
   // 設定畫面存檔後：server 會推 config 事件（畫面重畫），這裡只是把新的狀態補上
   function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
 
@@ -764,7 +794,7 @@
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
-    openSettings, settingsSaved, iconImg, token,
+    openSettings, settingsSaved, iconImg, token, openPanel,
     TYPE_LABEL, GESTURE_META, reduceMotion,
   };
 

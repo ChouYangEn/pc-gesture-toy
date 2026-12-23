@@ -288,7 +288,8 @@ def test_svg_is_sanitized():
 
 def test_config_dir_per_system():
     assert paths.config_dir({"APPDATA": "C:/Users/me/AppData/Roaming"}, "nt") == Path("C:/Users/me/AppData/Roaming/GestureToy")
-    assert paths.config_dir({"XDG_CONFIG_HOME": "/home/me/.cfg"}, "posix") == Path("/home/me/.cfg/gesture-toy")
+    assert paths.config_dir({"XDG_CONFIG_HOME": "/home/me/.cfg"}, "posix", "linux") == Path("/home/me/.cfg/gesture-toy")
+    assert paths.config_dir({}, "posix", "darwin").parts[-3:] == ("Library", "Application Support", "GestureToy")
     assert paths.config_dir({"GESTURE_TOY_HOME": "/tmp/gt", "APPDATA": "C:/x"}, "nt") == Path("/tmp/gt")
     assert paths.display(Path("C:/Users/me/AppData/Roaming/GestureToy/actions.toml"),
                          {"APPDATA": "C:/Users/me/AppData/Roaming"}).startswith("%APPDATA%")

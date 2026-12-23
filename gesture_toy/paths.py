@@ -39,13 +39,17 @@ def _env(env: Mapping[str, str] | None) -> Mapping[str, str]:
     return os.environ if env is None else env
 
 
-def config_dir(env: Mapping[str, str] | None = None, system: str = os.name) -> Path:
+def config_dir(env: Mapping[str, str] | None = None, system: str = os.name, plat: str = sys.platform) -> Path:
+    """你的設定放在哪：Windows %APPDATA%\\GestureToy、macOS ~/Library/Application Support/GestureToy、
+    其他 ~/.config/gesture-toy；GESTURE_TOY_HOME 優先。"""
     e = _env(env)
     if e.get("GESTURE_TOY_HOME"):
         return Path(e["GESTURE_TOY_HOME"])
     if system == "nt":
         base = e.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(base) / "GestureToy"
+    if plat == "darwin":
+        return Path.home() / "Library" / "Application Support" / "GestureToy"
     base = e.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base) / "gesture-toy"
 

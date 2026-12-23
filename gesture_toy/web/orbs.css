@@ -72,6 +72,7 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .orbs-root [data-state="armed"] { --state: var(--lime); }
 .orbs-root [data-state="cooldown"], .orbs-root [data-state="fired"] { --state: var(--pink); }
 .orbs-root [data-state="error"], .orbs-root [data-state="unavailable"] { --state: var(--red); }
+.orbs-root [data-state="locked"] { --state: #fb923c; }
 
 /* 動態紀錄 */
 .o-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
