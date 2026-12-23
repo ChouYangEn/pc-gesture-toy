@@ -2890,6 +2890,190 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 P9 我的東西（那一包的；P0 先留位置，只改這一段）
   if (want('p9')) {
+    // 假的選檔視窗（GESTURE_TOY_FAKE_PICK：只在 dry-run 有用）：這個檔裡的那一行＝「人在選檔視窗選了什麼」
+    const p9dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-p9-'));
+    temps.push(p9dir);
+    const docs = path.join(p9dir, '使用者 小明', '文件');
+    fs.mkdirSync(docs, { recursive: true });
+    const pickFile = path.join(p9dir, 'pick.txt');
+    const choose = (p) => fs.writeFileSync(pickFile, p + '\n', 'utf8');
+    choose('');
+    process.env.GESTURE_TOY_FAKE_PICK = pickFile;
+    app = await startApp(['--camera', 'off'], { seed: true });
+    delete process.env.GESTURE_TOY_FAKE_PICK;
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await page.waitForSelector('.o-slot');
+    await page.waitForSelector('.modal .kit-chooser, .gd-ob-card', { timeout: 5000 }).catch(() => {});
+    if (await page.$('.gd-ob-skip')) await page.click('.gd-ob-skip');
+    if (await page.$('.modal .kit-chooser')) await page.click('.modal-actions >> text=開始用');
+    await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
+    await api(page, '/api/camera', { on: false });
+    await settled(page, 500);
+    await clearToasts(page);
+    const filesDir = path.join(app.home, 'files');
+    const openMy = async () => {
+      if (await page.isVisible('#o-stack-foot .wiz-addrow')) return;
+      await page.click('.o-slot[data-id="my"] .o-orb');
+      await settled(page);
+    };
+    const openWizard = async () => {
+      await openMy();
+      await page.waitForSelector('#o-stack-foot .wiz-addrow');
+      await page.click('#o-stack-foot .wiz-addrow');
+      await page.waitForSelector('.wiz[data-step="1"] .wiz-input');
+    };
+    const finish = async () => {
+      await page.click('.wiz-foot .btn-primary');   // 下一步：挑手勢
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      await page.click('.wiz-pick >> nth=0');
+      await page.waitForSelector('.wiz[data-step="4"]');
+      await page.click('.wiz-foot .btn-primary');   // 完成
+    };
+    let reportId = '';
+    const report = path.join(docs, '期末 報告.docx');
+
+    await step('p9: 選檔案 → 複製一份（建議）→ the copy lands in files/<id>/ with its Chinese name; the original can move', async () => {
+      fs.writeFileSync(report, Buffer.from('期末報告的內容'.repeat(200), 'utf8'));
+      choose(report);
+      ok((await api(page, '/api/state')).myfiles.picker === true, 'the page knows there is a file dialog');
+      await openWizard();
+      await page.click('.wiz-kind >> text=選檔案或資料夾');
+      await page.waitForSelector('.wiz[data-step="2"] .mf-opt[data-mode="copy"][aria-checked="true"]');
+      ok(await page.inputValue('.wiz-name-input') === '期末 報告', 'named after the file (' + await page.inputValue('.wiz-name-input') + ')');
+      ok(/期末 報告\.docx · \d/.test(await page.textContent('.mf-file-text')), 'name and size are shown');
+      ok(/（建議）/.test(await page.textContent('.mf-opt[data-mode="copy"]')), 'copy is the suggestion');
+      ok((await page.textContent('.mf-opt[data-mode="link"] .mf-path')) === report, 'link shows the original path');
+      ok(!(await page.$('.mf-exec-ok')), 'no executable tick for a document');
+      ok(await page.evaluate(() => document.querySelector('.wiz').scrollWidth <= 440), 'fits in 440 px');
+      await finish();
+      await page.waitForSelector('.wiz-undo');
+      reportId = await page.evaluate(() => window.__wizardLast.id);
+      const made = (await settingsOf(page)).actions.find((a) => a.id === reportId);
+      ok(made && made.path === '@files/' + reportId + '/期末 報告.docx' && made.source === report && made.icon === 'note',
+        'the action points into 我的東西 (' + JSON.stringify(made) + ')');
+      const copy = path.join(filesDir, reportId, '期末 報告.docx');
+      ok(fs.existsSync(copy) && fs.readFileSync(copy).equals(fs.readFileSync(report)), 'the copy is in files/<id>/ byte for byte');
+      fs.renameSync(report, path.join(docs, '搬走了.docx'));
+      const r = await api(page, '/api/actions/' + reportId, {});
+      ok(r.ok === true, 'the original moved away and the tool still opens (' + r.message + ')');
+      await api(page, '/api/ui/show', {});   // 開了一個檔：啟動器照「執行之後」收起來了，叫回來
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'));
+      await settled(page, 400);
+      if (await page.$('.wiz-undo .wiz-x')) await page.click('.wiz-undo .wiz-x');
+    });
+
+    await step('p9: an executable defaults to 只連過去, needs 我知道這是一個程式, and copying it works only then', async () => {
+      const exe = path.join(docs, '小工具.exe');
+      fs.writeFileSync(exe, Buffer.from('MZ fake'));
+      choose(exe);
+      await openWizard();
+      await page.click('.wiz-kind >> text=選檔案或資料夾');
+      await page.waitForSelector('.wiz[data-step="2"] .mf-opt[data-mode="link"][aria-checked="true"]');
+      ok(/程式或腳本/.test(await page.textContent('.mf-wiz')), 'it says this is a program');
+      ok(await page.isVisible('.mf-exec-ok'), 'the extra tick is there');
+      await page.click('.mf-opt[data-mode="copy"]');
+      await finish();
+      await page.waitForSelector('.wiz .wiz-note.is-warn');
+      ok(/我知道這是一個程式/.test(await page.textContent('.wiz .wiz-note.is-warn')), 'saving without the tick is refused');
+      ok(!fs.existsSync(path.join(filesDir, 'mytools')) && !(await settingsOf(page)).actions.some((a) => (a.path || '').endsWith('小工具.exe')),
+        'nothing was copied or written');
+      await page.click('.wiz-head .wiz-x[aria-label="上一步"]');
+      await page.waitForSelector('.wiz[data-step="3"]');
+      await page.click('.wiz-head .wiz-x[aria-label="上一步"]');
+      await page.waitForSelector('.wiz[data-step="2"] .mf-exec-ok');
+      ok(await page.getAttribute('.mf-opt[data-mode="copy"]', 'aria-checked') === 'true', 'the choice is kept going back');
+      await page.check('.mf-exec-ok input');
+      await finish();
+      await page.waitForSelector('.wiz-undo');
+      const id = await page.evaluate(() => window.__wizardLast.id);
+      const made = (await settingsOf(page)).actions.find((a) => a.id === id);
+      ok(made && made.path === '@files/' + id + '/小工具.exe' && made.icon === 'terminal', 'copied after the tick (' + JSON.stringify(made) + ')');
+      ok(fs.existsSync(path.join(filesDir, id, '小工具.exe')), 'the program is in files/');
+      await page.click('.wiz-undo .wiz-x');
+    });
+
+    await step('p9: a native drop is turned into a ticket on the server side; the wizard switches to the dropped file', async () => {
+      const pdf = path.join(docs, '拖進來的.pdf');
+      fs.writeFileSync(pdf, 'pdf');
+      await page.evaluate(() => {   // 頁面這一側只拿得到名字（WebView2 不給 JS 完整路徑）：精靈先說「用選檔案」
+        const dt = new DataTransfer();
+        dt.items.add(new File(['x'], '拖進來的.pdf', { type: 'application/pdf' }));
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      });
+      await page.waitForSelector('.wiz[data-step="1"] .wiz-note.is-warn');
+      // Python 那一側（pywebview 的 drop 事件）拿到完整路徑、換成一張票、送 myfiles 的 dropped：這裡用選檔視窗拿一張一樣的票來模擬
+      choose(pdf);
+      const info = await api(page, '/api/myfiles/pick', { kind: 'file' });
+      await inject(page, { type: 'myfiles', op: 'dropped', ...info });
+      await page.waitForSelector('.wiz[data-step="2"] .mf-opt[data-mode="copy"]');
+      ok(/拖進來的\.pdf/.test(await page.textContent('.mf-file-text')), 'step 2 is about the dropped file');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+    });
+
+    await step('p9: 設定 → 我的東西: where each copy lives, its size, the total, reveal, a new version, remove asks about the copy', async () => {
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '我的東西');
+      await page.waitForSelector('.mf-item[data-id="' + reportId + '"]');
+      const row = '.mf-item[data-id="' + reportId + '"]';
+      const text = await page.textContent(row);
+      ok(/期末 報告\.docx · [\d.]+ KB/.test(text) && /複製進來的/.test(text), 'name, size and when: ' + text);
+      ok(/files/.test(await page.textContent(row + ' .mf-where')), 'where the copy lives');
+      ok(/我的檔案：2 個/.test(await page.textContent('.mf-total')), 'the total');
+      ok(await page.evaluate(() => document.querySelector('#set-body').scrollWidth <= 440), 'fits in 440 px');
+      const unnamed = await page.evaluate(() => [...document.querySelectorAll('#set-body button')].filter((b) => !(b.textContent || '').trim() && !b.getAttribute('aria-label')).length);
+      ok(unnamed === 0, 'every button has a name');
+      await page.click(row + ' .mf-reveal');
+      await waitToast(page, /打開了/);
+      await page.click('.mf-open-root');
+      await waitToast(page, /打開了/);
+      const v2 = path.join(docs, '期末 報告（第二版）.pdf');
+      fs.writeFileSync(v2, 'v2');
+      choose(v2);
+      await page.click(row + ' .mf-replace');
+      await waitToast(page, /換成新的版本了/);
+      let made = (await settingsOf(page)).actions.find((a) => a.id === reportId);
+      ok(made.path === '@files/' + reportId + '/期末 報告（第二版）.pdf' && made.source === v2, 'the path follows the new version');
+      ok(!fs.existsSync(path.join(filesDir, reportId, '期末 報告.docx')), 'the old one left the folder (into .trash)');
+      await page.waitForFunction((id) => /第二版/.test((document.querySelector('.mf-item[data-id="' + id + '"]') || {}).textContent || ''), reportId);
+      await page.click(row + ' .mf-remove');
+      await page.waitForSelector('.modal-actions >> text=留著那一份');
+      ok(/也刪掉嗎/.test(await page.textContent('.modal')), 'removing asks about the copy');
+      await page.click('.modal-actions >> text=刪掉');
+      await waitToast(page, /放進垃圾桶/);
+      ok(!(await settingsOf(page)).actions.some((a) => a.id === reportId), 'the tool is gone');
+      ok(!fs.existsSync(path.join(filesDir, reportId)), 'the copy left files/');
+      const trash = path.join(filesDir, '.trash');
+      ok(fs.existsSync(trash) && fs.readdirSync(trash).length >= 1, 'it is in .trash');
+      await page.waitForSelector('.mf-empty:not([disabled])');
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.mf-export')]);
+      const zipPath = path.join(p9dir, 'export.zip');
+      await dl.saveAs(zipPath);
+      const zip = fs.readFileSync(zipPath);
+      ok(/\.zip$/.test(dl.suggestedFilename()) && zip.slice(0, 2).toString() === 'PK' && zip.includes(Buffer.from('actions.toml')),
+        'export with files is a .zip with the settings (' + dl.suggestedFilename() + ', ' + zip.length + ' bytes)');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+
+    await step('p9: a copy deleted behind our back shows 找不到檔案 on its row before pressing it', async () => {
+      const s = await settingsOf(page);
+      const tool = s.actions.find((a) => (a.path || '').endsWith('小工具.exe'));
+      fs.rmSync(path.join(filesDir, tool.id, '小工具.exe'));
+      await page.waitForFunction(async (id) => {
+        const r = await fetch('/api/state', { headers: { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token') } });
+        return ((await r.json()).myfiles.missing || []).includes(id);
+      }, tool.id, { timeout: 15000, polling: 500 });
+      await openMy();
+      await page.waitForSelector('.o-row[data-id="' + tool.id + '"][data-mf-missing]', { state: 'attached' });
+      const r = await api(page, '/api/actions/' + tool.id, {});
+      ok(r.ok === false && r.skipped === true && /找不到檔案/.test(r.message), 'pressing it says 找不到檔案 (yellow, not an error): ' + r.message);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P12 校正與教學（那一包的；P0 先留位置，只改這一段）

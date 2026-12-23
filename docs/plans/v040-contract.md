@@ -136,7 +136,7 @@ P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體�
 `label`（只有 `keep` 才有字）、`message`（動作結果的那一句話，跟 `action` 事件同一句；**只在記憶體**，不寫檔、不進 log）。
 同一個行程裡要看每一個事件的（P11 的紀錄）用 `EventHub.listen(fn)`：`publish` 之後在呼叫的那條執行緒上同步叫，要快、不做 I/O
 （P11 加的掛載點；契約外，報告裡寫明）。
-| `myfiles` | P9 | `op`（`progress`｜`done`｜`error`）、`id`（動作 id）、`done`／`total`（位元組）、`message` |
+| `myfiles` | P9 | `op`（`progress`｜`done`｜`error`；P9 加的：`missing`＝`ids` 找不到檔案的動作、`dropped`＝原生視窗拖進來的檔換成的票＋檔名、大小）、`id`（動作 id）、`done`／`total`（位元組）、`message`、`code` |
 | `quick` | 快選環（S） | `op`（`open`｜`dir`｜`close`）、`dir`（`QUICK_SLOTS` 之一）、`hand` |
 
 既有的事件多的欄位：`action` 多一個 `skipped`（bool；**沒送出**，見 4.3）；`gesture` 的 `suppressed`／`why` 也收各包的 code（`hooks.Extension.SKIP_WHY`）。
