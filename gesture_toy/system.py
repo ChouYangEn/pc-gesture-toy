@@ -6,7 +6,7 @@
 | 情況 | 怎麼知道 | 怎麼辦 |
 |---|---|---|
 | 鎖定、切換使用者、睡眠 | ``platform.listen_session``（Windows：``WTSRegisterSessionNotification``、``WM_POWERBROADCAST``） | **關鏡頭**、停空中滑鼠（先放開按著的鍵）、藏光圈；手勢不執行（``session``）。不給關 |
-| 解鎖、喚醒（兩個都回來了） | 同上 | 鏡頭回到鎖定前的樣子；空中滑鼠**不**自己重開，``system`` 事件說「歡迎回來：鏡頭開了，手控電腦要再按一次」 |
+| 解鎖、喚醒（兩個都回來了） | 同上 | 鏡頭回到鎖定前的樣子（開著、或還在安靜重試的＝開回來：:func:`camera_wanted`）；空中滑鼠**不**自己重開，``system`` 事件說「歡迎回來：鏡頭開了，手控電腦要再按一次」 |
 | 安全桌面（UAC 的確認、Ctrl+Alt+Del） | ``platform.secure_desktop()``，每秒問一次 | 手勢不執行（``secure``）、用手選與空中滑鼠拿不到手（空中滑鼠自己暫停、放開按著的鍵）、藏光圈 |
 | 全螢幕遊戲（獨佔的 D3D） | ``platform.fullscreen_state()``，每秒問一次 | ``[presence] pause_in_games``（預設開）：同上（``game``）、外殼的那一條藏起來、碰右邊不展開；離開後自己恢復 |
 | 全螢幕影片、簡報 | 同上 | 手勢照常；外殼的那一條變細；手勢叫出不搶焦點（外殼本來就這樣，3.3） |
@@ -43,6 +43,13 @@ FULLSCREEN = ("none", "video", "game")                  # platform.fullscreen_st
 POLL_EVERY = 1.0          # 全螢幕、安全桌面多久問一次（server 的監看迴圈每秒叫一次 poll）
 ELEVATED_EVERY = 0.25     # 光圈：游標底下是不是系統管理員的視窗，最多多久問一次
 CAMERA_ON = ("starting", "watching")
+
+
+def camera_wanted(state: dict) -> bool:
+    """鏡頭「想開著」：開著、正在開，或**關著但有原因**——那是 P13 的安靜重試（開不到、被別的程式用著，每 30 秒再試；
+    鏡頭的執行緒還在）。人自己關掉的是「關」而且沒有原因。鎖定前記下這個，解鎖時才知道要不要開回來。"""
+    st = state.get("state")
+    return st in CAMERA_ON or (st == "off" and bool(state.get("message")))
 # 不是「送給最前面那個視窗」的鍵（系統處理的媒體鍵、音量鍵）：最前面是系統管理員的視窗也照送（要在 Windows 上驗）
 GLOBAL_KEYS = frozenset({"mute", "volumedown", "volumeup", "nexttrack", "prevtrack", "mediastop", "playpause"})
 
@@ -184,7 +191,7 @@ class SystemExt(Extension):
             before = self.session
             if kind in ("lock", "sleep"):
                 if self._was is None:  # 第一次：記下鎖定前的樣子（睡眠時又鎖定、鎖定時又睡眠都不覆蓋）
-                    self._was = {"camera": rt.camera_state.get("state") in CAMERA_ON, "air": bool(rt.air.active)}
+                    self._was = {"camera": camera_wanted(rt.camera_state), "air": bool(rt.air.active)}
                 if kind == "lock":
                     self.locked = True
                 else:
@@ -192,7 +199,8 @@ class SystemExt(Extension):
                 # 鎖著的電腦前面不該有鏡頭開著；按著的鍵一定放開（空中滑鼠停下來時先放開）
                 self.halo.hide()
                 rt.air_mouse_stop("session")
-                if rt.camera_state.get("state") != "off":
+                # 重試中的（關＋原因）也要停：不然它 30 秒後會在鎖定畫面前面把鏡頭打開
+                if rt.camera_state.get("state") != "off" or rt.camera_state.get("message"):
                     rt.camera_off()
                 log.info("工作階段：%s（%s）：鏡頭關了、空中滑鼠停了", self.session, kind)
                 self._publish()

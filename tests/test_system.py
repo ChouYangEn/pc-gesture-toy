@@ -122,6 +122,50 @@ def test_a_camera_that_was_off_stays_off_after_unlock(rt, platform):
     assert system_events(got)[-1]["reason"] == ""  # 沒有要還原的：不說「歡迎回來」
 
 
+class RestingCamera:
+    """P13 的安靜重試：開不到，狀態是「關」＋原因，執行緒還活著、每 30 秒再試一次（gestures/camera.py）。"""
+
+    def __init__(self) -> None:
+        self.stopped = False
+
+    def is_alive(self) -> bool:
+        return not self.stopped
+
+    def stop(self) -> None:
+        self.stopped = True
+
+    def join(self, timeout=None) -> None:
+        pass
+
+    def retry_now(self) -> bool:
+        return not self.stopped
+
+
+def test_a_camera_waiting_to_retry_counts_as_on_around_lock_and_sleep(tmp_path, platform):
+    """「關＋原因」＝還想開著（P13）：鎖定時停掉重試（不能在鎖定畫面前面自己打開），解鎖時開回來。"""
+    r = make(tmp_path, platform, fake_camera=True)
+    try:
+        r.start()
+        resting = RestingCamera()
+        r._camera = resting
+        r.camera_state = {"state": "off", "message": "鏡頭被別的程式用著（可能是視訊會議）。每 30 秒安靜地再試一次"}
+        assert sysmod.camera_wanted(r.camera_state) and not sysmod.camera_wanted({"state": "off", "message": ""})
+        got = capture(r)
+        for back in ("unlock", "resume"):
+            platform.emit_session("lock" if back == "unlock" else "sleep")
+            assert resting.stopped and r._camera is None  # 重試停了
+            assert r.camera_state == {"state": "off", "message": ""}
+            platform.emit_session(back)
+            assert wait_for(lambda: r.camera_state["state"] == "watching")  # 開回來（不是當成人自己關的）
+            assert system_events(got)[-1]["reason"] == sysmod.WELCOME
+            r.camera_off()  # 下一輪從同一個「重試中」開始
+            resting = RestingCamera()
+            r._camera = resting
+            r.camera_state = {"state": "off", "message": "開不到鏡頭。每 30 秒安靜地再試一次"}
+    finally:
+        r.shutdown()
+
+
 def test_sleep_while_locked_waits_for_both_to_come_back(cam, platform):
     got = capture(cam)
     platform.emit_session("sleep")
