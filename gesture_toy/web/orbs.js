@@ -109,7 +109,7 @@
         slot.append(btn);
         btn.addEventListener('click', () => { setOrbFocus(i, false); activateOrb(i, 'mouse'); });
         btn.addEventListener('contextmenu', (e) => { e.preventDefault(); editItem(a); });
-        btn.addEventListener('mouseenter', () => { setOrbFocus(i, false); showTip(i); });
+        onHover(btn, () => { setOrbFocus(i, false); showTip(i); });
         btn.addEventListener('mouseleave', () => showTip(zone === 'rail' && document.activeElement === btn ? i : null));
         box.append(slot);
         return { a, slot, btn };
@@ -152,6 +152,19 @@
         showTip(kbd && focusOrb >= 0 && !open ? focusOrb : null);
       }
     }
+    // 滑鼠「真的」移到上面才算選它。畫面在不動的游標底下變（球升起來、一疊展開、捏著換頁）時，Chromium 會補送
+    // 沒有位移的滑鼠事件（mouseenter／mousemove）：那不是人動了滑鼠，不能把鍵盤或捏選好的那一格搶走——
+    // 不然捏住選到「下一首」、放開卻執行了游標剛好停著的那一格（tests/e2e 抓到的）
+    function onHover(node, fn) {
+      let inside = false;
+      node.addEventListener('mouseleave', () => { inside = false; });
+      node.addEventListener('mousemove', (e) => {
+        if (inside || !(e.movementX || e.movementY)) return;
+        inside = true;
+        fn(e);
+      });
+    }
+
     function setKbd(v) {
       if (kbd === v) return;
       kbd = v;
@@ -332,7 +345,7 @@
       const index = rows.length;
       rows.push(row);
       b.addEventListener('click', () => { zone = 'stack'; setSel(index, false); activateRow(row, 'mouse'); });
-      b.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+      onHover(b, () => { zone = 'stack'; setSel(index, false); });
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); editItem(a); });
       return b;
     }
@@ -527,7 +540,7 @@
         const index = rows.length;
         rows.push(row);
         r.addEventListener('click', () => { zone = 'stack'; setSel(index, false); action(); });
-        r.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+        onHover(r, () => { zone = 'stack'; setSel(index, false); });
         return r;
       };
 
@@ -790,7 +803,7 @@
         window.addEventListener('resize', onResize);
         $('#o-veil').addEventListener('click', onVeil);
         $('#o-status').addEventListener('click', onStatusClick);
-        $('#o-status').addEventListener('mouseenter', () => setOrbFocus(-1, false));
+        onHover($('#o-status'), () => setOrbFocus(-1, false));
         $('#o-out').addEventListener('click', onOut);
         $('#o-hide').addEventListener('click', onHideBtn);
         $('#o-gear').addEventListener('click', onGear);

@@ -142,3 +142,13 @@ def test_practice_states_the_configured_unlock_times():
     """練習場「解鎖」那一步的秒數照設定檔（靈敏度「容易」是 2.5 秒），不是寫死的 2 秒（截圖檢查時找到的）。"""
     js = (WEB / "practice.js").read_text(encoding="utf-8")
     assert "gc.arm_window" in js and "gc.arm_hold" in js and "replace('2 秒內'" in js
+
+
+def test_only_real_mouse_movement_moves_the_orb_selection():
+    """捏著選好一格、放開之前：畫面在不動的游標底下變（一疊展開、球升起來），Chromium 補送沒有位移的 mouseenter，
+    以前會把選取搶到游標底下那一格，放開就執行了它（tests/e2e 偶爾抓到「下一首」變成「靜音」）。"""
+    js = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "'mouseenter'" not in js.replace("（mouseenter／mousemove）", "")
+    hover = js[js.index("function onHover"):js.index("function setKbd")]
+    assert "e.movementX || e.movementY" in hover and "'mousemove'" in hover
+    assert js.count("onHover(") >= 5  # 定義＋球、選項、狀態那一疊的列、狀態球
