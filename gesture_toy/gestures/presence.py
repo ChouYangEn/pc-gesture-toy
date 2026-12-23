@@ -73,14 +73,14 @@ OWNER_GRACE = 0.5     # 擁有者的手離開多久，別的手才能接手（�
 OCCUPIED_CLEAR = 0.3  # 「手在忙」要連續這麼久都不成立才解除
 FACE_ZONE = (0.30, 0.00, 0.70, 0.45)  # 頭的區域（畫面比例：左、上、右、下）；校正過用 [presence] face_zone
 FACE_SMALL = 0.75     # 在頭的區域裡、手掌小於平常的這麼多倍＝碰臉、抓頭（手離鏡頭比操作時遠）
-SIZE_BAND = (0.6, 1.6)  # 手掌超出平常的這個範圍＝太近（拿東西靠近鏡頭）或太遠
+SIZE_BAND = (0.4, 2.5)  # 手掌超出平常的這個範圍＝太近（拿東西靠近鏡頭）或太遠；0.6～1.6 連往後靠、往前傾都擋（2026-12-23）
 SLOW = 2.0            # 手掌／秒：碰臉、大小不對只在手慢的時候算（滑動經過頭的區域、往上滑時手掌變扁都很快，不是碰臉）
 TELEPORT = 40.0       # 手掌／秒：一格之間手掌中心快過這個（30 fps 時一格跳 1.3 個手掌以上）＝追蹤跳到別的地方或鏡頭被動到（4.2）
-LOW_SCORE = 0.6       # 模型的可信度低於這個＝看不清楚
+LOW_SCORE = 0.35      # 模型（左右手）的可信度低於這個＝看不清楚；0.6 會把側著的手、畫面邊上的手都當成看不清楚而擋掉（2026-12-23）
 FLIP_WINDOW = 1.0     # 這麼久之內左右手說反 FLIP_COUNT 次＝看不清楚
 FLIP_COUNT = 2
 REACH_SPEED = 4.0     # 手掌／秒：快過這個、抓握的手型、往外或往下＝伸手拿東西
-FAR_HAND = 0.6        # 比你的手（現在、或 FAR_RECENT 秒內看到的）小這麼多倍＝遠的手（後面的人）
+FAR_HAND = 0.45       # 比你的手（現在、或 FAR_RECENT 秒內看到的）小這麼多倍＝遠的手（後面的人）；0.6 會擋到往後靠的自己（2026-12-23）
 FAR_RECENT = 1.5      # 你的手離開多久之內還拿它比（擁有者離開 0.5 秒＋新的手對位 0.4 秒都在裡面）；更久＝重新認
                       # （計畫寫 30 秒；量過：每個人的手掌大小差到 2 倍、往後靠也會變小，30 秒會把你自己當成後面的人）
 MEDIAN_WINDOW = 10.0  # 「這隻手平常的大小」用這一次進畫面最近多久算（姿勢慢慢變會跟上，突然變大變小才算）
@@ -473,8 +473,8 @@ class Presence:
         cfg, med = self.cfg, tr.median
         x, y = tr.norm
         slow = tr.speed < SLOW
-        if cfg.face_guard and slow:
-            x0, y0, x1, y1 = cfg.face_zone or FACE_ZONE
+        if cfg.face_guard and cfg.face_zone and slow:  # 只在校正過、知道臉在哪裡時才擋：預設的區域會把畫面上半部中間（往上滑的終點）擋掉
+            x0, y0, x1, y1 = cfg.face_zone
             if x0 <= x <= x1 and y0 <= y <= y1 and ((med and tr.palm < FACE_SMALL * med) or f.score < LOW_SCORE):
                 return "face"
         if slow and med and tr.accepted and not SIZE_BAND[0] * med <= tr.palm <= SIZE_BAND[1] * med:
