@@ -29,6 +29,7 @@
   現在原地放開＝不點、移出死區照樣是拖）。
 - 拇指碰食指：點一下（0.6 秒內放開）／雙擊、三擊（同一群、送在第一下的位置）／捏住移動＝拖（含拖著選字）。
 - 拇指碰中指：0.35 秒內放開、沒移動＝右鍵；捏住移動＝捲（第一個 1 公分決定直的還是橫的，之後鎖住；放開時甩一下＝慣性）。
+- 要碰實：碰著的那幾格拇指尖離指尖（中位數）< 0.22 個手掌（拿手機滑螢幕、握杯子時拇指只是靠著，不算）。
 - 手在動（手掌 > 1.5 個手掌／秒）時開始的捏不算；要拖要先停 0.1 秒再捏。手指一直在碰（1 秒內已經有 2 次沒變成點擊的
   「碰到」：打字、按空白鍵、比手畫腳）時的這一下也不算——故意的捏是從張開、安靜的手開始的（計畫書沒有這一條：A4 的打字量出來的）。
 - 按下之前問平台游標底下是不是系統管理員的視窗（``Mouse.elevated_at``）：是＝不送、光圈說「系統管理員：點不到」。
@@ -48,7 +49,7 @@ import logging
 import math
 import threading
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping
 
 from ..gestures.navigator import HandSample
@@ -83,6 +84,7 @@ HINT_HOLD = 0.4     # 提醒出現後至少留這麼久（秒）：在邊上晃�
 SCREEN_EDGE = 0.002  # 游標離螢幕邊這麼近＝已經在邊上（不用提醒「到邊了」）
 PINCH_ON, PINCH_OFF = 0.35, 0.55  # 拇指尖到指尖 ÷ 手掌：碰到／分開（[gestures] 的預設；「捏著」照 tracker 的判斷）
 DISTINCT = 1.5      # 「哪一根」：另外每一根都要比贏的那根遠這麼多倍（也要 > PINCH_OFF）
+FIRM = 0.22         # 要碰實：碰著的那幾格拇指尖到指尖的中位數 < 這個（手掌）才會點、拖（tracker 的 pinch_on 0.35 只是「靠近」）
 DECIDE = 0.1        # 碰到後這麼久之內每一格都要是同一根（決定了就不改）
 DEAD_ZONE = 0.25    # 按下的死區（手掌）：錨點離按下的位置超過這麼多才開始拖
 RIGHT_MOVE = 0.15   # 拇指碰中指：移動超過這麼多（手掌）＝捲，這一次不會右鍵
@@ -114,6 +116,7 @@ PRECISION_ENTER, PRECISION_EXIT = 1.5, 6.0  # 公分／秒：慢於前者 PRECIS
 PRECISION_HOLD = 0.25
 PRECISION_GAIN = 0.6
 PRECISION_DEAD = 0.004  # 手掌：精準鎖時的輸出死區（靜止時游標完全不動）
+PRECISION_CUTOFF = 0.4  # 精準鎖時 1€ 的 min_cutoff 再乘這個（停住時多平滑一點；動起來 beta 照樣讓它跟手）
 ABS_STRETCH = 0.02  # 絕對對應：範圍對到 −2%～102% 的螢幕（邊一定點得到）
 ABS_GLIDE = 0.25    # 絕對對應：手回來時游標滑過去的時間（這段時間不點）
 AXIS_CM = 1.0       # 捲動：第一個 1 公分決定直的還是橫的……
@@ -320,6 +323,15 @@ class Press:
     open_t: float = 0.0             # 這一段分開從哪一格開始（點擊從這裡算 COMMIT）
     held_until: float = 0.0         # 最後一格還碰著的時間
     far: float = 0.0                # 錨點離碰到的地方最遠多少（手掌）
+    near: list = field(default_factory=list)  # 碰著的每一格，拇指尖到那根指尖多遠（手掌）：中位數 > FIRM＝只是靠著
+
+    @property
+    def firm(self) -> float:
+        """這一次碰得多實（碰著的那幾格的中位數；雜訊偶爾一格很近不算）。"""
+        if not self.near:
+            return 0.0
+        v = sorted(self.near)
+        return v[(len(v) - 1) // 2]
     held: bool = False              # 捏住不動滿 more_hold 秒了（「更多」環的位置）
     drag_t: float | None = None
     scroll: str = ""                # 捲動中：v｜h
@@ -370,6 +382,7 @@ class AirMouse:
         self.approach_t: float | None = None  # 手指開始靠近的時間（凍住、倒帶）
         self.prev_near: float | None = None
         self.lock = False                     # 精準鎖
+        self.fast_frames = 0                  # 連續幾格快過 PRECISION_EXIT
         self.slow_since: float | None = None
         self.press: Press | None = None
         self.dragging = False
@@ -576,6 +589,7 @@ class AirMouse:
             self.palm_ref = palm
         elif self.hand_speed < PALM_SLOW and 0 < dt <= 0.2:
             self.palm_ref += (1.0 - math.exp(-dt / PALM_TAU)) * (palm - self.palm_ref)
+        self.filter.min_cutoff = cfg.min_cutoff * (PRECISION_CUTOFF if self.lock else 1.0)
         f = self.filter(t, (an[0] * aspect, an[1]), self.palm_ref)
         self.anchor = f
         self.v_cm = math.hypot(*self.filter.velocity) / self.palm_ref * PALM_CM
@@ -805,7 +819,8 @@ class AirMouse:
         if not self.lock and self._net_speed(t) < PRECISION_ENTER:  # 淨位移量的就是「最近 PRECISION_HOLD 秒都很慢」
             self.lock = True
             self.lref = self.base
-        if self.v_cm > PRECISION_EXIT:
+        self.fast_frames = self.fast_frames + 1 if self.v_cm > PRECISION_EXIT else 0
+        if self.fast_frames >= 2:  # 連續兩格快過 PRECISION_EXIT 才解開（靜止時雜訊偶爾一格衝過去，不算）
             self.lock = False
 
     def _absolute(self, t: float, f: tuple[float, float]) -> tuple[float, float]:
@@ -868,7 +883,10 @@ class AirMouse:
         blocked = ("glide" if self.glide is not None else "edge" if not can_click
                    else "moving" if self.hand_speed > FAST_PRESS else "fidget" if fidget else "")
         nodrag = self.calm_since is None or t - self.calm_since < STILL_BEFORE_DRAG
-        self.press = Press(t0=t, finger=finger, anchor0=f, blocked=blocked, nodrag=nodrag, held_until=t, dip=dip)
+        r = s.fingers
+        near = [r[0 if finger == "index" else 1]] if r is not None and finger in ("index", "middle") else []
+        self.press = Press(t0=t, finger=finger, anchor0=f, blocked=blocked, nodrag=nodrag, held_until=t, dip=dip,
+                           near=near)
 
     def _held(self, s: HandSample, finger: str) -> bool:
         r = s.fingers
@@ -894,6 +912,8 @@ class AirMouse:
                     out.append({"op": "click_cancelled", "reason": "unsure"})
         if self._held(s, p.finger):
             p.open, p.held_until = 0, t
+            if s.fingers is not None and p.finger in ("index", "middle"):
+                p.near.append(s.fingers[0 if p.finger == "index" else 1])
         else:
             if not p.open:
                 p.open_t = t
@@ -918,6 +938,8 @@ class AirMouse:
             elif moved > DEAD_ZONE:
                 if p.nodrag:
                     p.blocked = "moving"  # 捏之前手沒停：可以點、不能拖（游標放開，照常跟手）
+                elif p.firm > FIRM:
+                    p.blocked = "loose"   # 拇指只是靠著（拿手機、杯子）：不拖
                 elif p.held and self.ring is not None:
                     pass  # S-B：環開著，移動是在選方向
                 else:
@@ -949,8 +971,8 @@ class AirMouse:
             if self.cfg.momentum and abs(p.v_axis) > MOMENTUM_MIN:
                 self.momentum = {"axis": p.scroll, "v": self._wheel_units(p.scroll, p.v_axis), "t": t, "acc": 0.0}
             return
-        if p.blocked or p.finger == "unsure":
-            return
+        if p.blocked or p.finger == "unsure" or p.firm > FIRM:
+            return  # 不算的那一次；拇指只是靠著、沒碰實（拿手機滑螢幕、握杯子）也不算
         dur = p.held_until - p.t0
         if p.finger == "index":
             if p.held:

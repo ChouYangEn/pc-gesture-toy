@@ -509,3 +509,17 @@ def test_a_thousand_middle_pinches_never_send_left(rig, record_property):
     left, right = len(r.downs("left")), len(r.downs("right"))
     record_property("buttons", {"middle_pinches": 1000, "left": left, "right": right})
     assert left == 0 and len(r.downs("middle")) == 0 and right >= 900
+
+
+def test_a_thumb_only_resting_on_the_finger_is_not_a_click(released):
+    """要碰實：拿著手機滑螢幕、握杯子時拇指只是靠著（最近 0.3 個手掌：tracker 說「捏著」，但沒碰到）→ 不點、不拖。"""
+    air, m, c = released()
+    c.run(0.6, x=0.5)
+    c.run(0.15, x=0.5, pinch=True, r=(0.3, 0.9, 1.0))
+    c.run(0.3, x=0.5)
+    c.run(0.15, x=0.5, pinch=True, r=(0.3, 0.9, 1.0))
+    c.run(0.4, make=slide(0.5, 0.5 + palms(0.8), pinch=True, r=(0.3, 0.9, 1.0)))
+    c.run(0.3, x=0.5 + palms(0.8))
+    assert not clicks(m)
+    tap(c, x=0.5 + palms(0.8))
+    assert clicks(m) == [("down", "left"), ("up", "left")]
