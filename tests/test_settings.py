@@ -308,7 +308,7 @@ def test_config_dir_per_system():
     assert paths.display(Path("C:/Users/me/AppData/Roaming/GestureToy/actions.toml"),
                          {"APPDATA": "C:/Users/me/AppData/Roaming"}).startswith("%APPDATA%")
     assert paths.display(Path("C:/Users/me/AppData/Roaming/GestureToy/actions.toml"),
-                         {"APPDATA": "C:\\Users\\me\\AppData\\Roaming\\"}).startswith("%APPDATA%")
+                         {"APPDATA": r"C:\Users\me\AppData\Roaming" + "\\"}).startswith("%APPDATA%")
     # 只換在資料夾邊界上：Roaming2 不是 Roaming 底下
     assert not paths.display(Path("C:/Users/me/AppData/Roaming2/x.toml"),
                              {"APPDATA": "C:/Users/me/AppData/Roaming"}).startswith("%APPDATA%")
