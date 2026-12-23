@@ -524,7 +524,11 @@ def test_dry_run_mouse_records_and_rejects_unknown_buttons():
     m.scroll(-2)
     assert m.calls == [("down", "right"), ("up", "right"), ("scroll", -2)]  # 只留最近 3 筆
     with pytest.raises(mousemod.PlatformError):
-        m.button("middle", True)
+        m.button("wheel", True)
+    m.click("x1")
+    m.hscroll(3)
+    assert m.calls == [("down", "x1"), ("up", "x1"), ("hscroll", 3)]  # v0.4.0：側鍵、水平捲動
+    assert not m.down
 
 
 def test_mouse_for_each_platform(monkeypatch):
@@ -546,6 +550,13 @@ def test_mouse_input_struct_and_flags():
     assert [i.type for i in arr] == [mousemod.INPUT_MOUSE] * 2
     assert arr[0].mi.dwFlags == mousemod.MOUSEEVENTF_LEFTDOWN
     assert arr[1].mi.dwFlags == mousemod.MOUSEEVENTF_WHEEL and arr[1].mi.mouseData == (-120) & 0xFFFFFFFF
+    # v0.4.0：中鍵、側鍵（哪一顆寫在 mouseData）、水平滾輪
+    side = mousemod.mouse_inputs([mousemod.button_event("x1", True), mousemod.button_event("x2", False),
+                                  mousemod.button_event("middle", True), mousemod.hwheel_event(2)])
+    assert (side[0].mi.dwFlags, side[0].mi.mouseData) == (mousemod.MOUSEEVENTF_XDOWN, mousemod.XBUTTON1)
+    assert (side[1].mi.dwFlags, side[1].mi.mouseData) == (mousemod.MOUSEEVENTF_XUP, mousemod.XBUTTON2)
+    assert (side[2].mi.dwFlags, side[2].mi.mouseData) == (mousemod.MOUSEEVENTF_MIDDLEDOWN, 0)
+    assert side[3].mi.dwFlags == mousemod.MOUSEEVENTF_HWHEEL and side[3].mi.mouseData == 240
     dx, dy, data, flags = mousemod.move_event(1.0, 1.0, (1920, 1080), (0, 0, 1920, 1080))
     assert (dx, dy) == (65535, 65535)
     assert flags == mousemod.MOUSEEVENTF_MOVE | mousemod.MOUSEEVENTF_ABSOLUTE | mousemod.MOUSEEVENTF_VIRTUALDESK

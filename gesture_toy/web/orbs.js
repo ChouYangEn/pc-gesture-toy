@@ -312,11 +312,13 @@
       st.classList.toggle('no-anim', !animate);
       const head = $('#o-stack-head');
       const list = $('#o-rows');
+      const foot = $('#o-stack-foot');
       head.textContent = '';
       list.textContent = '';
+      if (foot) foot.textContent = '';
       rows = [];
       if (open.kind === 'status') renderStatusPage(head, list);
-      else renderMenuPage(head, list);
+      else renderMenuPage(head, list, foot);
       if (animate) {
         st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop');
         list.scrollTop = 0; // 換了一頁（另一個選單、往下一層）：從最上面開始，不留上一頁捲到的位置
@@ -325,7 +327,7 @@
       setSel(Math.min(sel, rows.length - 1), false);
     }
 
-    function renderMenuPage(head, list) {
+    function renderMenuPage(head, list, foot) {
       const menu = currentMenu();
       const anchor = S.config.actions[open.page[0]];
       $('#o-stack').style.setProperty('--c', (anchor && anchor.color) || 'var(--violet)');
@@ -345,6 +347,7 @@
       sub.textContent = [cat, menu.hint, (menu.items || []).length + ' 項'].filter(Boolean).join(' · ');
       head.append(title, sub);
       if (window.GTMedia) window.GTMedia.mount(core, menu, head); // 媒體球：最上面一張「正在播放」（media.js）
+      core.parts.call('stackHead', menu, head); // v0.4.0 的每一包：一疊的最上面（標題下面）
 
       let n = 0;
       (menu.items || []).forEach((id) => {
@@ -368,6 +371,8 @@
         }
         list.append(li);
       });
+      // v0.4.0 的每一包：一疊的最下面（選項外面、#o-stack-foot；不在 ↑ ↓／捏住選的順序裡——要能選的請跟 orbs.js 說）
+      if (foot) core.parts.call('stackFoot', menu, foot);
     }
 
     function rowShell(i, depth, color) {

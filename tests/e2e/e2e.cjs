@@ -1217,6 +1217,141 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     await stopApp(app);
   }
 
+  // ============================================================ D. v0.4.0 的掛載點（P0）：一包從自己的檔接進網頁
+  // 用一個假的 part（在頁面的腳本之前放進 window.GTParts）：狀態、每一個事件、按鍵、設定的頁與三個掛載點、一疊的頭尾、#parts-layer
+  if (want('parts')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, null, SIDEBAR);
+    await page.addInitScript(() => {
+      window.__probe = { state: 0, events: [], keys: 0, frames: 0, homeTop: 0, menuTop: 0, editExtra: 0 };
+      (window.GTParts = window.GTParts || []).push({
+        name: 'probe',
+        make(core) {
+          const P = window.__probe;
+          const box = document.createElement('div');  // 自己的畫面放在 #parts-layer
+          box.className = 'probe-layer';
+          box.textContent = '探針的畫面';
+          core.layer().append(box);
+          return {
+            applyState(st) { P.state += 1; P.presence = st.presence && st.presence.state; P.system = st.system && st.system.session; },
+            onEvent(ev) { P.events.push(ev.type); },
+            frame() { P.frames += 1; },
+            onKey(e) { if (e.key === 'F9') { P.keys += 1; return true; } return false; },
+            stackHead(menu, el) { const b = document.createElement('div'); b.className = 'probe-head'; b.textContent = '探針：' + menu.label; el.append(b); },
+            stackFoot(menu, el) { const b = document.createElement('div'); b.className = 'probe-foot'; b.textContent = '探針的腳'; el.append(b); },
+            settings(h) {
+              return {
+                links: [{ icon: 'spark', label: '探針', sub: 'P0 的掛載點', view: 'probe' }],
+                views: { probe() { h.setTitle('探針'); h.body.append(h.note('探針的頁')); } },
+                homeTop() { P.homeTop += 1; },
+                menuTop() { P.menuTop += 1; },
+                editExtra(v) { P.editExtra += 1; v.draft.after_run = 'stay'; },
+              };
+            },
+          };
+        },
+      });
+    });
+    await page.goto(app.url);
+    await step('parts: a part gets the state, every event, keys, frames, the stack and settings hooks', async () => {
+      await page.waitForSelector('.o-slot');
+      await page.waitForFunction(() => window.__probe.state >= 1 && window.__probe.events.includes('hello'));
+      const p0 = await page.evaluate(() => window.__probe);
+      ok(p0.presence === 'off' && p0.system === 'active', 'the state carries presence and system (' + p0.presence + ', ' + p0.system + ')');
+      ok(p0.frames > 0, 'frame() runs');
+      ok(await onTop(page, '#parts-layer .probe-layer'), 'a part draws in #parts-layer, on top of the page');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      await page.keyboard.press('F9');
+      ok(await page.evaluate(() => window.__probe.keys === 1), 'onKey can claim a key');
+      // 一疊的頭尾
+      await page.click('.o-slot >> nth=1');
+      await page.waitForSelector('#o-stack-head .probe-head');
+      ok(/探針：/.test(await page.textContent('#o-stack-head .probe-head')), 'stackHead draws under the title');
+      ok(await page.isVisible('#o-stack-foot .probe-foot'), 'stackFoot draws below the rows');
+      // 動作的事件也給 part（沒送出的欄位在：skipped）
+      await page.click('.o-row[data-id="next-track"]');
+      await page.waitForFunction(() => window.__probe.events.includes('action'));
+      await page.click('#o-veil', { position: await veilSpot(page), force: true });
+      // 設定：連結、頁、三個掛載點；編輯時 editExtra 改了草稿，存檔後設定檔真的有 after_run
+      await openSettings(page);
+      ok(await page.evaluate(() => window.__probe.homeTop >= 1), 'homeTop runs on the settings home');
+      await link(page, '探針');
+      ok(/探針的頁/.test(await page.textContent('#set-body')), 'a part adds a settings page');
+      await settingsHome(page);
+      await page.click('.set-item[data-id="media"] .set-item-main');
+      await settled(page, 300);
+      ok(await page.evaluate(() => window.__probe.menuTop >= 1), 'menuTop runs on an orb page');
+      await page.click('.set-item[data-id="next-track"] .set-item-main');
+      await page.waitForSelector('#set-foot:not([hidden])');
+      ok(await page.evaluate(() => window.__probe.editExtra >= 1), 'editExtra runs on the edit page');
+      await saveFoot(page);
+      const s = await settingsOf(page);
+      ok((s.actions.find((a) => a.id === 'next-track') || {}).after_run === 'stay',
+        'what editExtra put in the draft is saved (after_run)');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
+  }
+
+  // ============================================================ v0.4.0 P1 手的狀態（那一包的；P0 先留位置，只改這一段）
+  if (want('p1')) {
+  }
+
+  // ============================================================ v0.4.0 P3 光圈與系統檢查（那一包的；P0 先留位置，只改這一段）
+  if (want('p3')) {
+  }
+
+  // ============================================================ v0.4.0 P4 指示、暫停、那條光（那一包的；P0 先留位置，只改這一段）
+  if (want('p4')) {
+  }
+
+  // ============================================================ v0.4.0 P5 內建工具組（那一包的；P0 先留位置，只改這一段）
+  if (want('p5')) {
+  }
+
+  // ============================================================ v0.4.0 P10 操作與按鍵、小抄（那一包的；P0 先留位置，只改這一段）
+  if (want('p10')) {
+  }
+
+  // ============================================================ v0.4.0 P2 空中滑鼠的按鍵（那一包的；P0 先留位置，只改這一段）
+  if (want('p2')) {
+  }
+
+  // ============================================================ v0.4.0 P6 四組用鍵的工具（那一包的；P0 先留位置，只改這一段）
+  if (want('p6')) {
+  }
+
+  // ============================================================ v0.4.0 P7 媒體與聲音（那一包的；P0 先留位置，只改這一段）
+  if (want('p7')) {
+  }
+
+  // ============================================================ v0.4.0 P8 新增工具的精靈（那一包的；P0 先留位置，只改這一段）
+  if (want('p8')) {
+  }
+
+  // ============================================================ v0.4.0 P11 導覽、紀錄、隱私、說明（那一包的；P0 先留位置，只改這一段）
+  if (want('p11')) {
+  }
+
+  // ============================================================ v0.4.0 P9 我的東西（那一包的；P0 先留位置，只改這一段）
+  if (want('p9')) {
+  }
+
+  // ============================================================ v0.4.0 P12 校正與教學（那一包的；P0 先留位置，只改這一段）
+  if (want('p12')) {
+  }
+
+  // ============================================================ v0.4.0 S-A 執行完讓開、手繼續控制（那一包的；P0 先留位置，只改這一段）
+  if (want('sa')) {
+  }
+
+  // ============================================================ v0.4.0 S-B 「更多」環、中鍵、黏鍵、兩手縮放（那一包的；P0 先留位置，只改這一段）
+  if (want('sb')) {
+  }
+
   await browser.close();
   console.log('\n' + passed + ' checks passed, ' + failures.length + ' failed');
   failures.forEach((f) => console.log('  - ' + f));

@@ -2,10 +2,11 @@
 
 | 什麼 | 在哪裡 |
 |---|---|
-| 你的設定 ``actions.toml``、備份 ``backups/``、自己的圖示 ``icons/``、自己錄的手勢 ``gestures/``、匯入的擴充組 ``packs/`` | ``GESTURE_TOY_HOME``；沒設的話 Windows 是 ``%APPDATA%\\GestureToy``，其他系統是 ``~/.config/gesture-toy`` |
-| 本機狀態（模型、啟動器的瀏覽器設定檔、log） | ``GESTURE_TOY_HOME``；沒設的話從原始碼跑是 repo 的 ``var/``，exe 是 ``%LOCALAPPDATA%\\GestureToy`` |
+| 你的設定 ``actions.toml``、備份 ``backups/``、自己的圖示 ``icons/``、自己錄的手勢 ``gestures/``、匯入的擴充組 ``packs/``、我的東西 ``files/``（v0.4.0） | ``GESTURE_TOY_HOME``；沒設的話 Windows 是 ``%APPDATA%\\GestureToy``，其他系統是 ``~/.config/gesture-toy`` |
+| 本機狀態（模型、啟動器的瀏覽器設定檔、log；v0.4.0：使用次數 ``usage.json``、紀錄 ``history.jsonl``、導覽看過了沒 ``onboarding.json``） | ``GESTURE_TOY_HOME``；沒設的話從原始碼跑是 repo 的 ``var/``，exe 是 ``%LOCALAPPDATA%\\GestureToy`` |
 | 範例設定（第一次啟動時複製一份給你） | ``config/actions.example.toml``（exe 裡也有一份） |
 | 內建的擴充組（設定畫面「加入這組」才合進你的設定） | ``config/packs/<id>.toml``（exe 裡也有一份；唯讀） |
+| 內建工具組（v0.4.0：開著＝每次啟動從這裡讀，不複製進你的設定） | ``config/kits/<組>.toml``（exe 裡也有一份；唯讀） |
 
 第一次啟動：你的設定檔不存在 → 有舊的 ``config/actions.toml``（以前放在 repo 裡的那份）就搬過來，
 沒有就從範例複製一份。之後只讀寫你的那一份；範例只是種子。
@@ -24,6 +25,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_NAME = "actions.toml"
 GESTURES_NAME = "gestures"  # 自己錄的手勢：一個手勢一個 <id>.json（只有數字，沒有影像）
 PACKS_NAME = "packs"        # 你匯入的擴充組：一組一個 <id>.toml（設定畫面「擴充組」→「匯入」）
+# v0.4.0（P0 先定位置；安裝程式的刪除清單跟著，tests/test_packaging.py 比對）
+FILES_NAME = "files"                 # 我的東西：files/<動作 id>/<檔名>（P9；使用者資料，解除安裝預設保留）
+USAGE_NAME = "usage.json"            # 使用次數：{動作 id: [最近 14 天每天幾次]}、手勢看到／成了幾次（P5「常用」、P8 推薦、P11）
+HISTORY_NAME = "history.jsonl"       # 紀錄：[privacy] history = "keep" 才寫（P11）
+ONBOARDING_NAME = "onboarding.json"  # 首次導覽走到哪、看過了沒（P11）
 SEED_NAME = "actions.example.toml"
 MOVED_SUFFIX = ".moved"  # 搬走之後，舊的那份改名成 actions.toml.moved（留著，不刪）
 
@@ -78,6 +84,12 @@ def packs_dir() -> Path:
     return bundle_root() / "config" / "packs"
 
 
+def kits_dir() -> Path:
+    """內建工具組（v0.4.0，P5）：``config/kits/<組>.toml``，唯讀；跟擴充組同一種格式（packs.py 讀），但不複製進你的設定。
+    第一個工具組檔進來時，P5 一起在 packaging/gesture_toy.spec 帶上這個資料夾。"""
+    return bundle_root() / "config" / "kits"
+
+
 def legacy_config() -> Path:
     """以前的位置：repo 裡的 config/actions.toml（不進版控的那份）。"""
     return REPO_ROOT / "config" / CONFIG_NAME
@@ -90,6 +102,27 @@ def user_config(env: Mapping[str, str] | None = None) -> Path:
 def user_packs_dir(env: Mapping[str, str] | None = None) -> Path:
     """你匯入的擴充組放在哪：設定的旁邊（%APPDATA%\\GestureToy\\packs），跟著設定一起備份、搬家。"""
     return config_dir(env) / PACKS_NAME
+
+
+def files_dir(env: Mapping[str, str] | None = None) -> Path:
+    """我的東西（v0.4.0，P9）：複製進來的檔案放在設定的旁邊（%APPDATA%\\GestureToy\\files），**不是**安裝資料夾
+    （升級會整個換掉）。一個工具一個資料夾：``files/<動作 id>/<檔名>``。"""
+    return config_dir(env) / FILES_NAME
+
+
+def usage_file(env: Mapping[str, str] | None = None) -> Path:
+    """使用次數（v0.4.0）：本機狀態，只有 id 與次數，**不寫進設定檔**（1.11）。"""
+    return state_dir(env) / USAGE_NAME
+
+
+def history_file(env: Mapping[str, str] | None = None) -> Path:
+    """紀錄（v0.4.0，P11）：只有 ``[privacy] history = "keep"`` 才寫；「清除紀錄與 log」刪它。"""
+    return state_dir(env) / HISTORY_NAME
+
+
+def onboarding_file(env: Mapping[str, str] | None = None) -> Path:
+    """首次導覽的狀態（v0.4.0，P11）：只有全新的設定資料夾會自動出現。"""
+    return state_dir(env) / ONBOARDING_NAME
 
 
 def gestures_dir(env: Mapping[str, str] | None = None) -> Path:

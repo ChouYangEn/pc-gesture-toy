@@ -20,16 +20,21 @@ JS = sorted(WEB.glob("*.js"))
 HTML = (WEB / "index.html").read_text(encoding="utf-8")
 
 
+# v0.4.0 的每一包的網頁檔（P0 的空殼；誰負責見 docs/plans/v040-contract.md）。tests/test_contract.py 也看這兩張表
+V040_PARTS_JS = ["kits.js", "controls.js", "wizard.js", "myfiles.js", "onboarding.js", "log.js", "help.js", "calibrate.js"]
+V040_PARTS_CSS = ["kits.css", "controls.css", "wizard.css", "myfiles.css", "guide.css", "calibrate.css"]
+
 def test_index_has_both_layouts_and_loads_layouts_before_the_core():
     assert 'id="orbs-root"' in HTML and 'id="grid-root"' in HTML
     scripts = re.findall(r'<script src="/static/([\w.]+)"', HTML)
     # defer 照順序：layout 先登記；fingers.js（手指組合的選擇器）給 settings.js、practice.js 用，要在它們前面
     # lab.js 用 window.GTSettingsExtra 掛設定頁；perf.js（「效能」）與 packs.js（「擴充組」）各自把前一份包起來：要在 lab.js 後面
+    # v0.4.0 的每一包（window.GTParts，app.js 開機時叫）：P0 先放好每一包的一行，各包只改自己的檔（docs/plans/v040-contract.md）
     assert scripts == ["icons.js", "grid.js", "orbs.js", "fingers.js", "settings.js", "practice.js", "nav.js", "lab.js",
-                       "perf.js", "packs.js", "media.js", "app.js"]
+                       "perf.js", "packs.js", "media.js", *V040_PARTS_JS, "app.js"]
     assert all(re.search(r"<script [^>]*\bdefer\b", tag) for tag in re.findall(r"<script [^>]*>", HTML))
     assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css",
-                                                                "nav.css", "media.css"]
+                                                                "nav.css", "media.css", *V040_PARTS_CSS]
 
 
 def test_every_static_file_is_served(client):

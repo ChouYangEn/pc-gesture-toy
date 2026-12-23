@@ -319,6 +319,8 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .o-stack.no-move { transition: none !important; }
 
 .o-stack-head { position: relative; padding: 2px 12px 12px 18px; flex: none; }
+.o-stack-foot { flex: none; padding: 8px 12px 0 18px; }  /* v0.4.0：一疊最下面給各包放東西（core.parts stackFoot） */
+.o-stack-foot:empty { display: none; }
 .o-stack-title { font-size: 21px; font-weight: 700; letter-spacing: .01em; line-height: 1.2; text-shadow: 0 2px 14px rgba(0, 0, 0, .6); }
 .o-stack-sub { margin-top: 3px; font-size: 10.5px; font-weight: 650; letter-spacing: .18em; color: var(--muted); }
 .o-stack-head::after {

@@ -317,6 +317,40 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - **打包好的 GestureToy.exe 完全不連網**：同一個檔案在建 exe 時用同樣的網址＋SHA-256 下載、帶在 `_internal\models\`；
   每次開鏡頭前照樣驗 SHA-256，對不上就退回上面的快取／下載流程（`gestures/model.py`、docs/build.md）。
 
+## v0.4.0 各包（P0 留的位置：每一包只寫自己那一節）
+
+v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks.py`、docs/plans/v040-contract.md）。路由只在自己的 `/api/<前綴>/` 底下、
+一定要 token；**每一條都寫在那一包的 `ROUTES`（含為什麼安全）、也寫在下面自己那一節**（`tests/test_contract.py` 比對）。
+規矩照舊：沒有任何收指令、網址、路徑來執行的端點；檔案路徑交給原生程式庫一律給 bytes 或用 `…W` 的 API（路徑可能有中文）。
+
+### 手的狀態（P1，`gestures/presence.py`，`/api/presence/`）
+
+（還沒有路由。）回來絕不點、暫停時絕不按著任何鍵、Esc／雙手張開／Ctrl+Alt+M／「停止」永遠是完全關掉（settings-redesign.md 11.9）。
+
+### 系統與光圈（P3，`system.py`、`platform/overlay.py`，`/api/system/`）
+
+（還沒有路由。）`last_foreground()` 的標題、路徑只在需要時讀、不進 log、不寫檔；鎖定＝關鏡頭、放開所有鍵；系統管理員的視窗＝不送、說出來。
+
+### 內建工具組（P5，`kits.py`，`/api/kits/`）
+
+（還沒有路由。）工具組的內容是出貨的資料、過同一個驗證器；`[kits.item.*]` 不能改送什麼鍵、跑什麼指令；沒有新的執行端點（照樣只用 id）。
+
+### 操作與按鍵（P10，`controls.py`，`/api/controls/`）
+
+（還沒有路由。）
+
+### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
+
+（還沒有路由。）**沒有任何端點收路徑**：選檔視窗回傳一次性的票、用票複製；`@files/…` 解析後一定在 `paths.files_dir()` 裡（v040-experience.md 7.6）。
+
+### 紀錄與隱私（P11，`history.py`，`/api/history/`）
+
+（還沒有路由。）log 永遠不寫名字、網址、路徑、指令的參數、媒體的標題、視窗標題；「清除紀錄與 log」不收參數（8.1）。
+
+### 校正與教學（P12，`lab/calibrate.py`，`/api/calibrate/`）
+
+（還沒有路由。）校正只寫設定檔（同一個驗證器）；教學只在 GestureToy 自己的視窗上真的點。
+
 ## 其他
 
 - **Windows 的 UIPI**：模擬按鍵送不到「以系統管理員身分執行」的視窗，這是 Windows 的保護，我們不繞過它。

@@ -8,6 +8,8 @@
 > **限制照舊**：沒有真鏡頭、沒有 Windows 桌面。數字是起始值；標「要在 Windows 驗」的是我沒辦法確認的平台行為。
 > **prior-art 研究已經回來**（`work/research` 分支的 `docs/plans/camera-controller.md`）：第 10 節一條一條對過，前面幾節已經照結論改。
 > **還在等的**（標 ⟂）：媒體控制（Windows 的 SMTC）做不做得到的試作、效能分析的結論。
+> **後來（2026-12-23，P0）**：兩個都有結論了——SMTC 做得到，媒體控制已經併進來（`gesture_toy/media/`，docs/media.md）；效能的修正在 v0.3.0。
+> 第 11 節照這兩件事、已經有的擴充組（docs/packs.md）、擁有者「S-A、S-B 都要」改過；各包的約定與誰擁有哪個檔在 [v040-contract.md](v040-contract.md)。
 
 目錄：[1 內建工具組](#1-內建工具組預設就完整) · [2 新增一個工具](#2-新增一個工具30-秒4-步) ·
 [3 執行完讓開、手繼續控制](#3-執行完讓開手繼續控制電腦) · [4 現實世界的問題](#4-現實世界的問題) ·
@@ -1393,24 +1395,26 @@ sticky_keys = true           # 環上的「下一下加 Ctrl／Shift」
 
 | 包 | 做什麼 | 檔案（擁有） | 要過的測試 | 工／風險 | 先要有 |
 |---|---|---|---|---|---|
-| **P0 約定** | 先定、先併的一小包：事件名（`presence`、`media`、`library`…）、`platform/base.py` 的新方法簽名（全部先給 dry-run 的假實作）、`config.py` 每個新 section 的空殼、`paths.files_dir()`、網頁掛新畫面與 `runtime`／`server` 掛新路由的位置 | `platform/base.py`、`platform/dryrun.py`、`paths.py`、`docs/plans/v040-contracts.md` | 現有的全部測試照過；每個新方法在 dry-run 呼叫得到 | S／低 | — |
+| **P0 約定**（**做完了**） | 先定、先併的一小包：事件名（`events.EVENTS`：`presence`、`system`、`history`、`myfiles`、`quick`）、`platform/base.py` 的新方法簽名（dry-run 有假的實作）、光圈與音量的介面（`platform/overlay.py`、`audio.py`）、滑鼠的中鍵／側鍵／水平捲動、`config.py` 每個新 section 的空殼、`paths.files_dir()` 等、runtime／server 的掛載點（`hooks.py`：每一包一個模組、自己的路由前綴）、網頁的掛載點（`window.GTParts`、`#parts-layer`、設定與一疊的掛載點）、每一包的空殼檔 | `hooks.py`、`events.py`、`platform/base.py`、`platform/dryrun.py`、`paths.py`、[v040-contract.md](v040-contract.md)（契約）、`tests/test_contract.py` | 現有的全部測試照過；每個新方法在 dry-run 呼叫得到；e2e 的「parts」那一段 | S／低 | — |
 | **P1 手的狀態** | `presence`：關／暫停／對位／接手中／讓位、握拳離合器、邊緣預警、擁有權、「手在忙」（大小、可信度、快速伸手）、拖曳寬限的判斷；用手選與空中滑鼠都改問它；用手選的焦點留著、跟丟 ≤ 1 秒接著選 | `gestures/presence.py`（新）、`gestures/navigator.py`、`gestures/hands.py`、`tests/test_presence.py`、`tests/test_navigator.py` | §11.10 的 18 條、4.3 的 6 條；A5、A6 | L／高 | P0；先併進行中的「空中滑鼠暫停」「快捏快放」兩個分支 |
 | **P2 空中滑鼠：指向與按鍵** | 錨點＋點擊防跳三層；物理單位增益四組＋精準鎖；1€ 改手掌單位；**第 9 節的按鍵**：哪一根要贏得明顯、延後按下、點擊群（雙擊、三擊）＋爆量上限、左鍵拖、拇指碰中指＝右鍵／捏住拖＝捲（慣性、水平）；實體滑鼠讓位、鍵盤帶、相對接續 | `lab/air_mouse.py`、`platform/mouse.py`、`lab/cursorlab.py`（新）、`tests/test_air_mouse.py`、`tests/test_cursor_realism.py`、`tests/test_mouse_buttons.py` | 研究 7.2 的 12 條門檻；9.10 的 1～7、10 | L／高 | P0、P1 的介面 |
 | **P3 光圈與系統檢查** | 游標旁的光圈（分層、穿透、置頂、DPI）；按下前查系統管理員視窗；安全桌面、鎖定／睡眠 → 關鏡頭與空中滑鼠；全螢幕遊戲暫停；`last_foreground()`；顯示但不拿焦點 | `platform/overlay.py`（新）、`platform/win32.py`、`shell/webview.py`、`shell/edge.py` | 假平台：高權限 → 不送＋原因；鎖定 → 鏡頭關、沒有按著的鍵；光圈在 dry-run 只記錄狀態序列 | L／高（只能在 Windows 看） | P0 |
 | **P4 指示、暫停、那條光** | 狀態球／那條光／橫幅三處同色；那條光顯示準備進度與沒滑成；點狀態球＝暫停、系統匣「暫停／暫停 15 分鐘」；「收起」是最下面可選的一格；長清單跟著捲；展開 150 ms 內可操作；`open_at`、5 秒自己收 | `web/orbs.js`、`web/orbs.css`、`web/nav.js`、`web/nav.css`、`web/app.css` | Playwright：`presence` 假事件 → 三處 `data-state` 一致；長清單每一格在可視範圍；A14、A15 | M／中 | P0（事件名） |
-| **P5 工具組的機制** | `config/kits/`、`[kits]` 的合併與升級、四顆鍵、`after_run`（含舊 `hide_first`）、「沒送出」的結果、有後果項目的確認、0.3.0 相容；新的種子與預設綁定 | `config.py` 的 `[kits]`／`after_run`、`kits.py`（新）、`actions.py`、`config/actions.example.toml`、`tests/test_kits.py` | 1.12 全部；A9、A12、A13 | L／高（驗證器與升級） | P0 |
+| **P5 工具組的機制** | `config/kits/`、`[kits]` 的合併與升級、四顆鍵、`after_run`（含舊 `hide_first`）、「沒送出」的結果、有後果項目的確認、0.3.0 相容；新的種子與預設綁定。**建在擴充組上**（同一種檔、同一個讀法；擴充組＝複製進設定，工具組＝開著就從出貨的檔讀；「變成我自己的」＝擴充組的「加入這組」；契約 7.1） | `config.py` 的 `_kits`、`kits.py`、`packs.py`、`actions.py`、`config/actions.example.toml`、`web/kits.js`、`tests/test_kits.py` | 1.12 全部；A9、A12、A13 | L／高（驗證器與升級） | P0 |
 | **P6 四組用鍵的工具** | 瀏覽器（上一頁下一頁＝側鍵；其他要檢查最前面是瀏覽器）、視窗與桌面、截圖、編輯、「我的」的種子、簡報 | `config/kits/browser.toml`、`windows.toml`、`capture.toml`、`edit.toml`、`slides.toml` | `test_kits` 的每一組；假平台前景＝記事本 → 沒送出；M10（手動） | M／中 | P5、P3 的 `last_foreground()` |
-| **P7 媒體與聲音** | 媒體控制器介面＋SMTC＋媒體鍵退路；「現在在播」卡片、控制誰、倒退快轉速度的支援與灰掉；系統音量、麥克風靜音（做得到的話） | `platform/media.py`、`platform/audio.py`（新）、`web/media.js`、`web/media.css`（新）、`config/kits/media.toml`、`sound.toml` | 1.3 的測試；端點白名單的測試更新；M9（手動） | L／高 ⟂（試作說不行＝只做媒體鍵＋卡片說明，介面照留） | P5 |
+| **P7 媒體與聲音**（**一半做完了**） | ~~媒體控制器介面＋SMTC＋媒體鍵退路；「現在在播」卡片、控制誰、倒退快轉速度的支援與灰掉~~（已經併進來：`gesture_toy/media/`、`platform/media_smtc.py`、按 YouTube 自己的「略過」）。剩下：`config/kits/media.toml`、`sound.toml`（項目直接收內建的 `media.*`，契約 7.2）、系統音量、麥克風靜音（Core Audio，做得到的話）、卡片最下面那兩列、「套用建議的手勢」、`[kits.media] thumbnail` | `media/`、`platform/media_smtc.py`、`platform/audio.py`、`web/media.js`、`web/media.css`、`config/kits/media.toml`、`sound.toml` | 1.3 的測試；M9（手動） | M／中 | P5 |
 | **P8 新增工具的精靈** | 四步、五個入口、`recommend()`、衝突表第一版；設定／精靈開著時手勢不執行；「試試」不真的執行 | `web/wizard.js`、`web/wizard.css`（新）、`gestures/registry.py`、`tests/test_recommend.py` | 2.4 全部；A8 | L／中 | P5（`extra`） |
-| **P9 我的東西** | `@files`、票、複製／只連過去、管理、會執行的檔案的確認與下載標記、`.trash`、`.iss` 的清單 | `library.py`（新）、`web/library.js`（新）、`packaging/gesture_toy.iss`、`tests/test_library.py` | 7.8 全部 | L／高（新的檔案讀寫面） | P0（`files_dir`）；精靈的那一步等 P8 |
+| **P9 我的東西** | `@files`、票、複製／只連過去、管理、會執行的檔案的確認與下載標記、`.trash`（`.iss` 的清單 P0 已經加了 `files\`） | `myfiles.py`、`web/myfiles.js`（不叫 library：跟手勢庫撞名，契約 7.4）、`packaging/gesture_toy.iss`、`tests/test_myfiles.py` | 7.8 全部 | L／高（新的檔案讀寫面） | P0（`files_dir`）；精靈的那一步等 P8 |
 | **P10 操作與按鍵＋小抄** | 一張表（基本操作、我的捷徑、沒在用的）、每個觸發的開關與哪隻手、`[hotkeys]`（舊的兩個鍵照讀）、「現在可以做什麼」、打字搜尋 | `web/controls.js`、`web/controls.css`（新）、`config.py` 的 `[hotkeys]` | 舊的兩個快捷鍵照讀；兩邊都寫且不同 → 報錯；小抄只列開著的；打字「麥」→ 麥克風 | M／低 | P0 |
 | **P11 導覽、紀錄、隱私、說明** | 首次導覽四張；鏡頭改成導覽時問；事件紀錄（含沒成的原因、「不是我要的」）；`[privacy]`（三種模式、單筆刪、清除紀錄與 log、`no_history`、log 只寫 id）；「不順嗎？」；`[lock]` 只留位置 | `web/onboarding.js`、`web/log.js`、`web/help.js`（新）、`history.py`（新）、`__main__.py` 的 log 設定 | 8.1 的測試；導覽不開鏡頭也走得完（Playwright）；A10 | L／中 | P5（選工具組） |
 | **P12 校正與空中滑鼠的教學** | 選手、舒服範圍、鍵盤帶、靜止抖動、捏的距離、三根手指分不分得開、（選）臉的區域；9.8 的十步教學，只在自己的視窗上真的點 | `web/calibrate.js`（新）、`web/practice.js`、`lab/calibrate.py`（新） | 假鏡頭走完校正 → 寫出預期的幾個鍵；教學中游標在別的視窗上 → 沒有點擊 | M／中 | P1、P2 |
-| **P13 鏡頭與速度** | `CAP_PROP_BUFFERSIZE = 1`、任何例外 → 關＋原因＋每 30 秒重試、被佔用的訊息、閒置 15 fps（不能拖慢第一下）、每一段的時間戳、`--bench-air`；照效能分析的結論修 | `gestures/camera.py`、`gestures/link.py`、`tests/test_camera.py` | A11；假鏡頭在開啟、設定解析度、讀取、釋放各丟一次例外；閒置降速後第一隻手出現 → 準備仍是 0.5 秒 | M／中 ⟂ | — |
+| **P13 鏡頭與速度**（**縮小了**：`CAP_PROP_BUFFERSIZE = 1`、只處理最新的一格、拍到的時間戳、閒置降速、每一段的時間在 v0.3.0 做了） | `[camera] num_hands`（1｜2）、`[camera] retry`：任何例外 → 關＋原因＋每 30 秒重試、被佔用的訊息、開到了說一聲；閒置降速不能拖慢第一下（測試）；（選）`--bench-air` | `gestures/camera.py`、`gestures/capture.py`、`gestures/link.py`、`tests/test_camera_lifecycle.py` | A11；假鏡頭在開啟、設定解析度、讀取、釋放各丟一次例外；閒置降速後第一隻手出現 → 準備仍是 0.5 秒 | S／中 | — |
 | **P14 驗收** | 日常動作與掉格的軌跡、A1～A18、發版檢查表（M1～M13＋研究 7.4＋9.10 的真鏡頭表）寫進 trial-week.md；掃畫面字串：「解鎖」「手勢鎖」不再出現 | `gestures/library/realistic.py`、`gestures/library/synth.py`、`tests/test_everyday.py`（新）、`docs/trial-week.md` | 自己就是測試 | M／低 | 第一天開始寫軌跡；P1、P2、P5 併回後接上 |
 
-大家都要碰的五個檔——`runtime.py`、`server.py`、`web/settings.js`、`web/app.js`、`web/index.html`：**由 P0 先開好每一包的掛載點**（各包只加自己的方法、路由、一行 `<script>`）；
-`docs/security.md` 每包各加自己的一節。`config.py`：P5 擁有 `[kits]`／`after_run`，P10 擁有 `[hotkeys]`，P1 擁有 `[presence]`，P2 擁有 `[air_mouse]` 的新鍵，P9 擁有 `@files`，P11 擁有 `[privacy]`／`[lock]`——各改各的函式，P0 先把空殼放好。
+大家都要碰的五個檔——`runtime.py`、`server.py`、`web/settings.js`、`web/app.js`、`web/index.html`：**P0 已經開好每一包的掛載點**，各包**不改它們**：
+runtime 與 server 的每一包一個模組（`hooks.EXTENSIONS`，P0 已經登記好、模組先是空殼）、網頁的每一包一個檔（`window.GTParts`，`<script>` 已經寫好）。
+`docs/security.md` 每包一節（P0 留好標題）。`config.py`：P5 擁有 `_kits`／`after_run`，P10 擁有 `_hotkeys`，P1 擁有 `_presence`，P2 擁有 `_air_mouse`，
+P9 擁有 `@files`，P11 擁有 `_privacy`／`_lock`——各改各的函式，P0 已經把空殼放好。詳細的表：[v040-contract.md](v040-contract.md) 第 8 節。
 
 ### 11.2 可以同時做的
 
@@ -1424,16 +1428,19 @@ sticky_keys = true           # 環上的「下一下加 Ctrl／Shift」
 第三波    P12                             P9（精靈的那一步接上）
            │
 最後      S-A 讓開、手繼續控制 ＝ P1＋P2＋P3＋P5 都併回之後
+          S-B 「更多」環、中鍵、黏鍵、兩手縮放 ＝ P2＋P3 併回之後
 ```
 
-併回 `main` 的順序（都用 `--no-ff`）：P0 → P13 → P1 → P5 → P3 → P4 → P10 → P2 → P6 → P7 → P8 → P11 → P9 → P12 → P14。
+併回的順序（都用 `--no-ff`，先進 `work/v040`）：P0 → P13 → P1 → P5 → P3 → P4 → P10 → P2 → P6 → P7 → P8 → P11 → P9 → P12 → S-A → S-B → P14。
 
 ### 11.3 應該要有（Should：做得完就進，做不完標「測試中」或 0.4.x）
 
+**S-A、S-B 已經是 0.4.0 一定要有的**（擁有者，2026-12-23）：放在最後一波（11.2）。其他的照舊是 Should。
+
 | 做什麼 | 工／風險 | 先要有 |
 |---|---|---|
-| **S-A 執行完讓開、手繼續控制**（第 3 節） | M／高（焦點要在 Windows 驗） | P1、P2、P3、P5 |
-| **S-B 「更多」環**（中鍵、環上的右鍵、取消）＋一次性與鎖住的 Ctrl／Shift＋兩手縮放（9.3、9.6） | M／中 | P2、P3（光圈） |
+| **S-A 執行完讓開、手繼續控制**（第 3 節）——**Must** | M／高（焦點要在 Windows 驗） | P1、P2、P3、P5 |
+| **S-B 「更多」環**（中鍵、環上的右鍵、取消）＋一次性與鎖住的 Ctrl／Shift＋兩手縮放（9.3、9.6）——**Must**；中鍵、側鍵、水平捲動的詞彙 P0 已經放在 `platform/mouse.py` | M／中 | P2、P3（光圈） |
 | `when`（隨時／展開／收起）、綁定值變小表 | M／中 | P10 |
 | 逐手勢三段敏感度＋即時量表 | M／中 | P8 |
 | 簡單／進階；「鏡頭與手感」頁 | M／低 | P10 |
@@ -1444,7 +1451,7 @@ sticky_keys = true           # 環上的「下一下加 Ctrl／Shift」
 | 光線／更新率／跟丟的提示與自動放寬；臉的區域、遠的手不算 | M／中 | P1、P13、P12 |
 | 無名指＝中鍵（量過才開）、`buttons = "index_only"`、`"two_hands"` | S／中 | S-B、P12 |
 
-沒有 S-B 的話，0.4.0 的空中滑鼠**沒有中鍵**——版本說明要寫。如果只能從 Should 裡挑兩個，挑 S-A 與 S-B：一個是擁有者要的「用完繼續控制」，一個是「每個鍵都到得了」。
+~~沒有 S-B 的話，0.4.0 的空中滑鼠沒有中鍵——版本說明要寫。~~ S-A、S-B 都在 0.4.0 裡：一個是擁有者要的「用完繼續控制」，一個是「每個鍵都到得了」。
 
 ### 11.4 之後
 
@@ -1454,7 +1461,7 @@ sticky_keys = true           # 環上的「下一下加 Ctrl／Shift」
 | 啟動器外面的捏住拖捲動／翻頁（§8，手控電腦沒開的時候） | 0.5 |
 | 密碼鎖（8.2）；之後才是欄位加密 | 0.5 |
 | 書架、媒體的其他控制器、情境、手勢盒併進用手選、每個程式不同的對應、多螢幕上的啟動器、macOS | 以後 |
-| 跳過廣告 | 不在內建的媒體組裡（1.3）；擁有者另一個專案的做法另外在盤點，結論出來再決定要不要做成一個預設關的「控制器」 |
+| 跳過廣告 | **已經決定、已經做了**（併進來的媒體控制）：廣告照樣播，YouTube 自己出現「略過」之後，用手勢、選單或卡片上的「略過」替你按那一顆（UI Automation，像人按一樣；自動按預設關）。不注入腳本、不提早跳過、不擋、不靜音（docs/media.md、契約 7.7） |
 
 ### 11.5 發 0.4.0 的條件
 

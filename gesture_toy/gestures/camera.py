@@ -74,7 +74,8 @@ EXPLORE_BACKENDS = ("CAP_DSHOW", "CAP_MSMF")  # 自動時這兩個只給窄畫�
 
 # [camera] 裡鏡頭執行緒真的會用到的欄位：改了這些才要重開（enabled 是開關、preview 只是畫面，都不用重開）
 WORKER_FIELDS = ("device", "mirror", "width", "height", "model_path", "min_detection_confidence",
-                 "min_tracking_confidence")
+                 "min_tracking_confidence",
+                 "num_hands", "retry")  # v0.4.0（P0 先分好類；P13 接上：num_hands 給 landmarker、retry 給開不到時的重試）
 BACKEND_LABELS = {"CAP_DSHOW": "DirectShow", "CAP_MSMF": "Media Foundation", "CAP_ANY": "OpenCV 自動選"}
 GIVE_UP_HINT = "關掉正在用鏡頭的程式（視訊會議、相機 App）之後，按鏡頭開關（或 C）重試；一直這樣就換 [camera] device 的號碼"
 

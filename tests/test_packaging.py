@@ -874,8 +874,10 @@ def test_iss_deletes_only_what_gesturetoy_writes():
     got_settings = set(re.findall(r"D \+ '\\([^']+)'", settings))
     got_local = set(re.findall(r"D \+ '\\([^']+)'", local))
     assert got_settings == {paths.CONFIG_NAME, paths.CONFIG_NAME + ".tmp", "actions.tmp", "backups", "icons",
-                            paths.GESTURES_NAME, paths.PACKS_NAME}
-    assert got_local == {"logs", "browser-profile", "models", instance.RUN_DIR}
+                            paths.GESTURES_NAME, paths.PACKS_NAME, paths.FILES_NAME}
+    v040_state = {paths.USAGE_NAME, paths.HISTORY_NAME, paths.ONBOARDING_NAME}  # v0.4.0 的本機狀態（寫入時先寫 .tmp 再換）
+    assert got_local == {"logs", "browser-profile", "models", instance.RUN_DIR} | v040_state | {
+        n + ".tmp" for n in v040_state}
     assert "IsOurFolder(D)" in settings and "IsOurFolder(D)" in local  # 只刪叫 GestureToy 的資料夾
     assert "'GestureToy'" in code[code.index("function IsOurFolder"):]
     # 跟 paths.py 同一條規則：GESTURE_TOY_HOME → APPDATA／LOCALAPPDATA 環境變數 → 已知資料夾

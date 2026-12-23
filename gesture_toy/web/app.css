@@ -396,6 +396,11 @@ body.is-hidden .standby { opacity: 1; transform: translate(-50%, 0); }
 
 /* 疊在設定（40）、練習場（41）、空中滑鼠的橫幅（45）、沒有 token 的鎖（50）上面，對話框（60）下面：
    側邊欄只有 440 px 寬，設定整片蓋住視窗，提示在它底下就等於沒有（tests/test_web.py 比對這幾個數字） */
+/* v0.4.0 的每一包自己的畫面（精靈、導覽、小抄、校正；app.js 的 core.layer()）：設定（40）、練習場（41）、疊在它們上面的抽屜（42）
+   之上，空中滑鼠的橫幅（45）、toast（55）、對話框（60）之下。本身不擋滑鼠，放進來的東西自己決定 */
+.parts-layer { position: fixed; inset: 0; z-index: 44; pointer-events: none; }
+.parts-layer:empty { display: none; }
+.parts-layer > * { pointer-events: auto; }
 .toasts { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: grid; gap: 8px; z-index: 55; justify-items: center; pointer-events: none; }
 .toast {
   display: flex; align-items: flex-start; gap: 10px; padding: 9px 16px; border-radius: 18px; pointer-events: auto; cursor: pointer;

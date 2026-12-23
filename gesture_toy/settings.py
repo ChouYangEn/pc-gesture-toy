@@ -26,6 +26,7 @@ import tomlkit
 from tomlkit.items import AoT, Table
 
 from . import config as configmod
+from . import hooks
 from . import packs as packmod
 from . import paths
 from .config import BUILTIN_ACTIONS, COMMON_FIELDS, TYPE_FIELDS, Config, ConfigError, flatten_bindings
@@ -35,12 +36,18 @@ from .platform import keys as keymod
 MAX_FILE = 512 * 1024        # 設定檔（與匯入的包）最大多少
 MAX_BACKUPS = 10
 BACKUP_RE = re.compile(r"^actions-\d{8}-\d{6}-\d{6}\.toml$")
-# set_section 可以改的表（欄位由驗證器把關）；[navigation] 捏住選工具、[air_mouse] 實驗室的空中滑鼠
-SECTIONS = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse")
+# set_section 可以改的表（欄位由驗證器把關）；[navigation] 捏住選工具、[air_mouse] 實驗室的空中滑鼠；
+# v0.4.0（P0）：[launcher]（items 以外的；items 用 set_launcher）、[presence]、[hotkeys]、[privacy]、[lock]、[quick]。
+# [kits] 有巢狀的表：P5 自己登記修改（hooks.settings_op）
+SECTIONS = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse",
+            "launcher", "presence", "hotkeys", "privacy", "lock", "quick")
+CORE_OPS = ("put_action", "delete_action", "set_launcher", "set_items", "set_bindings", "set_gesture_params",
+            "set_section")
 FIELD_ORDER = COMMON_FIELDS + tuple(f for fs in TYPE_FIELDS.values() for f in fs)
 # 跟預設值一樣就不寫進檔案（檔案保持乾淨，手改的人看得懂）
-DROP_DEFAULTS = {"browser": "default", "private": False, "hide_first": False, "encoding": "utf-8", "timeout": 15.0}
-OPTIONAL_TEXT = ("icon", "color", "category", "hint", "cwd", "profile")
+DROP_DEFAULTS = {"browser": "default", "private": False, "hide_first": False, "encoding": "utf-8", "timeout": 15.0,
+                 "after_run": "auto", "no_history": False, "locked": False}
+OPTIONAL_TEXT = ("icon", "color", "category", "hint", "cwd", "profile", "source")
 
 
 class SettingsError(Exception):
@@ -312,6 +319,8 @@ def apply_ops(doc, ops: list[dict]) -> None:
             for k, v in values.items():
                 if k == "bindings":
                     raise SettingsError("手勢綁定請用 set_bindings")
+                if name == "launcher" and k == "items":
+                    raise SettingsError("首頁的球請用 set_launcher")
                 if name == "gestures" and k == "params":
                     raise SettingsError("手勢參數請用 set_gesture_params")
                 if v is None:
@@ -319,6 +328,8 @@ def apply_ops(doc, ops: list[dict]) -> None:
                         del t[k]
                 else:
                     t[k] = v
+        elif kind in hooks.SETTINGS_OPS and kind not in CORE_OPS:
+            hooks.SETTINGS_OPS[kind](doc, op)  # v0.4.0 各包登記的修改（只改文件；寫檔前照樣過驗證器）
         else:
             raise SettingsError(f"不認得的修改 {kind!r}")
 
@@ -391,8 +402,9 @@ def _merge_pack(doc, pack: dict) -> dict:
                 apply_ops(doc, [{"op": "set_gesture_params", "gesture": gid, "values": table}])
                 report["settings"].append({"key": f"gestures.params.{gid}", "from": cur_params.get(gid), "to": table})
     for name in SECTIONS:
-        values = {k: v for k, v in (pack.get(name) or {}).items() if k not in ("bindings", "params")} \
-            if isinstance(pack.get(name), dict) else {}
+        values = {k: v for k, v in (pack.get(name) or {}).items() if k not in ("bindings", "params")
+                  and not (name == "launcher" and k == "items")} \
+            if isinstance(pack.get(name), dict) else {}  # 首頁的球在上面另外合（只加、不換掉）
         cur = doc.get(name) or {}
         changes = {k: v for k, v in values.items() if _plain(cur.get(k)) != v}
         if changes:

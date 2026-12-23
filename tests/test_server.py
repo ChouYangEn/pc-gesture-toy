@@ -125,13 +125,17 @@ def test_request_body_cannot_smuggle_a_command(client, platform):
     assert kind == "command" and argv == ("git", "status", "--short", "--branch")
 
 
-def test_there_is_no_arbitrary_command_endpoint(client):
-    # 白名單：多一個端點這個測試就會失敗，逼你回頭想安全
+def test_there_is_no_arbitrary_command_endpoint(client, runtime):
+    # 白名單：多一個端點這個測試就會失敗，逼你回頭想安全。
+    # v0.4.0 各包的路由（/api/<prefix>/…，gesture_toy/hooks.py）的白名單是那一包自己的 ROUTES：
+    # 每一條要寫「為什麼安全」、要在 docs/security.md 寫一行（tests/test_contract.py 比對真的掛上去的）
     from gesture_toy.server import create_app
 
     app = client.app.app  # GuardMiddleware 包著的 FastAPI
     routes = {(tuple(sorted(getattr(r, "methods", None) or [])), r.path) for r in app.routes}
-    assert routes == {
+    ext_routes = {(tuple(sorted(m)), f"/api/{e.prefix}{path}") for e in runtime.ext.values() for m, path, _why in e.ROUTES}
+    assert ext_routes <= routes
+    assert routes - ext_routes == {
         (("GET",), "/"),
         (("GET",), "/api/state"),
         (("POST",), "/api/actions/{action_id}"),

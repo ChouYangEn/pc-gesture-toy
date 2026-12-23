@@ -50,15 +50,34 @@
     let profiles = null;      // GET /api/settings/profiles
     let recording = null;     // 正在錄快捷鍵：{onKeys}
     let openNow = false;
-    // 別的檔案加的設定頁（lab.js：用手操作工具列、實驗室的空中滑鼠）：給它這裡的小零件，它回 {views, links, frame, onEvent}
+    // 別的檔案加的設定頁：給它這裡的小零件（h），它回 {views, links, frame, onEvent}。
+    //   0.3.0 的：lab.js（用手操作工具列、實驗室）→ perf.js → packs.js 一個包一個（window.GTSettingsExtra）；
+    //   v0.4.0 的每一包：app.js 的 parts 的 settings(h)，多三個掛載點——homeTop(el)（設定首頁最上面）、
+    //   menuTop(menu, el)（一顆球的設定頁、球的名字下面）、editExtra(v, el)（編輯一個動作、「進階」上面；改 v.draft）。
     let extra = null;
     function extras() {
       if (!extra) {
-        extra = (window.GTSettingsExtra && window.GTSettingsExtra({
+        const h = {
           core, el, btn, section, field, input, segmented, toggle, note, save, go, setTitle, body, foot,
           snap: () => snap, readonly: () => readonly(), current: () => stack[stack.length - 1] || {}, render: () => render(),
           reload: () => load(), // 別的端點寫了設定檔（擴充組的「加入這組」）：重讀 snapshot，版本才對得上
-        })) || {};
+        };
+        const all = [(window.GTSettingsExtra && window.GTSettingsExtra(h)) || {}];
+        (core.parts ? core.parts.list() : []).forEach((p) => {
+          if (typeof p.settings !== 'function') return;
+          try { all.push(p.settings(h) || {}); } catch (e) { console.error('part ' + p.name + ' settings', e); }
+        });
+        const each = (name, args) => all.forEach((x) => {
+          if (typeof x[name] !== 'function') return;
+          try { x[name](...args); } catch (e) { console.error('settings ' + name, e); }
+        });
+        extra = {
+          views: Object.assign({}, ...all.map((x) => x.views || {})),
+          links: [].concat(...all.map((x) => x.links || [])),
+          onEvent: (ev) => each('onEvent', [ev]),
+          frame: (v) => each('frame', [v]),
+          hook: (name, ...args) => each(name, args),
+        };
       }
       return extra;
     }
@@ -286,6 +305,7 @@
       intro.append(el('b', '', '每一顆球、每一個選項都是你的'),
         el('small', '', '改完按「儲存」馬上生效。每次存檔前會先備份；設定檔在 ' + snap.path + '。'));
       body.append(intro);
+      extras().hook('homeTop', body); // v0.4.0：例如「0.4.0 有做好的工具組：[看看]」（P5）
 
       body.append(section('右邊的球', el('span', 'set-count', snap.launcher.length + ' 顆')));
       const list = el('ol', 'set-list');
@@ -391,6 +411,7 @@
       const edit = btn('外觀', 'btn-small', () => go({ view: 'edit', id: m.id }), 'pencil');
       head.append(orbOf(m, 'is-big'), t, edit);
       body.append(head);
+      extras().hook('menuTop', m, body); // v0.4.0：內建工具組的四顆鍵（P5）等
       const items = m.items || [];
       const commit = (ids) => save([{ op: 'set_items', id: m.id, items: ids }], '已重新排列').then(() => render());
       if (!items.length) body.append(note('這顆球還沒有東西。按下面的「新增項目」放一個進來。'));
@@ -614,6 +635,7 @@
       idIn.addEventListener('input', () => { d.id = idIn.value.trim(); });
       adv.append(field('說明', hint), field('分類', cat),
         field('id', idIn, '小寫英數與 - _ .；手勢綁定與選單用它找這個動作。改了會一起改所有用到它的地方。'));
+      extras().hook('editExtra', v, body); // v0.4.0：執行之後（P5）、不要記下我用過這個（P11）…（改 v.draft）
       body.append(adv, errBox);
 
       // ---- 底下的按鈕
@@ -630,11 +652,14 @@
         v.focus = null;
       } else if (!existing) setTimeout(() => name.focus(), 60);
     }
+    // v0.4.0 每個動作都可以有的欄位（config.COMMON_FIELDS）：草稿裡有就帶著（設定檔手寫的也不會因為在這裡改了名字就不見）
+    const ACTION_EXTRA = ['after_run', 'no_history', 'locked'];
     // 草稿 → 要送給 server 的動作（只放這個類型用得到的欄位）
     function asAction(v) {
       const d = v.draft;
       const kind = v.kind;
       const a = { id: d.id, label: (d.label || '').trim(), icon: d.icon || '', color: d.color || '', hint: d.hint || '', category: d.category || '' };
+      ACTION_EXTRA.forEach((k) => { if (d[k] !== undefined) a[k] = d[k]; });
       if (kind === 'menu') return Object.assign(a, { type: 'menu', items: d.items || [] });
       if (kind === 'hotkey') return Object.assign(a, { type: 'hotkey', keys: d.keys || [], hide_first: !!d.hide_first });
       if (kind === 'media' && v.mediaMode === 'keys') return Object.assign(a, { type: 'hotkey', keys: d.keys || [] });
@@ -648,7 +673,7 @@
         return Object.assign(a, { type: 'url', url: (d.url || '').trim(), browser: b,
           profile: b === 'default' ? '' : d.profile || '', private: b === 'default' ? false : !!d.private });
       }
-      return Object.assign(a, { type: 'open', path: (d.path || '').trim() });
+      return Object.assign(a, { type: 'open', path: (d.path || '').trim(), source: d.source || undefined });
     }
     function commitEdit(v, errBox, andRun) {
       const existing = v.id ? byId[v.id] : null;
@@ -1823,7 +1848,7 @@
       // 錄自訂手勢的畫面跟著鏡頭的每一格更新（detector 事件帶著 lib.recording）
       onEvent(ev) {
         if (!openNow) return;
-        if (extras().onEvent) extras().onEvent(ev);
+        extras().onEvent(ev);
         const v = stack[stack.length - 1];
         if (!v || v.view !== 'record') return;
         if (ev.type === 'detector' && v.stage === 'live') {
@@ -1839,7 +1864,7 @@
       },
       frame() {
         if (!openNow) return;
-        if (extras().frame) extras().frame(stack[stack.length - 1] || {});
+        extras().frame(stack[stack.length - 1] || {});
         const cv = $('#set-rec-canvas');
         if (cv) core.drawHand(cv, 200, '#fbbf24', 2.6); // 跟著手走、放大：錄的時候看得清楚手指
       },

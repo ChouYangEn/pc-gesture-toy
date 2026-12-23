@@ -19,11 +19,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from . import hooks
 from . import packs as packmod
 from .actions import UnknownAction
 from .events import CLOSE
@@ -598,6 +599,18 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
 
+    # ------------------------------------------------------------ v0.4.0 各包的路由（gesture_toy/hooks.py）
+    # 每一包只在自己的 /api/<prefix>/ 底下（前綴是 hooks.EXTENSIONS 給的）、一定要 token；宣告在它的 ROUTES，
+    # tests/test_server.py 比對真的掛上去的路由、docs/security.md 那一包的一節要寫到每一條
+    kit = hooks.RouteKit(json=_json, threadpool=run_in_threadpool, HTTPException=HTTPException, JSONResponse=JSONResponse)
+    for ext in rt.ext.values():
+        if not ext.prefix:
+            continue
+        router = APIRouter(prefix=f"/api/{ext.prefix}", dependencies=guarded)
+        ext.routes(router, kit)
+        if router.routes:
+            app.include_router(router)
+
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return GuardMiddleware(app, rt.port)  # type: ignore[return-value]
 
@@ -630,3 +643,4 @@ async def _watch_config(rt: Runtime, interval: float) -> None:
             await run_in_threadpool(rt.poll_packs)  # 擴充組的程式開著嗎（只問視窗標題；自己控制頻率）
         except Exception:  # noqa: BLE001
             log.exception("擴充組的偵測失敗")
+        await run_in_threadpool(rt.poll_extensions)  # v0.4.0 各包（一包壞掉只記 log：hooks.Registry）

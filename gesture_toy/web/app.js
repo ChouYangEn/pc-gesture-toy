@@ -5,6 +5,13 @@
 // 畫面長什麼樣是「layout」的事：orbs.js（右邊一排球，預設）與 grid.js（舊的方塊格），
 // 由設定檔 [app] layout 決定。這支只管：token、API、事件、鏡頭狀態、動態紀錄、toast、輸出抽屜、
 // 顯示／收起、鍵盤的共用鍵，然後把畫面的事交給 layout。
+//
+// v0.4.0 的每一包（parts，docs/plans/v040-contract.md「網頁的掛載點」）從自己的檔案接進來，不改這支：
+//   (window.GTParts = window.GTParts || []).push({ name, make(core) { return { …可選的方法 } } });
+//   applyState(st)、onEvent(ev)（每一個事件都會收到，自己挑 type）、frame(now)、onKey(e)（回 true＝這一下是我的）、
+//   settings(h)（設定畫面：{links, views, homeTop, menuTop, editExtra, onEvent, frame}，settings.js 叫）、
+//   stackHead(menu, el)／stackFoot(menu, el)／railEnd(el)（orbs.js 畫一疊、一排球的時候叫）。
+//   自己的畫面放在 core.layer()（#parts-layer：疊在設定、練習場上面，toast、對話框下面）。
 'use strict';
 // 畫面上顯示的數字：最多兩位小數、去掉尾巴的 0（0.9774999999999999 → 0.98）。只管顯示，不改存的值。
 window.GTNum = function (v) {
@@ -63,6 +70,8 @@ window.GTNum = function (v) {
     aspect: 4 / 3,
     lastOutput: null,   // 最後一次指令輸出（抽屜關掉之後還叫得回來）
     replayUntil: 0,
+    presence: null,     // v0.4.0：手的狀態（presence 事件、/api/state 的 presence；P1 送、P4 畫）
+    system: null,       // v0.4.0：工作階段、全螢幕（system 事件；P3）
   };
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -819,6 +828,9 @@ window.GTNum = function (v) {
     S.locked = !!st.locked;
     if (st.panel && st.panel !== currentPanel()) { panelSent = st.panel; syncPanel(); }
     if (nav) nav.applyState(st);
+    if (st.presence) S.presence = st.presence;
+    if (st.system) S.system = st.system;
+    callParts('applyState', st);
     if (window.GTMedia) window.GTMedia.start(core); // 媒體球的「正在播放」：拿一次，之後跟著 media 事件
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
@@ -882,6 +894,17 @@ window.GTNum = function (v) {
         pushFeed('info', 'spark', '設定已重新載入');
         break;
       case 'packs': applyConfig(ev.config); break; // 擴充組的程式開了／關了：球的說明、「開它」標亮（不是設定改了）
+      // v0.4.0：手的狀態（P1）、工作階段（P3）——狀態球、那條光、橫幅（nav.js、layout，P4）都從這裡拿
+      case 'presence':
+        S.presence = ev;
+        if (nav) nav.onEvent(ev);
+        if (layout && layout.onEvent) layout.onEvent(ev);
+        break;
+      case 'system':
+        S.system = ev;
+        if (nav) nav.onEvent(ev);
+        if (layout && layout.onEvent) layout.onEvent(ev);
+        break;
       case 'config_error': {
         const ul = $('#banner-list');
         ul.textContent = '';
@@ -891,6 +914,7 @@ window.GTNum = function (v) {
       }
       default: break;
     }
+    callParts('onEvent', ev); // v0.4.0 的每一包：每一個事件都給（自己挑 type）
   }
 
   function setConn(ok) {
@@ -924,6 +948,7 @@ window.GTNum = function (v) {
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
     if (onModalKey(e)) return;
+    if (claimParts('onKey', e)) return; // v0.4.0 的每一包（精靈、導覽、小抄…開著的時候先拿鍵）
     // 抽屜疊在設定、練習場上面（在那裡試跑的指令）：Esc 先關它，不要退回上一頁
     if (e.key === 'Escape' && drawerOpen() && ((settings && settings.isOpen()) || (practice && practice.isOpen()))) {
       e.preventDefault();
@@ -967,6 +992,7 @@ window.GTNum = function (v) {
     if (practice) practice.frame(now);
     if (settings && settings.frame) settings.frame(now);
     if (nav) nav.frame(now);
+    callParts('frame', now);
     requestAnimationFrame(frame);
   }
 
@@ -991,6 +1017,30 @@ window.GTNum = function (v) {
   // 設定畫面存檔後：server 會推 config 事件（畫面重畫），這裡只是把新的狀態補上
   function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
 
+  // ---------------------------------------------------------------- v0.4.0 的每一包（parts；檔頭的說明）
+  const parts = [];
+  function startParts() {
+    (window.GTParts || []).forEach((p) => {
+      try {
+        const inst = p.make(core);
+        if (inst) parts.push(Object.assign({ name: p.name }, inst));
+      } catch (e) { console.error('part ' + p.name + ' failed to start', e); }
+    });
+  }
+  // 一包壞掉不能拖垮別包：記在主控台（端到端測試會抓到），照常往下
+  function callParts(hook, ...args) {
+    parts.forEach((p) => {
+      if (typeof p[hook] !== 'function') return;
+      try { p[hook](...args); } catch (e) { console.error('part ' + p.name + ' ' + hook, e); }
+    });
+  }
+  function claimParts(hook, ...args) {
+    return parts.some((p) => {
+      if (typeof p[hook] !== 'function') return false;
+      try { return p[hook](...args) === true; } catch (e) { console.error('part ' + p.name + ' ' + hook, e); return false; }
+    });
+  }
+
   const core = {
     num: window.GTNum,
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
@@ -999,6 +1049,8 @@ window.GTNum = function (v) {
     openSettings, settingsSaved, iconImg, token, openPanel, syncPanel,
     TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion,
     layout: () => layout,
+    parts: { call: callParts, claim: claimParts, list: () => parts.slice() },  // v0.4.0 的掛載點
+    layer: () => $('#parts-layer'),
   };
 
   // ---------------------------------------------------------------- 開始
@@ -1012,6 +1064,7 @@ window.GTNum = function (v) {
     $('#banner-close').addEventListener('click', () => { $('#banner').hidden = true; });
     document.addEventListener('keydown', onKey);
     if (window.GTNav) nav = window.GTNav(core);
+    startParts();
     api('/api/state').then((st) => {
       applyState(st);
       document.body.classList.remove('is-booting');

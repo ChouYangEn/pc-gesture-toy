@@ -23,7 +23,8 @@ from .base import PlatformError
 
 log = logging.getLogger(__name__)
 
-BUTTONS = ("left", "right")
+# v0.4.0（P0 的契約）：中鍵（S-B 的「更多」環）、側鍵 x1／x2（瀏覽器組的上一頁／下一頁，P6；送到游標底下的視窗）
+BUTTONS = ("left", "right", "middle", "x1", "x2")
 WHEEL_DELTA = 120  # 一格滾輪
 DOUBLE_CLICK = 0.5  # 系統的「連按兩下」時間（秒）：讀不到時用這個（Windows 的預設是 500 ms）
 
@@ -33,7 +34,14 @@ MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_MIDDLEDOWN = 0x0020
+MOUSEEVENTF_MIDDLEUP = 0x0040
+MOUSEEVENTF_XDOWN = 0x0080
+MOUSEEVENTF_XUP = 0x0100
 MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x1000
+XBUTTON1 = 0x0001  # 側鍵：上一頁
+XBUTTON2 = 0x0002  # 側鍵：下一頁
 MOUSEEVENTF_VIRTUALDESK = 0x4000
 MOUSEEVENTF_ABSOLUTE = 0x8000
 
@@ -44,8 +52,11 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
-DOWN_FLAG = {"left": MOUSEEVENTF_LEFTDOWN, "right": MOUSEEVENTF_RIGHTDOWN}
-UP_FLAG = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP}
+DOWN_FLAG = {"left": MOUSEEVENTF_LEFTDOWN, "right": MOUSEEVENTF_RIGHTDOWN, "middle": MOUSEEVENTF_MIDDLEDOWN,
+             "x1": MOUSEEVENTF_XDOWN, "x2": MOUSEEVENTF_XDOWN}
+UP_FLAG = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP, "middle": MOUSEEVENTF_MIDDLEUP,
+           "x1": MOUSEEVENTF_XUP, "x2": MOUSEEVENTF_XUP}
+X_DATA = {"x1": XBUTTON1, "x2": XBUTTON2}  # 側鍵是哪一顆寫在 mouseData
 
 
 class Mouse(ABC):
@@ -58,11 +69,15 @@ class Mouse(ABC):
 
     @abstractmethod
     def button(self, which: str, down: bool) -> None:
-        """``which``：left｜right。"""
+        """``which``：:data:`BUTTONS` 之一（left｜right｜middle｜x1｜x2）。"""
 
     @abstractmethod
     def scroll(self, notches: int) -> None:
         """滾輪：正的往上（離開你）、負的往下。"""
+
+    def hscroll(self, notches: int) -> None:
+        """水平滾輪：正的往右（v0.4.0，P2 的捲動）。還沒做的平台丟 ``NotImplementedError``。"""
+        raise NotImplementedError("這個平台還沒有水平捲動")
 
     def click(self, which: str = "left") -> None:
         self.button(which, True)
@@ -116,6 +131,9 @@ class DryRunMouse(Mouse):
 
     def scroll(self, notches: int) -> None:
         self._log("scroll", int(notches))
+
+    def hscroll(self, notches: int) -> None:
+        self._log("hscroll", int(notches))
 
     def position(self) -> tuple[float, float] | None:
         return self.pos
@@ -173,11 +191,15 @@ def move_event(u: float, v: float, primary: tuple[int, int], virtual: tuple[int,
 
 def button_event(which: str, down: bool):
     _check_button(which)
-    return (0, 0, 0, (DOWN_FLAG if down else UP_FLAG)[which])
+    return (0, 0, X_DATA.get(which, 0), (DOWN_FLAG if down else UP_FLAG)[which])
 
 
 def wheel_event(notches: int):
     return (0, 0, int(notches) * WHEEL_DELTA, MOUSEEVENTF_WHEEL)
+
+
+def hwheel_event(notches: int):
+    return (0, 0, int(notches) * WHEEL_DELTA, MOUSEEVENTF_HWHEEL)
 
 
 class WindowsMouse(Mouse):
@@ -231,6 +253,10 @@ class WindowsMouse(Mouse):
     def scroll(self, notches: int) -> None:
         if notches:
             self._send([wheel_event(notches)])
+
+    def hscroll(self, notches: int) -> None:
+        if notches:
+            self._send([hwheel_event(notches)])
 
 
 def for_platform(platform) -> Mouse:

@@ -256,6 +256,7 @@ begin
   RemoveTree(D + '\icons');
   RemoveTree(D + '\gestures');
   RemoveTree(D + '\packs');
+  RemoveTree(D + '\files');
   RemoveDir(D);
 end;
 
@@ -267,6 +268,12 @@ begin
   RemoveTree(D + '\browser-profile');
   RemoveTree(D + '\models');
   RemoveTree(D + '\run');
+  DeleteFile(D + '\usage.json');
+  DeleteFile(D + '\usage.json.tmp');
+  DeleteFile(D + '\history.jsonl');
+  DeleteFile(D + '\history.jsonl.tmp');
+  DeleteFile(D + '\onboarding.json');
+  DeleteFile(D + '\onboarding.json.tmp');
   RemoveDir(D);
 end;
 

@@ -20,9 +20,13 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .controls import HOTKEY_TARGETS, HotkeysConfig
 from .gestures import registry
 from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
 from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
+from .gestures.presence import DISENGAGE, MAIN_HANDS, PresenceConfig
+from .history import HISTORY_MODES, HISTORY_SIZES, LOCK_SCOPES, LockConfig, PrivacyConfig
+from .kits import AFTER_RUN, ITEM_FIELDS, KIT_FIELDS, KIT_ID_RE, KIT_OPTIONS, KitSettings, KitsConfig
 from .lab.air_mouse import MAPPINGS, AirMouseConfig
 from .media.common import KEY_OPS as MEDIA_KEY_OPS
 from .media.common import SEEK_LIMITS, SPEED_LIMITS, TARGET_RE, MediaConfig
@@ -56,14 +60,19 @@ LAYOUTS = ("orbs", "grid")                       # orbs＝右邊一排球；grid
 SHELLS = ("auto", "webview", "browser")          # 畫面住在哪種視窗（→ gesture_toy/shell）
 DOCKS = ("edge", "tray", "minimize")             # 收起時：縮成右邊一條｜藏到系統匣｜縮到工作列
 START_VIEWS = ("status", "rail")                 # 啟動時：狀態那一疊打開（鏡頭狀態、手勢）｜只有一排球
-TOP_LEVEL = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse", "launcher", "actions", "media")
+TOP_LEVEL = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse", "launcher", "actions", "media",
+             # v0.4.0（P0 先放空殼：讀得進來、檢查形狀、只有預設值；有沒有作用看負責的那一包，docs/plans/v040-contract.md）
+             "presence", "kits", "hotkeys", "privacy", "lock", "quick")
+OPEN_AT = ("smart", "last", "top", "status")     # [launcher] open_at：叫出來時焦點在哪（6.3 C，P4）
+QUICK_SLOTS = ("up", "left", "right", "up_left", "up_right", "down_left", "down_right")  # [quick]：down 固定是收起／取消
 
-COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
+COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint",
+                 "after_run", "no_history", "locked")  # v0.4.0：執行之後（P5）、不進紀錄（P11）、鎖（0.5，只留位置）
 TYPE_FIELDS = {
     "hotkey": ("keys", "hide_first"),
     "command": ("argv", "cwd", "mode", "timeout", "encoding"),
     "url": ("url", "browser", "profile", "private"),
-    "open": ("path",),
+    "open": ("path", "source"),  # source：從哪裡複製進「我的東西」的（v0.4.0，P9）
     "menu": ("items",),
 }
 
@@ -99,6 +108,11 @@ class Action:
     path: str = ""
     items: tuple[str, ...] = ()
     op: str = ""  # 只有內建的 ui.*、media.* 用（type = "ui"｜"media"）
+    # v0.4.0（P0 讀進來；作用由負責的那一包接上）
+    after_run: str = "auto"   # auto｜collapse｜stay｜hide：執行成功之後啟動器做什麼（P5；3.2）
+    no_history: bool = False  # 不進最近、紀錄、使用次數、log（P11；8.1）
+    locked: bool = False      # 密碼鎖（0.5；0.4.0 讀得進來、沒有作用）
+    source: str = ""          # type = "open"：從哪裡複製進「我的東西」的（P9；7.3）
 
     @property
     def builtin(self) -> bool:
@@ -138,6 +152,10 @@ class Action:
         if self.type == "url" and self.browser != "default":
             d["browser"] = {"name": self.browser, "profile": self.profile, "private": self.private,
                             "text": browsermod.describe(self.browser, self.profile, self.private)}
+        if self.after_run != "auto":
+            d["after_run"] = self.after_run
+        if self.no_history:
+            d["no_history"] = True
         return d
 
 
@@ -172,7 +190,8 @@ MEDIA_ACTIONS: dict[str, Action] = {
     for op, label, icon, hint in _MEDIA
 }
 BUILTIN_ACTIONS.update(MEDIA_ACTIONS)
-RESERVED_PREFIXES = ("ui.", "media.")  # 內建動作的 id；自己的動作不能用
+# 內建動作的 id；自己的動作不能用。v0.4.0 先保留：kit.（內建工具組，P5）、sound.（音量、麥克風，P7）、mouse.（側鍵，P6）
+RESERVED_PREFIXES = ("ui.", "media.", "kit.", "sound.", "mouse.")
 
 
 @dataclass(frozen=True)
@@ -204,6 +223,27 @@ class CameraSettings:
     model_path: str = ""
     min_detection_confidence: float = 0.6
     min_tracking_confidence: float = 0.5
+    # v0.4.0（P13；P0 讀進來、還沒有作用）
+    num_hands: int = 2   # 1｜2：最多看幾隻手（一隻手比較省、雙手手勢就不會有）
+    retry: bool = True   # 開不到（被別的程式用著、睡眠回來）每 30 秒安靜地再試（4.5）
+
+
+@dataclass(frozen=True)
+class LauncherOptions:
+    """``[launcher]`` 除了 ``items`` 以外的（v0.4.0；P0 讀進來、還沒有作用）。"""
+
+    open_at: str = "smart"        # smart｜last｜top｜status：叫出來時焦點在哪（6.3 C，P4）
+    idle_collapse: float = 5.0    # 用手勢叫出、幾秒沒互動就收回；0＝不收（6.3，P4）
+    after_run: str = "auto"       # 全部動作「執行之後」的預設（3.2，P5）；每個動作可以自己寫
+    frequent: bool = True         # 「常用」那顆球（1.11）
+
+
+@dataclass(frozen=True)
+class QuickConfig:
+    """``[quick]``：快選環（6.3 B，Should，預設關；P0 讀進來、還沒有作用）。格子 → 動作 id；down 固定是收起／取消。"""
+
+    enabled: bool = False
+    slots: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -225,6 +265,14 @@ class Config:
     navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、快速捏一下進入（gestures/navigator.py）
     air_mouse: AirMouseConfig = AirMouseConfig()     # [air_mouse]：實驗室的空中滑鼠（lab/air_mouse.py），預設關
     media: MediaConfig = MediaConfig()               # [media]：媒體控制（gesture_toy/media）
+    # v0.4.0（P0 先放；誰負責、什麼時候有作用：docs/plans/v040-contract.md「設定」）
+    launcher_opts: LauncherOptions = LauncherOptions()  # [launcher] open_at、idle_collapse、after_run、frequent
+    presence: PresenceConfig = PresenceConfig()          # [presence]（P1）
+    kits: KitsConfig = KitsConfig()                      # [kits]（P5）
+    hotkeys: HotkeysConfig = HotkeysConfig()             # [hotkeys]（P10）
+    privacy: PrivacyConfig = PrivacyConfig()             # [privacy]（P11）
+    lock: LockConfig = LockConfig()                      # [lock]（0.5；只留位置）
+    quick: QuickConfig = QuickConfig()                   # [quick]（快選環，Should）
 
     def bound_gestures(self) -> set[str]:
         """有綁動作的手勢（正式名稱、不含手）：手勢庫只評估這些。"""
@@ -296,6 +344,15 @@ class Config:
                           "hotkey": [keymod.display(k) for k in self.air_mouse.hotkey]},
             "media": self.media.public(),
             "source": self.source.name if self.source else "",
+            # v0.4.0（P0）：網頁要的那幾個；欄位由負責的那一包加
+            "launcher_opts": {"open_at": self.launcher_opts.open_at, "idle_collapse": self.launcher_opts.idle_collapse,
+                              "after_run": self.launcher_opts.after_run, "frequent": self.launcher_opts.frequent},
+            "presence": {"main_hand": self.presence.main_hand, "disengage": self.presence.disengage,
+                         "keep_open": self.presence.keep_open, "edge_warning": self.presence.edge_warning},
+            "kits": {"enabled": list(self.kits.enabled)},
+            "hotkeys": {aid: [keymod.display(k) for k in keys] for aid, keys in self.hotkeys.keys.items()},
+            "privacy": {"history": self.privacy.history, "show_recent": self.privacy.show_recent},
+            "quick": {"enabled": self.quick.enabled, "slots": dict(self.quick.slots)},
         }
 
 
@@ -455,6 +512,8 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
         model_path=_get(tbl, "model_path", str, "", w, p),
         min_detection_confidence=_get(tbl, "min_detection_confidence", float, 0.6, w, p, lo=0.0, hi=1.0),
         min_tracking_confidence=_get(tbl, "min_tracking_confidence", float, 0.5, w, p, lo=0.0, hi=1.0),
+        num_hands=_get(tbl, "num_hands", int, 2, w, p, lo=1, hi=2),
+        retry=_get(tbl, "retry", bool, True, w, p),
     )
 
 
@@ -568,6 +627,166 @@ def _media(tbl: dict, p: _P) -> MediaConfig:
     )
 
 
+# ---------------------------------------------------------------- v0.4.0 的空殼（P0）
+# 每一節一個函式、各包只改自己的那一個（docs/plans/v040-contract.md「設定」）：P1 _presence、P5 _kits、P10 _hotkeys、
+# P11 _privacy／_lock、P4 _launcher_opts、Should 的快選環 _quick。名字與預設＝契約；加欄位就加在自己的函式與 dataclass 裡。
+
+
+def _launcher_opts(tbl: dict, p: _P) -> LauncherOptions:
+    w = "[launcher]"
+    d = LauncherOptions()
+    return LauncherOptions(
+        open_at=_get(tbl, "open_at", str, d.open_at, w, p, choices=OPEN_AT),
+        idle_collapse=_get(tbl, "idle_collapse", float, d.idle_collapse, w, p, lo=0.0, hi=60.0),
+        after_run=_get(tbl, "after_run", str, d.after_run, w, p, choices=AFTER_RUN),
+        frequent=_get(tbl, "frequent", bool, d.frequent, w, p),
+    )
+
+
+def _unit_floats(tbl: dict, key: str, n: int, where: str, p: _P) -> tuple[float, ...] | None:
+    """畫面上的位置（0～1）：``n`` 個數字的 list；沒寫＝None（還沒校正）。"""
+    if key not in tbl:
+        return None
+    v = tbl[key]
+    if (not isinstance(v, list) or len(v) != n
+            or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1 for x in v)):
+        p.add(f"{where}.{key}", f"要是 {n} 個 0～1 的數字，現在是 {v!r}")
+        return None
+    return tuple(float(x) for x in v)
+
+
+def _presence(tbl: dict, p: _P) -> PresenceConfig:
+    """[presence]（P1）：手離開、回來；手在忙。"""
+    w = "[presence]"
+    d = PresenceConfig()
+    _unknown(tbl, [f.name for f in fields(PresenceConfig)], w, p)
+    zone = _unit_floats(tbl, "face_zone", 4, w, p)
+    if zone and not (zone[0] < zone[2] and zone[1] < zone[3]):
+        p.add(f"{w}.face_zone", f"要是 [左, 上, 右, 下]（左 < 右、上 < 下），現在是 {list(zone)}")
+        zone = None
+    line = _get(tbl, "keyboard_line", float, None, w, p, lo=0.0, hi=1.0) if "keyboard_line" in tbl else None
+    return PresenceConfig(
+        main_hand=_get(tbl, "main_hand", str, d.main_hand, w, p, choices=MAIN_HANDS),
+        disengage=_get(tbl, "disengage", str, d.disengage, w, p, choices=DISENGAGE),
+        keep_open=_get(tbl, "keep_open", float, d.keep_open, w, p, lo=0.0, hi=600.0),
+        edge_warning=_get(tbl, "edge_warning", bool, d.edge_warning, w, p),
+        face_guard=_get(tbl, "face_guard", bool, d.face_guard, w, p),
+        face_zone=zone,
+        keyboard_line=line,
+        ignore_far_hands=_get(tbl, "ignore_far_hands", bool, d.ignore_far_hands, w, p),
+        pause_in_games=_get(tbl, "pause_in_games", bool, d.pause_in_games, w, p),
+    )
+
+
+def _kits(tbl: dict, p: _P) -> KitsConfig:
+    """[kits]（P5）：開了哪幾組、每一組改了什麼。只檢查形狀：**指到不存在的組、不存在的項目不是錯誤**
+    （升級時內建的檔少一項、改名，設定檔照樣讀得進來；1.2）——那一層是 P5 的。"""
+    w = "[kits]"
+    enabled = _str_list(tbl, "enabled", w, p)
+    for kid in enabled:
+        if not KIT_ID_RE.match(kid):
+            p.add(f"{w}.enabled", f"組名要是小寫英數字、- 和 _（config/kits/<組>.toml 的檔名），現在是 {kid!r}")
+    if len(set(enabled)) != len(enabled):
+        p.add(f"{w}.enabled", "同一組寫了兩次")
+    kits: dict[str, KitSettings] = {}
+    items: dict[str, dict[str, Any]] = {}
+    for key, v in tbl.items():
+        if key == "enabled":
+            continue
+        if not isinstance(v, dict):
+            p.add(w, f"不認得的欄位 {key!r}（[kits] 只有 enabled、[kits.<組>]、[kits.item.\"<id>\"]）")
+            continue
+        if key == "item":
+            for aid, over in v.items():
+                where = f"{w}.item.{aid!r}"
+                if not isinstance(over, dict):
+                    p.add(where, "要是一個表格，例如 { label = \"下一首歌\" }")
+                    continue
+                _unknown(over, ITEM_FIELDS, where, p)
+                out: dict[str, Any] = {}
+                for f in ITEM_FIELDS:
+                    if f in over:
+                        kind = bool if f == "confirm" else str
+                        out[f] = _get(over, f, kind, None, where, p,
+                                      choices=AFTER_RUN if f == "after_run" else None)
+                if "color" in out and out["color"] and not COLOR_RE.match(out["color"]):
+                    p.add(f"{where}.color", f"要是 #rgb 或 #rrggbb，現在是 {out['color']!r}")
+                items[aid] = {k: x for k, x in out.items() if x is not None}
+            continue
+        where = f"{w}.{key}"
+        if not KIT_ID_RE.match(key):
+            p.add(where, "組名要是小寫英數字、- 和 _")
+            continue
+        options = KIT_OPTIONS.get(key, {})
+        _unknown(v, KIT_FIELDS + tuple(options), where, p)
+        kits[key] = KitSettings(
+            hide=_str_list(v, "hide", where, p), extra=_str_list(v, "extra", where, p),
+            order=_str_list(v, "order", where, p),
+            options={k: _get(v, k, kind, None, where, p) for k, kind in options.items() if k in v},
+        )
+    return KitsConfig(enabled=enabled, kits=kits, items=items)
+
+
+def _hotkeys(tbl: dict, all_actions: dict, p: _P) -> HotkeysConfig:
+    """[hotkeys]（P10）：動作 id → 全域快捷鍵。這裡只檢查形狀、按鍵名、id；舊的兩個鍵怎麼併、重複怎麼報是 P10 的。"""
+    w = "[hotkeys]"
+    out: dict[str, tuple[str, ...]] = {}
+    for aid, raw in flatten_bindings(tbl).items():
+        where = f"{w}.{aid!r}"
+        if aid not in all_actions and aid not in HOTKEY_TARGETS:
+            p.add(where, f"沒有 id 是 {aid!r} 的動作")
+            continue
+        if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+            p.add(where, f"要是按鍵的 list（例如 [\"ctrl\", \"alt\", \"space\"]；空的＝不設），現在是 {raw!r}")
+            continue
+        out[aid] = _keys(tuple(raw), where, p, allow_empty=True)
+    return HotkeysConfig(keys=out)
+
+
+def _privacy(tbl: dict, p: _P) -> PrivacyConfig:
+    """[privacy]（P11）。"""
+    w = "[privacy]"
+    d = PrivacyConfig()
+    _unknown(tbl, [f.name for f in fields(PrivacyConfig)], w, p)
+    return PrivacyConfig(
+        history=_get(tbl, "history", str, d.history, w, p, choices=HISTORY_MODES),
+        history_size=_get(tbl, "history_size", int, d.history_size, w, p, choices=HISTORY_SIZES),
+        show_recent=_get(tbl, "show_recent", bool, d.show_recent, w, p),
+        log_actions=_get(tbl, "log_actions", bool, d.log_actions, w, p),
+        usage=_get(tbl, "usage", bool, d.usage, w, p),
+    )
+
+
+def _lock(tbl: dict, p: _P) -> LockConfig:
+    """[lock]（0.5 才有作用；0.4.0 只留位置）。"""
+    w = "[lock]"
+    d = LockConfig()
+    _unknown(tbl, [f.name for f in fields(LockConfig)], w, p)
+    scope = _str_list(tbl, "scope", w, p, d.scope)
+    for s in scope:
+        if s not in LOCK_SCOPES:
+            p.add(f"{w}.scope", f"只能是 {' | '.join(LOCK_SCOPES)}，現在是 {s!r}")
+            scope = d.scope
+            break
+    return LockConfig(auto_lock=_get(tbl, "auto_lock", float, d.auto_lock, w, p, lo=0.0, hi=240.0), scope=scope)
+
+
+def _quick(tbl: dict, all_actions: dict, p: _P) -> QuickConfig:
+    """[quick]（快選環，Should）：格子 → 動作 id。有後果的動作不能放進來是做快選環那一包加的檢查。"""
+    w = "[quick]"
+    _unknown(tbl, ("enabled", "down") + QUICK_SLOTS, w, p)
+    slots: dict[str, str] = {}
+    for slot in QUICK_SLOTS:
+        aid = _get(tbl, slot, str, "", w, p)
+        if aid and aid not in all_actions:
+            p.add(f"{w}.{slot}", f"沒有 id 是 {aid!r} 的動作")
+        elif aid:
+            slots[slot] = aid
+    if "down" in tbl:
+        p.add(f"{w}.down", "down 固定是「收起／取消」，不能放動作")
+    return QuickConfig(enabled=_get(tbl, "enabled", bool, False, w, p), slots=slots)
+
+
 GESTURE_SUBTABLES = ("bindings", "params")  # [gestures] 底下的兩張表：綁定、逐個手勢的參數
 
 
@@ -599,7 +818,7 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         return None
     where = f"[[actions]] id={aid!r}"
     if aid.startswith(RESERVED_PREFIXES):
-        p.add(where, "ui.、media. 開頭是保留給內建動作的（ui.show、media.play_pause…）")
+        p.add(where, "、".join(RESERVED_PREFIXES) + " 開頭是保留給內建動作的（ui.show、media.play_pause、內建工具組的 kit.…）")
         return None
     atype = tbl.get("type")
     if atype not in USER_TYPES:
@@ -630,6 +849,10 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         id=aid, type=atype, label=label, icon=icon, color=color,
         category=_get(tbl, "category", str, "", where, p),
         hint=_get(tbl, "hint", str, "", where, p),
+        # v0.4.0（P0 讀進來）：執行之後、不進紀錄、鎖（0.5）
+        after_run=_get(tbl, "after_run", str, "auto", where, p, choices=AFTER_RUN),
+        no_history=_get(tbl, "no_history", bool, False, where, p),
+        locked=_get(tbl, "locked", bool, False, where, p),
     )
 
     if atype == "hotkey":
@@ -688,7 +911,11 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
             p.add(f"{where}.path", "必填（檔案、資料夾或程式的路徑）")
         elif len(path) > MAX_TEXT:
             p.add(f"{where}.path", f"太長（最多 {MAX_TEXT} 字）")
-        return Action(**common, path=path)
+        source = _get(tbl, "source", str, "", where, p)
+        if len(source) > MAX_TEXT:
+            p.add(f"{where}.source", f"太長（最多 {MAX_TEXT} 字）")
+            source = ""
+        return Action(**common, path=path, source=source)
     # menu：可以是空的（剛新增的球、還沒放東西），畫面上會寫「還沒有項目」
     items = _str_list(tbl, "items", where, p)
     if len(items) > MAX_ITEMS:
@@ -755,7 +982,8 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
         p.add("[gesture_box].menu", f"要是一個選單（type = \"menu\"）的 id，現在是 {box.menu!r}")
 
     launcher_tbl = section("launcher")
-    _unknown(launcher_tbl, ("items",), "[launcher]", p)
+    _unknown(launcher_tbl, ("items",) + tuple(f.name for f in fields(LauncherOptions)), "[launcher]", p)
+    launcher_opts = _launcher_opts(launcher_tbl, p)
     if "items" in launcher_tbl:
         launcher = _str_list(launcher_tbl, "items", "[launcher]", p)
         for item in launcher:
@@ -765,11 +993,21 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
         in_menus = {i for a in actions.values() if a.type == "menu" for i in a.items}
         launcher = tuple(aid for aid in actions if aid not in in_menus)
 
+    # v0.4.0 的空殼（P0）
+    presence = _presence(section("presence"), p)
+    kits = _kits(section("kits"), p)
+    hotkeys = _hotkeys(section("hotkeys"), all_actions, p)
+    privacy = _privacy(section("privacy"), p)
+    lock = _lock(section("lock"), p)
+    quick = _quick(section("quick"), all_actions, p)
+
     if p:
         raise ConfigError(list(p), source)
     return Config(app=app, camera=camera, detector=detector, bindings=bindings,
                   actions=all_actions, launcher=launcher, source=source, gesture_box=box,
-                  gesture_params=gesture_params, navigation=navigation, air_mouse=air_mouse, media=media)
+                  gesture_params=gesture_params, navigation=navigation, air_mouse=air_mouse, media=media,
+                  launcher_opts=launcher_opts, presence=presence, kits=kits, hotkeys=hotkeys, privacy=privacy,
+                  lock=lock, quick=quick)
 
 
 def _bindings(raw: Any, all_actions: dict[str, Action], p: _P) -> dict[str, str]:

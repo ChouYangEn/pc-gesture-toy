@@ -46,6 +46,9 @@ class ActionResult:
     exit_code: int | None = None
     ui: dict[str, Any] | None = None
     dry_run: bool = False
+    # v0.4.0（P0 的契約）：**沒送出**——不是錯誤，是故意不送（最前面不是瀏覽器、系統管理員的視窗、播放器不支援…；3.6）。
+    # 一定跟 ok=False 一起；message 說為什麼。網頁畫成黃色（data-state="skipped"），啟動器不收、空中滑鼠不接手。
+    skipped: bool = False
 
     def public(self) -> dict[str, Any]:
         return asdict(self)

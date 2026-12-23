@@ -19,6 +19,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   帶版本（rev）、先備份、原子寫入；「存檔並試跑」＝存檔＋用 id 跑。驗證器的規則（argv 是 list、擋 shell 字串、網址 scheme、
   帳號名稱、圖示名稱、長度上限）只寫在 `config.py`，讀與寫共用。
   加端點要同時更新 `tests/test_server.py::test_there_is_no_arbitrary_command_endpoint` 的白名單，並在 security.md 寫一行。
+  v0.4.0 各包的端點只在自己的 `/api/<前綴>/`（`hooks.EXTENSIONS` 給的前綴），白名單是那一包的 `ROUTES`（每一條寫為什麼安全）＋
+  security.md 自己那一節（`tests/test_contract.py` 比對真的掛上去的）。
 - **檔案路徑從請求來的只有兩種，都要白名單**：自己的圖示（`icons.NAME_RE`＋一定在 `icons/` 裡）、備份（`settings.BACKUP_RE`＋只在 `backups/`）。
   選檔視窗（`/api/settings/browse`）只回傳人選的路徑，不讀、不開。
 - **指令一律 argv list、`shell=False`**，不准把指令 join 成字串給 shell，不准 `os.system`／`os.popen`
@@ -63,6 +65,12 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
 - **原生視窗（`shell/`）**：GUI 迴圈佔主執行緒，server 與鏡頭在背景執行緒（macOS 也要這樣）。展開／收起的規則只在
   `shell/edge.py`（純 Python），視窗擺在哪只用平台層的實體像素。沒有 pywebview／WebView2 一定要能退回瀏覽器視窗。
+
+- **v0.4.0 的每一包從自己的檔接進來**（契約：[docs/plans/v040-contract.md](docs/plans/v040-contract.md)，`tests/test_contract.py` 釘住）：
+  runtime／server 的掛載點只在 `hooks.py`（`hooks.EXTENSIONS` 一包一個模組、`Extension` 的方法、`SETTINGS_OPS`），
+  網頁的只在 `app.js` 的 `window.GTParts`（`settings.js` 的 `homeTop`／`menuTop`／`editExtra`、`orbs.js` 的 `stackHead`／`stackFoot`、
+  `#parts-layer`）；事件名只用 `events.EVENTS`；`ActionResult.skipped`＝沒送出（不是錯誤）。共用的 `runtime.py`、`server.py`、`app.js`、
+  `settings.js`、`index.html` 各包不直接改；誰擁有哪個檔看契約第 8 節。
 
 ## 慣例
 
@@ -126,24 +134,28 @@ gesture_toy/
   actions.py    動作分派（只認 id）
   runtime.py    設定＋平台＋鏡頭＋偵測器＋事件＋外殼
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
-  events.py     執行緒 → asyncio → SSE
+  events.py     執行緒 → asyncio → SSE；EVENTS＝事件名的唯一一張表
+  hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS
+  （v0.4.0 各包的模組，P0 先放空殼）system.py（P3：鎖定、全螢幕、系統管理員）、kits.py（P5：內建工具組、after_run）、
+                controls.py（P10：[hotkeys]）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）
   perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
                 media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）、
-                uia（UI Automation：按 YouTube 自己的「略過」）
+                uia（UI Automation：按 YouTube 自己的「略過」）、overlay（游標旁的光圈，P3）、audio（音量、麥克風，P7）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
-                navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、camera（選配）、
+                navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、presence（手的狀態，P1）、camera（選配）、
                 capture（鏡頭執行緒只讀、推論執行緒只拿最新的一格、沒手時省一點；純 Python）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
-  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
+  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）、calibrate（校正與教學，P12）
   media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
                 skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、
                 runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）＋
-                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg
+                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg；
+                v0.4.0 各包（window.GTParts，P0 先放空殼）：kits、controls、wizard、myfiles、onboarding、log、help、calibrate（.js／.css）
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）
 tests/                        pytest
