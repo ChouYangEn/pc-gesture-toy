@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import math
+
 from gesture_toy.gestures.detector import DetectorConfig, GestureDetector
 from gesture_toy.gestures.hands import HandTracker, assign
 from gesture_toy.gestures.landmarks import HandFrame, handedness_label
@@ -226,6 +228,53 @@ def test_switching_hands_at_another_place_is_not_a_flip():
         tr.update(i / 30.0, [hand(0.7, 0.5, 0.15, handedness=R)])
     tr.update(10 / 30.0, [hand(0.3, 0.5, 0.15, handedness=L)])
     assert list(tr.last) == [L] and tr.flips(R, 1.0) == 0
+
+
+def test_a_fast_moving_hand_keeps_its_name_whatever_mediapipe_says():
+    """上下快速來回（最快每秒約 2 個畫面高度）、MediaPipe 每隔一格說反：一直是右手。
+    說反的只在手快的時候（動態模糊；轉向那一下手停住、看得清楚）：不算「說反」——presence 不會因此說「看不清楚」擋掉。"""
+    for fps in (30.0, 8.0):
+        for fast_only in (False, True):
+            tr = HandTracker()
+            n = int(3 * fps)
+            y0 = None
+            for i in range(n):
+                t = i / fps
+                y = 0.5 + 0.25 * math.sin(t * 2 * math.pi * 1.2)
+                fast = y0 is not None and abs(y - y0) * fps / 0.15 > 3.0  # 跟上一格比：每秒 3 個手掌以上
+                y0 = y
+                flip = i % 2 and (fast or not fast_only)
+                tr.update(t, [hand(0.5, y, 0.15, handedness=L if flip else R)])
+                assert list(tr.last) == [R], (fps, i)
+            if fast_only:
+                assert tr.flips(R, n / fps, window=10.0) == 0, fps
+
+
+def test_two_hands_keep_their_names_when_mediapipe_swaps_both():
+    tr = HandTracker()
+    for i in range(10):
+        tr.update(i / 30.0, [hand(0.3, 0.5, 0.15, handedness=L), hand(0.7, 0.5, 0.15, handedness=R)])
+    for i in range(10, 14):  # 兩隻都說反、順序也換了
+        tr.update(i / 30.0, [hand(0.7, 0.5, 0.15, handedness=L), hand(0.3, 0.5, 0.15, handedness=R)])
+        assert tr.last[L].palm_center[0] < tr.last[R].palm_center[0]
+
+
+def test_the_other_hand_after_a_dropout_does_not_inherit_the_name():
+    """右手停著、放下（斷了 0.1 秒），左手在旁邊舉起來：左手（不是接走右手的名字；空中滑鼠的擁有權靠它）。
+    同一隻右手斷了一下、回到原地，MediaPipe 這一格說成左手：還是右手。"""
+    tr = HandTracker()
+    for i in range(10):
+        tr.update(i / 30.0, [hand(0.6, 0.5, 0.15, handedness=R)])
+    for i in range(10, 13):
+        tr.update(i / 30.0, [])
+    tr.update(13 / 30.0, [hand(0.4, 0.5, 0.15, handedness=L)])
+    assert list(tr.last) == [L]
+    tr = HandTracker()
+    for i in range(10):
+        tr.update(i / 30.0, [hand(0.6, 0.5, 0.15, handedness=R)])
+    tr.update(10 / 30.0, [])
+    tr.update(11 / 30.0, [hand(0.61, 0.5, 0.15, handedness=L)])
+    assert list(tr.last) == [R]
 
 
 def test_veto_makes_the_release_not_a_snap():

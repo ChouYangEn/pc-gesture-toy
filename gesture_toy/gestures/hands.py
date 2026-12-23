@@ -15,9 +15,13 @@
 - **指標**：食指尖（平滑過）。手指開始往拇指靠（比 ``pinch_off`` 近）時指標先定住，捏的那一下才不會把指標拖走。
 - **雙手張開停住**（``both_palms``）：兩隻手都張開、都停住 ``both_hold`` 秒＝一次；兩隻手要先放下（不是張開）
   才會有下一次。觸發後兩隻手的偵測器都重來，不會接著變成滑動。
-- **左右手說反**（P1）：畫面裡只有一隻手、在同一個位置、上一格才看到，MediaPipe 卻換了左右＝說反了（側面、動態模糊）：
-  先照上一格的名字，新的名字連續 ``FLIP_ACCEPT`` 秒才換過去（真的換手不會在同一個位置）。每一次說反都記下來
-  （:meth:`HandTracker.flips`；``presence`` 拿它判「手看不清楚」）。
+- **同一隻手一直是同一隻**（:class:`Identity`，2026-12-23 擁有者：「同一隻手上下拉，它一直換來換去，卡好幾秒」）：
+  MediaPipe 的左右手是**每一格各自猜的**，手一動（動態模糊、側面、捏起來）就常常說反。以前只有「一隻手、幾乎沒動」
+  才不信它，滑動中一說反，那隻手的武裝、捏、手勢庫的狀態就整個換到另一隻手、從頭來，presence 還說「看不清楚」擋掉。
+  現在**看位置接續**：上一格看到的手，這一格在它跑得到的地方（照速度預測，最快 :data:`MAX_HAND_SPEED`）＝同一隻，
+  名字不變。MediaPipe 說反只在手慢下來（< :data:`FLIP_SLOW` 個手掌／秒）、連續 :data:`FLIP_ACCEPT` 秒才改名（一開始猜錯
+  時更正）；手在動的時候說反不算（不記、不改）。跑不到的地方冒出來的＝另一隻手，照 MediaPipe 的名字。
+  手慢的時候說反才記下來（:meth:`HandTracker.flips`；``presence`` 拿它判「手看不清楚」）。
 - **這一次捏不算**（P1，:meth:`HandTracker.veto`）：presence 說這隻手還沒穩、在忙、握拳、在鍵盤帶…，那一次捏放開時
   ``pinch_end`` 的 ``settled`` 寫 0、帶 ``veto``：手勢盒就不會把它當成「快速捏一下」執行。
 """
@@ -26,18 +30,25 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from .detector import DetectorConfig, Event, GestureDetector
 from .landmarks import HandFrame
 from .strokes import ema_weight
 
 HANDS = ("left", "right")
-FLIP_NEAR = 0.6     # 換了左右的手離上一格那隻手幾個手掌以內＝同一隻手（說反了）
+OTHER = {"left": "right", "right": "left"}
 LOOSEN = 0.15       # 快捏快放：捏住之後拇指尖到食指尖比最近的時候又張開這麼多（手掌的倍數）＝放開了
 LOOSEN_FLOOR = 0.05  # 而且至少比 pinch_on 遠這麼多（在門檻上抖不算）
 LOOSEN_WITHIN = 0.6  # 只看捏住這麼短之內的（快捏快放；捏住拖曳、選到一半照原本的 pinch_off，提早放開很貴）
-FLIP_ACCEPT = 0.3   # 新的名字連續這麼久才換過去（不是閃一下）
+# 同一隻手（:class:`Identity`）
+SAME_HAND_SLACK = 0.6   # 離預測的位置幾個手掌以內一定算同一隻（點的雜訊、手掌大小在變）
+MAX_HAND_SPEED = 4.0    # 手最快每秒跑幾個畫面高度（快的滑動約 1～2.5）；比這快才跑得到的地方＝另一隻手
+GAP_SPEED = 1.0         # 斷了幾格又出現、MediaPipe 還說是另一隻：在動的手要在照速度預測的地方附近（每秒這麼多誤差）、
+                        # 停著的手要在原地（SAME_HAND_SLACK）才算同一隻
+FLIP_SLOW = 2.0         # 手比這慢（手掌／秒）MediaPipe 的左右手才算數；滑動約 5～10
+FLIP_ACCEPT = 0.5       # 手慢、MediaPipe 連續說反這麼久才改名（一開始猜錯時更正；閃一下不算）
+VEL_SMOOTH = 0.5        # 速度的平滑（30 fps 時新的一格佔一半；照時間算，strokes.ema_weight）
 
 
 def assign(hands: list[HandFrame], mirror: bool = True) -> dict[str, HandFrame]:
@@ -57,6 +68,140 @@ def assign(hands: list[HandFrame], mirror: bool = True) -> dict[str, HandFrame]:
 
 
 @dataclass
+class _Seen:
+    """一隻手上一次在哪裡（:class:`Identity`）。位置、速度的單位是畫面高度（跟 ``HandFrame.palm_center`` 一樣）。"""
+
+    t: float
+    pos: tuple[float, float]
+    palm: float
+    vel: tuple[float, float] = (0.0, 0.0)  # 每秒（平滑過）
+    now: float = 0.0                       # 這一格的速度（每秒幾個手掌，沒平滑）
+    contra: float | None = None            # 手慢、MediaPipe 從這時候開始一直說它是另一隻
+
+    def speed(self) -> float:
+        """每秒幾個手掌：平滑過的與這一格的取大的（平滑的會慢一拍，轉向之後第一格就已經在快了）。"""
+        return max(math.hypot(*self.vel) / max(self.palm, 1e-4), self.now)
+
+
+class Identity:
+    """每一格的手 → 你的哪一隻手，**同一隻手一直是同一個名字**（模組說明「同一隻手一直是同一隻」）。
+
+    1. 前 ``lost_grace`` 秒內有看到的手（``live``）：這一格的手在它跑得到的地方（:meth:`_gap`）就是它——
+       兩隻手時挑加起來離預測位置最近的配法。名字照舊，不管 MediaPipe 這一格怎麼說。只有一種例外：那隻手斷了幾格
+       （上一格沒看到）、MediaPipe 又說是另一隻：停著的手要在原地、在動的手要在照速度預測的地方附近（:data:`GAP_SPEED`）——
+       右手放下、左手馬上在旁邊舉起來，左手不能接走右手的名字（空中滑鼠的擁有權，presence）。
+    2. 配不到的手是新的：還有一個名字沒人用就是那個；都沒人（剛開始、或手都離開夠久）照 :func:`assign`（MediaPipe、位置）。
+    3. MediaPipe 說反（:meth:`_relabel`）：手慢才算——記一次說反（presence 的「看不清楚」），連續 :data:`FLIP_ACCEPT`
+       秒才改名（只有一隻手；兩隻手時兩隻都說反才對調）。手快的時候它說什麼都不算。
+    純 Python；``HandTracker`` 每一格叫一次。
+    """
+
+    def __init__(self, lost_grace: float, mirror: bool = True) -> None:
+        self.lost_grace = lost_grace
+        self.mirror = mirror
+        self.seen: dict[str, _Seen] = {}
+        self.flip_times: dict[str, deque] = {h: deque(maxlen=16) for h in HANDS}
+        self.prev_t = -math.inf  # 上一格的時間：那時候有看到的手＝沒斷
+
+    def update(self, t: float, hands: list[HandFrame]) -> dict[str, HandFrame]:
+        hands = [h for h in hands if h is not None][:2]
+        live = {s: k for s, k in self.seen.items() if t - k.t <= self.lost_grace}
+        got, matched = self._follow(t, hands, live)
+        self._remember(t, got, matched)  # 先更新速度：MediaPipe 說的算不算看這一格手快不快
+        got = self._relabel(t, got, matched)
+        self.prev_t = t
+        return {s: got[s] for s in HANDS if s in got}  # 固定左、右的順序（給網頁的骨架一格一格不會換位置）
+
+    def flips(self, hand: str, t: float, window: float) -> int:
+        return sum(1 for x in self.flip_times.get(hand, ()) if t - x <= window)
+
+    # ------------------------------------------------------------ 配對
+
+    def _gap(self, t: float, h: HandFrame, side: str, k: _Seen) -> float | None:
+        """這隻手離 ``side``（上一次在 ``k``）預測的位置多遠；不可能是它回 None。"""
+        dt = max(t - k.t, 0.0)
+        hx, hy = h.palm_center
+        guess = math.hypot(hx - (k.pos[0] + k.vel[0] * dt), hy - (k.pos[1] + k.vel[1] * dt))
+        slack = SAME_HAND_SLACK * max(k.palm, h.palm_size, 1e-4)
+        if k.t < self.prev_t and h.handedness and h.handedness != side:  # 斷過、又被說是另一隻
+            drift = GAP_SPEED * dt if k.speed() >= FLIP_SLOW else 0.0
+            return guess if guess <= slack + drift else None
+        moved = math.hypot(hx - k.pos[0], hy - k.pos[1])  # 速度估錯（剛轉向）時照實際移動算
+        return guess if min(guess, moved) <= slack + MAX_HAND_SPEED * dt else None
+
+    def _follow(self, t: float, hands: list[HandFrame], live: dict[str, _Seen]):
+        best: tuple[tuple[int, float], tuple[tuple[int, str], ...]] | None = None
+        for pairs in _pairings(len(hands), tuple(live)):
+            cost = 0.0
+            for i, side in pairs:
+                gap = self._gap(t, hands[i], side, live[side])
+                if gap is None:
+                    break
+                cost += gap
+            else:
+                key = (len(pairs), -cost)
+                if best is None or key > best[0]:
+                    best = (key, pairs)
+        pairs = best[1] if best else ()
+        if not pairs:
+            return assign(hands, self.mirror), set()
+        got = {side: hands[i] for i, side in pairs}
+        taken = {i for i, _ in pairs}
+        for i, h in enumerate(hands):  # 新來的手（最多一隻）：另一個名字
+            free = [s for s in HANDS if s not in got]
+            if i not in taken and free:
+                got[free[0]] = h
+        return got, {side for _, side in pairs}
+
+    # ------------------------------------------------------------ MediaPipe 說反
+
+    def _relabel(self, t: float, got: dict[str, HandFrame], matched: set[str]) -> dict[str, HandFrame]:
+        doubted = []
+        for side in matched:
+            k, h = self.seen[side], got[side]
+            if not h.handedness or h.handedness == side or k.speed() >= FLIP_SLOW:
+                k.contra = None  # 說對了、沒說、或手在動（動的時候它的左右手不可信）
+                continue
+            if k.contra is None:
+                k.contra = t
+                self.flip_times[side].append(t)
+            if t - k.contra >= FLIP_ACCEPT:
+                doubted.append(side)
+        if not doubted or len(doubted) != len(got):  # 兩隻手只有一隻說反：名字被另一隻佔著，不換
+            return got
+        records = {OTHER[s]: self.seen.pop(s) for s in got}  # 改名：這隻手的軌跡跟著過去
+        for k in records.values():
+            k.contra = None
+        self.seen.update(records)
+        return {OTHER[s]: h for s, h in got.items()}
+
+    def _remember(self, t: float, got: dict[str, HandFrame], matched: set[str]) -> None:
+        for side, h in got.items():
+            k = self.seen.get(side)
+            pos, palm = h.palm_center, h.palm_size
+            if side in matched and k is not None and t > k.t:
+                dt = t - k.t
+                a = ema_weight(VEL_SMOOTH, dt)
+                vx, vy = (pos[0] - k.pos[0]) / dt, (pos[1] - k.pos[1]) / dt
+                k.vel = (a * vx + (1 - a) * k.vel[0], a * vy + (1 - a) * k.vel[1])
+                k.now = math.hypot(vx, vy) / max(palm, 1e-4)
+                k.t, k.pos, k.palm = t, pos, palm
+            elif side not in matched or k is None:
+                self.seen[side] = _Seen(t, pos, palm)
+
+
+def _pairings(n: int, sides: tuple[str, ...]):
+    """``n``（≤ 2）隻手配 ``sides`` 的每一種配法（一隻手最多一個名字、一個名字最多一隻手），含一個都不配。"""
+    yield ()
+    for i in range(n):
+        for s in sides:
+            yield ((i, s),)
+    if n == 2 and len(sides) == 2:
+        yield ((0, sides[0]), (1, sides[1]))
+        yield ((0, sides[1]), (1, sides[0]))
+
+
+@dataclass
 class HandState:
     detector: GestureDetector
     pinching: bool = False
@@ -70,7 +215,6 @@ class HandState:
     moved: float = 0.0                  # 這一次捏，手掌中心離開始的地方最遠幾個手掌
     veto: str = ""                      # 這一次捏不算（presence 說的原因）：放開時不是「快速捏一下」
     tightest: float = 9.0               # 這一次捏，拇指尖到食指尖最近多少（平滑過）
-    flip_times: deque = field(default_factory=lambda: deque(maxlen=16))  # 這隻手被說反的時間
 
 
 @dataclass
@@ -89,12 +233,11 @@ class HandTracker:
         self.hands = {h: HandState(GestureDetector(self.cfg)) for h in HANDS}
         self.both = TwoHands()
         self.last: dict[str, HandFrame] = {}
-        self._flip: tuple[str, float] | None = None  # 說反了的那個新名字、從什麼時候開始
+        self.identity = Identity(self.cfg.lost_grace, mirror)
 
     def flips(self, hand: str, t: float, window: float = 1.0) -> int:
-        """最近 ``window`` 秒這隻手被說反（左右手互換）幾次。"""
-        st = self.hands.get(hand)
-        return 0 if st is None else sum(1 for x in st.flip_times if t - x <= window)
+        """最近 ``window`` 秒這隻手（慢的時候）被 MediaPipe 說成另一隻幾次（:class:`Identity`）。"""
+        return self.identity.flips(hand, t, window)
 
     def veto(self, hand: str, reason: str) -> None:
         """presence（P1）：這隻手現在不算數（剛回來還沒穩、手在忙、握拳、鍵盤帶…）：進行中的這一次捏放開時不算
@@ -108,7 +251,7 @@ class HandTracker:
     def update(self, t: float, hands: list[HandFrame] | HandFrame | None) -> list[Event]:
         if isinstance(hands, HandFrame):
             hands = [hands]
-        got = self._steady(t, assign(list(hands or []), self.mirror))
+        got = self.identity.update(t, list(hands or []))
         self.last = got
         events: list[Event] = []
         for name in HANDS:
@@ -146,31 +289,6 @@ class HandTracker:
                 "open": st.open,
             })
         return out
-
-    def _steady(self, t: float, got: dict[str, HandFrame]) -> dict[str, HandFrame]:
-        """只有一隻手、上一格也只有一隻、在同一個位置卻換了左右＝MediaPipe 說反了：先照上一格的名字（記一次說反）；
-        新的名字連續 FLIP_ACCEPT 秒才換過去。"""
-        if len(got) != 1 or len(self.last) != 1:
-            self._flip = None
-            return got
-        (new, f), = got.items()
-        (old, pf), = self.last.items()
-        if new == old:
-            self._flip = None
-            return got
-        prev = self.hands[old]
-        cx, cy = f.palm_center
-        px, py = pf.palm_center
-        if t - prev.last_seen > self.cfg.lost_grace or math.hypot(cx - px, cy - py) > FLIP_NEAR * max(pf.palm_size, 1e-4):
-            self._flip = None
-            return got  # 不同位置（或上一隻早就不見了）：真的換手
-        if self._flip is None or self._flip[0] != new:
-            self._flip = (new, t)
-            prev.flip_times.append(t)
-        if t - self._flip[1] >= FLIP_ACCEPT:
-            self._flip = None
-            return got  # 一直是新的名字：換過去（原本說反的是之前那幾格）
-        return {old: replace(f, handedness=old)}
 
     # ------------------------------------------------------------ 捏、指標
 

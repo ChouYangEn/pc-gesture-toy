@@ -850,8 +850,40 @@ def _cond_left_handed(frames: list[Frame], seed: int) -> list[Frame]:
     return camera_view(mirror(frames), seed=seed)
 
 
+def flip_labels(frames: Sequence[Frame], seed: int = 0, still: float = 0.03, moving: float = 0.4,
+                fast_from: float = 3.0) -> list[Frame]:
+    """MediaPipe 的左右手是每一格各自猜的：手一動（動態模糊、側面）就常常說反（2026-12-23 擁有者：「同一隻手上下拉，
+    它一直換來換去」）。手掌每秒 ``fast_from`` 個手掌以上的格子 ``moving`` 的機會說反，其他的 ``still``。
+    位置照實際的手算（說反的格子也一樣）。"""
+    rng = random.Random(f"flip:{seed}")
+    prev: dict[str, tuple[float, float, float]] = {}
+    out = []
+    for f in frames:
+        hands = []
+        for h in f.hands:
+            pts = h.landmarks
+            cx = sum(pts[i][0] for i in (0, 5, 9, 13, 17)) / 5 * f.aspect
+            cy = sum(pts[i][1] for i in (0, 5, 9, 13, 17)) / 5
+            palm = math.hypot((pts[9][0] - pts[0][0]) * f.aspect, pts[9][1] - pts[0][1]) or 1e-6
+            speed = 0.0
+            if h.handedness in prev and f.t > prev[h.handedness][0]:
+                pt, px, py = prev[h.handedness]
+                speed = math.hypot(cx - px, cy - py) / (f.t - pt) / palm
+            prev[h.handedness] = (f.t, cx, cy)
+            if rng.random() < (moving if speed >= fast_from else still):
+                h = replace(h, handedness="Left" if h.handedness == "Right" else "Right")
+            hands.append(h)
+        out.append(replace(f, hands=tuple(hands)))
+    return out
+
+
+def _cond_label_flips(frames: list[Frame], seed: int) -> list[Frame]:
+    """左右手說反：動的時候四成的格子、停著的時候 3%（見 :func:`flip_labels`）。"""
+    return camera_view(flip_labels(frames, seed), seed=seed)
+
+
 CONDITIONS = {"": _cond_none, "low_light": _cond_low_light, "blur": _cond_blur, "dropouts": _cond_dropouts,
-              "left_handed": _cond_left_handed}
+              "left_handed": _cond_left_handed, "label_flips": _cond_label_flips}
 CONDITION_FPS = {"low_light": 15.0}   # 暗的時候鏡頭自動把曝光拉長，fps 掉一半（research.md「效能」）
 
 
@@ -892,6 +924,27 @@ def minutes(frames: Sequence[Frame]) -> float:
 
 
 # ---------------------------------------------------------------- 同樣的條件下的滑動（A1、A2、4.7、4.8、4.9）
+
+def back_and_forth(n: int = 6, pause: float = 1.0, fps: float = 30.0, seed: int = 0, size: float = 0.16,
+                   hand: str = "Right", stroke: float = 0.3) -> tuple[list[str], list[Frame]]:
+    """同一隻手不離開畫面，上下來回滑 ``n`` 下：張開手掌停住 → 往上滑 → 停 ``pause`` 秒 → 往下滑 → …
+    （2026-12-23 擁有者：「同一隻手往上下拉動……要等好幾秒才能夠執行下一個動作」）。回 (該觸發的方向, 畫面)。"""
+    sc = Script(fps=fps, seed=seed, noise=0.015)
+    kw = dict(size=size, hand=hand)
+    top, low = (0.55, 0.38), (0.55, 0.72)
+    sc.add(0.6, Track(pose="open_palm", pos=low, **kw))
+    at, want = low, []
+    for _ in range(n):
+        a, b = at, (top if at == low else low)
+        sc.add(pause, Track(pose="open_palm", pos=a, **kw))
+        sc.add(stroke, Track(pose="open_palm", pos=lambda k, a=a, b=b: (a[0] + (b[0] - a[0]) * min_jerk(k),
+                                                                        a[1] + (b[1] - a[1]) * min_jerk(k)), **kw))
+        want.append("up" if b == top else "down")
+        at = b
+    sc.add(1.0, Track(pose="open_palm", pos=at, **kw))
+    sc.gone(0.3)
+    return want, sc.build()
+
 
 def small_swipe(direction: str, rng: random.Random) -> Swipe:
     """累了、手肘放在桌上（4.8）：只動手腕和前臂——手比較低、滑得短（0.9～1.4 個手掌）、慢、手指放鬆。"""

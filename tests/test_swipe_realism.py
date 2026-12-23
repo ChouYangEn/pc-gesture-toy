@@ -17,7 +17,8 @@ from gesture_toy import config as configmod
 from gesture_toy.gestures import link, swipelab
 from gesture_toy.gestures.detector import (DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig,
                                            GestureDetector)
-from gesture_toy.gestures.library.realistic import Swipe, camera_view, swipe_frames
+from gesture_toy.gestures.library.realistic import (Swipe, back_and_forth, camera_view, condition_swipe_set,
+                                                     flip_labels, swipe_frames)
 from gesture_toy.gestures.library.synth import ASPECT, Script, blend, move, still
 from gesture_toy.gestures.strokes import SwipeJudge, SwipeParams, margins_of
 from gesture_toy.gestures.synthetic import library_frames
@@ -118,6 +119,79 @@ def test_lowering_the_hand_is_still_a_swipe_down():
     total, bad = swipelab.false_triggers(EASY, n_each=10, enabled=swipelab.ALL_SWIPES)
     assert bad["lower_hand"] >= 8
     assert bad["scratch_head"] == bad["wave_hello"] == bad["fidget"] == 0
+
+
+# ---------------------------------------------------------------- 同一隻手連續滑、左右手說反（2026-12-23）
+
+def in_order(fired, want, hand="right") -> int:
+    """照順序觸發了幾下（中間多了一個、或換到另一隻手，後面的都不算）。"""
+    n = 0
+    for (gid, h), w in zip(fired, want):
+        if gid != f"motion.swipe_{w}" or h != hand:
+            break
+        n += 1
+    return n
+
+
+@pytest.mark.parametrize("fps", [30.0, 15.0, 8.0])
+def test_the_same_hand_swipes_up_and_down_one_after_another(fps):
+    """擁有者：「同一隻手往上下拉動……要等好幾秒才能夠執行下一個動作」。停 1 秒就滑下一下（冷卻 0.8 秒）：
+    以前冷卻結束才開始算停住（0.8＋0.5＝1.3 秒），停 1 秒的每一下都沒武裝（120 下只成 0 下）；
+    現在冷卻中停住的時間先算著，冷卻一結束就武裝好。慢的鏡頭（8、15 fps）也一樣。"""
+    ok = total = 0
+    for seed in range(10):
+        want, frames = back_and_forth(n=6, pause=1.0, fps=fps, seed=seed)
+        fired, _ = swipelab.play(camera_view(frames, seed=seed), EASY, enabled=swipelab.ALL_SWIPES)
+        ok += in_order(fired, want)
+        total += len(want)
+    assert ok >= 0.9 * total, (fps, ok, total)
+
+
+def test_the_cooldown_still_blocks_a_second_swipe():
+    """冷卻不變：0.8 秒內的第二下不觸發（停 0.3 秒就滑回來＝收手，不是另一下）。"""
+    for seed in range(5):
+        want, frames = back_and_forth(n=2, pause=0.3, seed=seed)
+        fired, _ = swipelab.play(camera_view(frames, seed=seed), EASY, enabled=swipelab.ALL_SWIPES)
+        assert [g for g, _ in fired][1:2] != ["motion.swipe_down"], fired
+
+
+def test_closing_the_hand_during_the_cooldown_resets_the_early_hold():
+    """冷卻中停住先算著，但手合起來（握拳）就重來：停了 0.5 秒、握拳跨過冷卻結束、再張開，要再停 0.5 秒才武裝。"""
+    from gesture_toy.gestures.library import GestureEngine
+    from gesture_toy.gestures.library.synth import Track
+
+    sc = Script(fps=30, seed=1, noise=0.01)
+    kw = dict(size=0.16, hand="Right")
+    sc.add(0.8, Track(pose="open_palm", pos=(0.55, 0.7), **kw))
+    sc.add(0.25, Track(pose="open_palm", pos=lambda k: (0.55, 0.7 - 0.32 * k), **kw))  # 往上滑：觸發
+    sc.add(0.5, Track(pose="open_palm", pos=(0.55, 0.38), **kw))                     # 冷卻中停住 0.5 秒（先算著）
+    sc.add(0.4, Track(pose="fist", pos=(0.55, 0.38), **kw))                          # 握拳，跨過冷卻結束的那一刻
+    sc.add(0.2, Track(pose="open_palm", pos=(0.55, 0.38), **kw))                     # 張開 0.2 秒（< 0.5）
+    sc.add(0.25, Track(pose="open_palm", pos=lambda k: (0.55, 0.38 + 0.32 * k), **kw))  # 往下滑：不該觸發
+    sc.gone(0.3)
+    fired, _ = swipelab.play(sc.build(), EASY, enabled=swipelab.ALL_SWIPES)
+    assert [g for g, _ in fired] == ["motion.swipe_up"], fired
+
+
+@pytest.mark.parametrize("fps", [30.0, 8.0])
+def test_mediapipe_flipping_left_and_right_does_not_break_a_swipe(fps):
+    """MediaPipe 的左右手每一格各自猜：手一動就常常說反（:func:`flip_labels`：動的時候四成的格子）。
+    以前一說反，武裝、滑到一半的那一筆就換到另一隻手、從頭來（量到：40% 以上的連續上下滑沒觸發）。
+    現在同一隻手看位置接續（``hands.Identity``），說反不算。"""
+    ok = total = 0
+    for seed in range(10):
+        want, frames = back_and_forth(n=6, pause=1.0, fps=fps, seed=seed)
+        fired, _ = swipelab.play(camera_view(flip_labels(frames, seed), seed=seed), EASY,
+                                 enabled=swipelab.ALL_SWIPES)
+        ok += in_order(fired, want)
+        total += len(want)
+    assert ok >= 0.8 * total, (fps, ok, total)
+    for d in ("up", "left", "right"):
+        flipped = condition_swipe_set(d, 30, seed=0, condition="label_flips")
+        clean = condition_swipe_set(d, 30, seed=0)
+        rate = [sum(swipelab.play(v, EASY)[0] == [(f"motion.swipe_{d}", "right" if s.hand == "Right" else "left")]
+                    for s, v in sets) for sets in (flipped, clean)]
+        assert rate[0] >= rate[1] - 2, (d, rate)  # 說反的跟沒說反的差不到兩下
 
 
 # ---------------------------------------------------------------- 具體的情況
