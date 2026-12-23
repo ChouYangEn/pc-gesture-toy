@@ -9,7 +9,12 @@
 （``bench.max_open == 1``、``bench.violations == []``）就是擁有者那個錯不會再發生的證明。
 
 擁有者後來也說「偵測的範圍變小很多」：16:9 的鏡頭被要 640×480（4:3）時，常常從感光元件中間切一塊，左右少四分之一。
-假鏡頭照這樣做（``Bench.modes``、``FakeCap.fov``），證明自動模式挑的是完整視野的 16:9，而且夠快（MJPG）。
+假鏡頭照這樣做（``Bench.modes``、``FakeCap.fov``），證明自動模式挑的是完整視野的 16:9，而且夠快。
+
+2026-12-23 擁有者：「整個畫面現在只有八 FPS」（0.2.0 的 640×480 是 30 fps）。兩個原因，假鏡頭都照真的做：
+- **DirectShow 的 MJPG 會被蓋掉**（OpenCV 的 cap_dshow.cpp）：設了高、或改了 fps，它用預設的格式清單重接一次鏡頭，
+  沒壓縮的 YUY2 排在 MJPG 前面。所以 MJPG 要最後設（``FakeCap._renegotiate``）；以前先設，720p 一直是沒壓縮的 8 fps。
+- 自動挑大小以前是「寬的優先」：8 fps 的 720p 贏過 30 fps 的 640×480。現在夠快的優先、小的 16:9 先試（MediaPipe 只吃 640 寬）。
 
 v0.4.0（P13，計畫 4.5、4.10、驗收 A11）：**鏡頭執行緒丟任何例外**（打開、設定解析度、讀取、釋放、推論）——app 不掛、
 狀態是「關」＋一句人話的原因、之後安靜地重試（``[camera] retry``）；視訊會議佔著鏡頭時說「被別的程式用著」，
@@ -132,10 +137,15 @@ class FakeCap:
             return True
         if prop == 4:
             want = (self.pending_w or self.mode[0], int(value))
-            if want in self.bench.modes_by_api.get(self.api, self.bench.modes):
-                self.mode = want
-                return True
-            return False  # 不支援：維持原本的
+            modes = self.bench.modes_by_api.get(self.api, self.bench.modes)
+            # 不支援的大小：跟 OpenCV 一樣接到最接近的那一個（寬度最近、再來高度；cap_dshow.cpp 的 findClosestSizeAndSubtype）
+            self.mode = want if want in modes else min(modes, key=lambda m: (abs(m[0] - want[0]), abs(m[1] - want[1])))
+            self._renegotiate()
+            return True
+        if prop == 5:
+            if int(round(float(value))) != int(round(self.rate())):
+                self._renegotiate()
+            return True
         if prop == 21:
             self.manual_exposure = float(value) < 0.5
             return True
@@ -143,10 +153,18 @@ class FakeCap:
             self.exposure = float(value)
             return True
         if prop == 6:
+            if self.api == 1400:  # Media Foundation 不管 FOURCC（它自己挑格式，_renegotiate）
+                return False
             if self.bench.mjpg_ok:
                 self.fourcc = int(value)
             return self.bench.mjpg_ok
         return True
+
+    def _renegotiate(self) -> None:
+        """換了大小或 fps：鏡頭重接一次。DirectShow 用預設的格式清單（沒壓縮的 YUY2 在 MJPG 前面）——先前要的 MJPG 不見了；
+        Media Foundation 挑 fps 最接近 30 的（有 MJPG 就是它）。"""
+        raw, mjpg = self.bench.fps.get(self.mode, (250.0, 250.0))
+        self.fourcc = cameramod.MJPG if self.api == 1400 and self.bench.mjpg_ok and mjpg > raw else 0
 
     def get(self, prop: int) -> float:
         return {3: float(self.mode[0]), 4: float(self.mode[1]), 5: self.rate(), 6: float(self.fourcc)}.get(prop, 0.0)
@@ -304,8 +322,8 @@ def test_a_set_that_raises_is_best_effort_and_the_note_names_the_resolution(benc
 
 def test_a_camera_that_already_gives_the_size_is_not_reconfigured(bench):
     """DirectShow 每改一次解析度都要重建一次（擁有者的例外就丟在這裡）：已經是要的大小就一個 set 都不送。"""
-    bench.default_mode = (1280, 720)
-    for size in ({}, {"width": 1280, "height": 720}):  # 自動、指定
+    for default, size in (((640, 360), {}), ((1280, 720), {"width": 1280, "height": 720})):  # 自動、指定
+        bench.default_mode = default
         bench.sets.clear()
         sink = Sink()
         w = worker(bench, sink, **size)
@@ -322,8 +340,8 @@ def test_a_camera_that_already_gives_the_size_is_not_reconfigured(bench):
     w.start()
     assert wait_for(lambda: len(bench.sets) >= 4)
     stop(w)
-    # 大畫面先要 MJPG，寬高一起改（DirectShow 要兩個都設了才真的換），再要 30 fps
-    assert bench.sets == [(6, float(cameramod.MJPG)), (3, 1280.0), (4, 720.0), (5, 30.0)]
+    # 寬高一起改（DirectShow 要兩個都設了才真的換）、要 30 fps，大畫面**最後**要 MJPG（先要會被重接蓋掉）
+    assert bench.sets[:4] == [(3, 1280.0), (4, 720.0), (5, 30.0), (6, float(cameramod.MJPG))]
 
 
 def test_a_release_that_raises_does_not_kill_the_thread_or_hide_the_reason(bench):
@@ -407,36 +425,51 @@ def test_auto_uses_the_full_16_9_view_not_a_cropped_4_3(bench, size):
     sink = Sink()
     w, cap = run_until_watching(bench, sink, **size)
     try:
-        assert cap.mode == (1280, 720) and cap.fov == 1.0
-        assert sink.last[1].startswith("整個畫面 1280×720（16:9，寬視野）")
+        assert cap.mode == (640, 360) and cap.fov == 1.0  # 最小的 16:9：完整視野，MediaPipe 本來就只吃 640 寬
+        assert sink.last[1].startswith("整個畫面 640×360（16:9，寬視野）")
         assert "切" not in sink.last[1]  # 寬畫面：沒有警告
     finally:
         stop(w)
 
 
-def test_without_mjpg_720p_is_too_slow_so_auto_steps_down_to_a_smaller_16_9(bench):
-    bench.fps = {(1280, 720): (10.0, 30.0), (960, 540): (30.0, 30.0)}  # 沒壓縮的 720p 只有 10 fps（USB 2.0 常見）
+def test_720p_gets_mjpg_on_directshow_because_mjpg_is_asked_for_last(bench):
+    """擁有者的「1280×720 · 8 fps」：鏡頭沒有小的 16:9，只剩 720p。沒壓縮的 720p 只有 8 fps（USB 2.0），MJPG 有 30 fps。
+    DirectShow 一設高、改 fps 就重接成沒壓縮的：MJPG 要最後設才留得住（以前先設，一直是 8 fps）。"""
+    bench.modes = [(640, 480), (1280, 720)]
+    bench.fps = {(1280, 720): (8.0, 30.0)}
+    cv2 = bench.cv2()
     sink = Sink()
-    w, cap = run_until_watching(bench, sink)
+    w, cap = run_until_watching(bench, sink, os_name="nt")
     try:
-        assert cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG  # 要得到 MJPG：720p 有 30 fps
+        assert cap.api == cv2.CAP_DSHOW and cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG
+        assert cap.rate() == 30.0 and sink.last[1].startswith("整個畫面 1280×720（16:9，寬視野） · 30 fps")
     finally:
         stop(w)
 
-    bench.mjpg_ok = False
+
+def test_a_fast_4_3_beats_an_8_fps_16_9(bench):
+    """0.2.0 是 640×480、30 fps；0.3.0～0.4.0「寬的優先」，挑了 8 fps 的 720p——滑動、空中滑鼠都沒辦法用。
+    16:9 都不夠快時，夠快的贏，狀態說為什麼。"""
+    bench.modes = [(640, 480), (1280, 720)]
+    bench.fps = {(1280, 720): (8.0, 8.0)}
     sink = Sink()
     w, cap = run_until_watching(bench, sink)
     try:
-        assert cap.mode == (960, 540) and cap.fov == 1.0  # 要不到：換小一點、一樣完整視野的 16:9
-        assert sink.last[1].startswith("整個畫面 960×540（16:9，寬視野）")
+        assert cap.mode == (640, 480)
+        msg = sink.last[1]
+        assert msg.startswith("整個畫面 640×480（4:3）") and "16:9 只有 8 fps，改用比較快的 640×480" in msg
     finally:
         stop(w)
 
-    bench.mjpg_ok, bench.default_mode = True, (1280, 720)  # 一打開就是 720p 但沒壓縮、太慢：要 MJPG，不用降
+
+def test_auto_prefers_the_small_16_9_even_when_the_camera_opens_at_720p(bench):
+    """一打開就是 720p（沒壓縮、慢）：不用在 720p 上硬撐 MJPG，直接換成 640×360（一樣完整視野、不用解壓縮、不用縮小）。"""
+    bench.default_mode = (1280, 720)
+    bench.fps = {(1280, 720): (8.0, 30.0)}
     sink = Sink()
     w, cap = run_until_watching(bench, sink)
     try:
-        assert cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG
+        assert cap.mode == (640, 360) and cap.fov == 1.0
     finally:
         stop(w)
 
@@ -470,7 +503,7 @@ def test_a_backend_that_only_gives_4_3_is_dropped_for_one_that_gives_16_9(bench)
     sink = Sink()
     w, cap = run_until_watching(bench, sink, os_name="nt")
     try:
-        assert cap.api == cv2.CAP_MSMF and cap.mode == (1280, 720) and w.backend == "Media Foundation"
+        assert cap.api == cv2.CAP_MSMF and cap.mode == (640, 360) and w.backend == "Media Foundation"
     finally:
         stop(w)
     assert [k for k, _, _ in bench.events] == ["open", "release", "open", "release"]  # 先放開 DirectShow 才開下一個
@@ -524,8 +557,11 @@ def test_camera_size_in_the_config_zero_means_auto_and_both_must_be_given():
 def test_the_status_line_starts_with_the_size_and_names_the_ratio():
     assert cameramod.status_text(1280, 720, 30.4) == "整個畫面 1280×720（16:9，寬視野） · 30 fps"
     assert cameramod.status_text(640, 480).startswith("整個畫面 640×480（4:3）")
-    assert cameramod.Shot(1280, 720, 10).rank() > cameramod.Shot(640, 480, 30).rank()  # 寬的優先
-    assert cameramod.Shot(960, 540, 30).rank() > cameramod.Shot(1280, 720, 10).rank()  # 一樣寬：夠快的優先
+    assert cameramod.Shot(640, 480, 30).rank() > cameramod.Shot(1280, 720, 10).rank()  # 夠快的優先（8～10 fps 滑不成）
+    assert cameramod.Shot(960, 540, 30).rank() > cameramod.Shot(640, 480, 30).rank()   # 都夠快：寬的優先
+    assert cameramod.Shot(640, 360, 30).rank() > cameramod.Shot(1280, 720, 30).rank()  # 都夠快又寬：小的（MediaPipe 只吃 640 寬）
+    assert cameramod.Shot(640, 360, 30).good and not cameramod.Shot(1280, 720, 10).good
+    assert cameramod.AUTO_MODES[0] == (640, 360)
 
 
 def test_intermittent_read_failures_keep_watching_without_reopening(bench):
@@ -989,7 +1025,7 @@ def test_num_hands_reaches_the_landmarker_and_says_so(bench):
     w.start()
     try:
         assert wait_for(lambda: "整個畫面" in sink.last[1])
-        assert sink.last[1].startswith("整個畫面 1280×720") and cameramod.ONE_HAND_NOTE in sink.last[1]
+        assert sink.last[1].startswith("整個畫面 640×360") and cameramod.ONE_HAND_NOTE in sink.last[1]
         assert FakeHands.made[-1].settings.num_hands == 1
     finally:
         stop(w)
