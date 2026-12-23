@@ -19,23 +19,29 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .actions import UnknownAction
 from .events import CLOSE
-from .gestures.detector import GESTURES
+from .gestures import registry
+from .icons import MEDIA_TYPES, IconError
+from .platform import dialogs
 from .runtime import Runtime
+from .settings import SettingsError
 
 log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 TOKEN_HEADER = "x-gesturetoy-token"
+MAX_BODY = 1024 * 1024  # 請求內容最大 1 MB（匯入的包最多 512 KB、圖示 256 KB）
+# 自己上傳的圖示：就算被直接打開，也不能跑腳本、不能載入任何東西（sandbox＝沒有來源、沒有腳本）
+ICON_CSP = b"default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 SECURITY_HEADERS = [
     (b"content-security-policy",
-     b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+     b"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
      b"connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
      b"form-action 'none'; frame-ancestors 'none'"),
     (b"x-content-type-options", b"nosniff"),
@@ -77,6 +83,13 @@ class GuardMiddleware:
             ctype = headers.get(b"content-type", b"").decode("latin-1").split(";")[0].strip().lower()
             if ctype != "application/json":
                 return await _deny(send, 415, "content-type must be application/json")
+            try:
+                length = int(headers.get(b"content-length", b"0") or 0)
+            except ValueError:
+                return await _deny(send, 400, "bad content-length")
+            if length > MAX_BODY:
+                return await _deny(send, 413, "request body too large")
+            receive = _limited(receive, MAX_BODY)
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -86,6 +99,22 @@ class GuardMiddleware:
             await send(message)
 
         return await self.app(scope, receive, send_with_headers)
+
+
+def _limited(receive, limit: int):
+    """沒寫 Content-Length（chunked）的請求也一樣：讀超過上限就當成斷線。"""
+    seen = 0
+
+    async def wrapped():
+        nonlocal seen
+        message = await receive()
+        if message["type"] == "http.request":
+            seen += len(message.get("body", b""))
+            if seen > limit:
+                return {"type": "http.disconnect"}
+        return message
+
+    return wrapped
 
 
 async def _deny(send, status: int, text: str) -> None:
@@ -147,11 +176,139 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
 
     @app.post("/api/gestures/{gesture}/simulate", dependencies=guarded)
     async def simulate(gesture: str) -> dict:
-        """不開鏡頭也能試手勢綁定：跟真的手勢走同一條路。只收已知的手勢名稱。"""
-        if gesture not in GESTURES:
+        """不開鏡頭也能試手勢綁定：跟真的手勢走同一條路。只收登記過的手勢名稱（可以加 left./right.）。"""
+        if not registry.valid_binding_key(gesture):
             raise HTTPException(status_code=404, detail=f"unknown gesture {gesture!r}")
-        action_id = await run_in_threadpool(rt.handle_gesture, gesture, "simulate")
-        return {"gesture": gesture, "action": action_id}
+        hand, name = registry.split(gesture)
+        action_id = await run_in_threadpool(rt.handle_gesture, name, "simulate", False, hand)
+        return {"gesture": name, "hand": hand, "action": action_id}
+
+    @app.get("/api/gestures", dependencies=guarded)
+    async def gestures() -> dict:
+        """能綁定的手勢（registry 是唯一的清單；設定畫面的綁定選單讀這裡）。"""
+        return {"gestures": registry.public(), "hands": list(registry.HANDS),
+                "bindings": rt.config.bindings}
+
+    # ------------------------------------------------------------ 設定畫面（只寫檔、不執行；→ settings.py）
+
+    def _store():
+        if rt.store is None:
+            raise HTTPException(status_code=409, detail="這次啟動沒有設定檔可以改")
+        return rt.store
+
+    def _settings_error(exc: SettingsError) -> JSONResponse:
+        return JSONResponse({"error": exc.message, "problems": exc.problems}, status_code=exc.status)
+
+    def _snapshot() -> dict:
+        return _store().snapshot(rt.config, rt.icons.list())
+
+    @app.get("/api/settings", dependencies=guarded)
+    async def settings_get() -> dict:
+        return await run_in_threadpool(_snapshot)
+
+    @app.post("/api/settings/apply", dependencies=guarded)
+    async def settings_apply(request: Request) -> JSONResponse:
+        body = await _json(request)
+        store = _store()
+        try:
+            cfg = await run_in_threadpool(store.apply, body.get("ops"), body.get("rev"))
+        except SettingsError as exc:
+            return _settings_error(exc)
+        await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "settings": await run_in_threadpool(_snapshot)})
+
+    @app.get("/api/settings/profiles", dependencies=guarded)
+    async def settings_profiles() -> dict:
+        """瀏覽器帳號：只給資料夾名與顯示名稱，不給信箱（信箱只在 --list-profiles 的終端機上）。"""
+        from .platform import browsers
+
+        def collect() -> dict:
+            out = {}
+            for listing in browsers.list_profiles():
+                out[listing.browser] = {
+                    "found": not listing.problem,
+                    "problem": listing.problem,
+                    "profiles": [{"profile": pr.profile, "name": pr.name, "note": pr.note} for pr in listing.profiles],
+                }
+            return out
+
+        return {"browsers": await run_in_threadpool(collect)}
+
+    @app.post("/api/settings/icons", dependencies=guarded)
+    async def settings_icon_upload(request: Request) -> JSONResponse:
+        body = await _json(request)
+        try:
+            icon = await run_in_threadpool(rt.icons.save, body.get("data"))
+        except IconError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        return JSONResponse({"icon": icon, "icons": rt.icons.list()})
+
+    @app.get("/api/icons/{name}", dependencies=guarded)
+    async def icon_file(name: str) -> Response:
+        """自己上傳的圖示。名字要完全合格、檔案要在 icons/ 裡面；SVG 用 sandbox 的 CSP 送。"""
+        path = rt.icons.path_of(name)
+        if path is None:
+            raise HTTPException(status_code=404, detail="no such icon")
+        kind = name.rsplit(".", 1)[-1]
+        return Response(path.read_bytes(), media_type=MEDIA_TYPES[kind],
+                        headers={"content-security-policy": ICON_CSP.decode("ascii"),
+                                 "content-disposition": "inline; filename=icon." + kind})
+
+    @app.get("/api/settings/export", dependencies=guarded)
+    async def settings_export(orb: str = "") -> JSONResponse:
+        try:
+            name, text = await run_in_threadpool(_store().export, orb or None)
+        except SettingsError as exc:
+            return _settings_error(exc)
+        return JSONResponse({"filename": name, "text": text})
+
+    @app.post("/api/settings/import/preview", dependencies=guarded)
+    async def settings_import_preview(request: Request) -> JSONResponse:
+        body = await _json(request)
+        try:
+            report = await run_in_threadpool(_store().preview_import, body.get("text"), _fmt(body))
+        except SettingsError as exc:
+            return _settings_error(exc)
+        return JSONResponse(report)
+
+    @app.post("/api/settings/import/apply", dependencies=guarded)
+    async def settings_import_apply(request: Request) -> JSONResponse:
+        body = await _json(request)
+        store = _store()
+        try:
+            cfg, report = await run_in_threadpool(store.apply_import, body.get("text"), _fmt(body), body.get("rev"))
+        except SettingsError as exc:
+            return _settings_error(exc)
+        await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "report": report, "settings": await run_in_threadpool(_snapshot)})
+
+    @app.post("/api/settings/backups/restore", dependencies=guarded)
+    async def settings_restore(request: Request) -> JSONResponse:
+        body = await _json(request)
+        store = _store()
+        try:
+            cfg = await run_in_threadpool(store.restore, body.get("name"), body.get("rev"))
+        except SettingsError as exc:
+            return _settings_error(exc)
+        await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "settings": await run_in_threadpool(_snapshot)})
+
+    @app.post("/api/settings/browse", dependencies=guarded)
+    async def settings_browse(request: Request) -> JSONResponse:
+        """開原生的選檔視窗，回傳人選的路徑。kind 只能是固定的幾種；不讀、不開、不執行那個路徑。"""
+        body = await _json(request)
+        kind = body.get("kind")
+        if kind not in dialogs.KINDS:
+            raise HTTPException(status_code=422, detail=f"kind must be one of {dialogs.KINDS}")
+        picker = rt.pick_path or (dialogs.pick_with_tk if dialogs.tk_available() else None)
+        if picker is None:
+            return JSONResponse({"error": "這裡沒有原生的選檔視窗，請直接輸入路徑"}, status_code=501)
+        try:
+            path = await run_in_threadpool(picker, kind)
+        except Exception as exc:  # noqa: BLE001 — 選檔視窗開不起來不能拖垮 server
+            log.exception("選檔視窗失敗")
+            return JSONResponse({"error": f"開不了選檔視窗：{exc}"}, status_code=500)
+        return JSONResponse({"path": path})
 
     @app.post("/api/camera", dependencies=guarded)
     async def camera(request: Request) -> dict:
@@ -202,6 +359,13 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return GuardMiddleware(app, rt.port)  # type: ignore[return-value]
+
+
+def _fmt(body: dict) -> str:
+    fmt = body.get("format", "auto")
+    if fmt not in ("auto", "toml", "json"):
+        raise HTTPException(status_code=422, detail="format must be auto, toml or json")
+    return fmt
 
 
 async def _json(request: Request) -> dict:

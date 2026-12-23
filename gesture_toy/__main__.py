@@ -28,8 +28,10 @@ log = logging.getLogger("gesture_toy")
 
 
 def home_dir() -> Path:
-    env = os.environ.get("GESTURE_TOY_HOME")
-    return Path(env) if env else configmod.REPO_ROOT / "var"
+    """本機狀態（模型、瀏覽器設定檔、log）。你的設定檔在 paths.config_dir()。"""
+    from . import paths
+
+    return paths.state_dir()
 
 
 def _utf8_stdio() -> None:
@@ -70,7 +72,8 @@ EXIT_ALREADY_RUNNING = 4  # start.bat 看這個碼：已經在跑、叫到前面
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m gesture_toy", description="GestureToy 生活啟動器")
-    p.add_argument("--config", type=Path, help="設定檔（預設 config/actions.toml，沒有就用 actions.example.toml）")
+    p.add_argument("--config", type=Path,
+                   help="設定檔（預設是你的 %%APPDATA%%\\GestureToy\\actions.toml；第一次從範例建立）")
     p.add_argument("--port", type=int, help="覆寫 [app].port")
     p.add_argument("--camera", choices=("on", "off"), help="這次開／關鏡頭（不改設定檔）")
     p.add_argument("--dry-run", action="store_true", help="不真的送鍵、不開程式（只記錄）")
@@ -128,6 +131,15 @@ def main(argv: list[str] | None = None) -> int:
     home = home_dir()
     _setup_logging(home, args.verbose)
 
+    from . import paths
+
+    notice = ""
+    if args.config is None:
+        setup = paths.ensure_user_config()  # 第一次：搬舊的 config/actions.toml 或從範例複製
+        notice = setup.note
+        if notice:
+            _say(notice)
+            log.info("%s", notice)
     try:
         cfg = configmod.load(args.config)
     except ConfigError as exc:
@@ -172,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
 
     token = secrets.token_urlsafe(24)
     rt = Runtime(cfg, platform, token=token, port=port, home=home, fake_camera=args.fake_camera)
+    rt.notice = notice
     app = create_app(rt)
     class _Server(uvicorn.Server):
         def handle_exit(self, sig, frame):  # Ctrl+C：先讓 SSE 串流結束，uvicorn 才不用等到逾時

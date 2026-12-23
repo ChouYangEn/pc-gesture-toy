@@ -140,6 +140,18 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/camera/install"),
         (("POST",), "/api/ui/hide"),
         (("GET",), "/api/events"),
+        (("GET",), "/api/gestures"),
+        # 設定畫面：只寫設定檔（同一個驗證器）、不執行任何東西（→ docs/security.md「設定畫面」）
+        (("GET",), "/api/settings"),
+        (("POST",), "/api/settings/apply"),
+        (("GET",), "/api/settings/profiles"),
+        (("POST",), "/api/settings/icons"),
+        (("GET",), "/api/icons/{name}"),
+        (("GET",), "/api/settings/export"),
+        (("POST",), "/api/settings/import/preview"),
+        (("POST",), "/api/settings/import/apply"),
+        (("POST",), "/api/settings/backups/restore"),
+        (("POST",), "/api/settings/browse"),
         ((), "/static"),
     }
     for path in ("/docs", "/redoc", "/openapi.json", "/api/run", "/api/exec", "/api/open"):

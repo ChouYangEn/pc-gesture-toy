@@ -1,8 +1,10 @@
-# GestureToy 設定檔（範例）
+# GestureToy 設定檔
 #
-# 想改：先複製一份成 config/actions.toml（不進版控），改那一份就好。
-#   Copy-Item config\actions.example.toml config\actions.toml
-# 存檔後幾秒內自動重新載入；寫錯的話網頁會跳出哪一行錯、舊的設定繼續用。
+# 這一份是範例（種子）：第一次啟動時會複製一份到你的設定資料夾，之後只讀寫那一份。
+#   Windows：%APPDATA%\GestureToy\actions.toml（其他系統：~/.config/gesture-toy/；GESTURE_TOY_HOME 可以改）
+# 最簡單的改法：GestureToy 右邊最下面的齒輪「設定」。也可以用記事本直接改你的那一份：
+# 存檔後幾秒內自動重新載入；寫錯的話網頁會說哪一行錯、舊的設定繼續用。
+# 從設定畫面存檔前都會先備份到旁邊的 backups\（留最近 10 份，可以一鍵還原）。
 # 只檢查不啟動：python -m gesture_toy --check
 #
 # 檔案一定要用 UTF-8 存（VS Code、記事本預設都是）。
@@ -31,7 +33,8 @@ swipe_distance = 1.6        # 滑動至少幾個手掌遠
 swipe_time = 0.45           # 而且要在幾秒內滑完（慢慢飄不算）
 
 [gestures.bindings]
-# 手勢 → 動作 id。可用的手勢：swipe_up、swipe_down、swipe_left、swipe_right
+# 手勢 → 動作 id。可用的手勢：swipe_up、swipe_down、swipe_left、swipe_right（設定畫面列出全部）
+# 只綁某一隻手：名字前面加 left. 或 right.，例如 right.swipe_left = "desktop-prev"（沒加＝哪隻手都可以）
 # 內建動作：ui.show（叫出選單）、ui.hide（收起）、ui.toggle
 swipe_up = "ui.show"
 swipe_left = "desktop-prev"

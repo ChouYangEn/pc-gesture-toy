@@ -18,16 +18,25 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-from .gestures.detector import GESTURES, DetectorConfig
+from . import paths
+from .gestures import registry
+from .gestures.detector import DetectorConfig
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_DIR = REPO_ROOT / "config"
+REPO_ROOT = paths.REPO_ROOT
+CONFIG_DIR = paths.bundle_root() / "config"  # 範例設定（種子）在這裡；你的設定在 paths.config_dir()
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+IMG_ICON_RE = re.compile(r"^img:[0-9a-f]{16}\.(?:png|jpg|svg|ico|webp)$")  # 自己上傳的圖（icons.py）
+
+# 上限：設定檔是你寫的，但網頁也能寫它（設定畫面），所以讀與寫用同一組上限
+MAX_ACTIONS = 500
+MAX_ITEMS = 64        # 一個選單、首頁最多幾項
+MAX_ARGS = 64         # argv 最多幾格
+MAX_TEXT = 2048       # 一格 argv、網址、路徑最多幾個字
 SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):")
 BLOCKED_SCHEMES = {"javascript", "data", "vbscript", "file"}  # file 請用 type = "open"
 
@@ -163,6 +172,17 @@ class Config:
     def action(self, action_id: str) -> Action | None:
         return self.actions.get(action_id)
 
+    def resolve_binding(self, gesture: str, hand: str | None = None) -> str | None:
+        """一個手勢（``swipe_left``、``pose.thumbs_up``…）由哪一隻手比出來 → 綁到哪個動作 id。
+
+        **查綁定只有這一個地方**：先找 ``<手>.<手勢>``（例如 ``right.swipe_left``），再找不分手的 ``<手勢>``。
+        """
+        if hand in registry.HANDS:
+            aid = self.bindings.get(f"{hand}.{gesture}")
+            if aid:
+                return aid
+        return self.bindings.get(gesture)
+
     def public(self) -> dict[str, Any]:
         """給網頁的設定（不含 argv 以外的秘密——設定檔本來就不該有秘密）。"""
         return {
@@ -188,11 +208,26 @@ class Config:
         }
 
 
+def flatten_bindings(tbl: dict, prefix: str = "") -> dict[str, Any]:
+    """TOML 把 ``right.swipe_left = "x"`` 讀成 ``{"right": {"swipe_left": "x"}}``：攤平回 ``right.swipe_left``。
+
+    手寫的（沒加引號的點）、設定畫面寫的（``"right.swipe_left" = "x"``）兩種寫法都認。
+    """
+    out: dict[str, Any] = {}
+    for k, v in tbl.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict):
+            out.update(flatten_bindings(v, key + "."))
+        else:
+            out[key] = v
+    return out
+
+
 # ---------------------------------------------------------------- 讀檔
 
 def default_config_path() -> Path:
-    real = CONFIG_DIR / "actions.toml"
-    return real if real.exists() else CONFIG_DIR / "actions.example.toml"
+    """你的設定檔（%APPDATA%\\GestureToy\\actions.toml 之類）；第一次會從舊位置搬過來或從範例複製。"""
+    return paths.ensure_user_config().path
 
 
 def load(path: Path | str | None = None) -> Config:
@@ -358,7 +393,11 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         p.add(f"{where}.color", f"要是 #rgb 或 #rrggbb，現在是 {color!r}")
         color = ""
     icon = _get(tbl, "icon", str, "", where, p)
-    if len(icon) > 24:
+    if icon.startswith("img:"):
+        if not IMG_ICON_RE.match(icon):
+            p.add(f"{where}.icon", f"自己的圖要用設定畫面上傳（img:<16 位雜湊>.png），現在是 {icon!r}")
+            icon = ""
+    elif len(icon) > 24:
         p.add(f"{where}.icon", "太長（一個 emoji 或內建圖示名稱）")
         icon = ""
     common = dict(
@@ -372,6 +411,9 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         return Action(**common, keys=keys, hide_first=_get(tbl, "hide_first", bool, False, where, p))
     if atype == "command":
         argv = _str_list(tbl, "argv", where, p)
+        if len(argv) > MAX_ARGS or any(len(a) > MAX_TEXT for a in argv):
+            p.add(f"{where}.argv", f"太長（最多 {MAX_ARGS} 格、每格 {MAX_TEXT} 字）")
+            argv = ()
         if not argv:
             p.add(f"{where}.argv", "必填，例如 [\"git\", \"status\"]")
         elif not argv[0].strip():
@@ -391,6 +433,9 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         )
     if atype == "url":
         url = _get(tbl, "url", str, "", where, p)
+        if len(url) > MAX_TEXT:
+            p.add(f"{where}.url", f"太長（最多 {MAX_TEXT} 字）")
+            url = ""
         m = SCHEME_RE.match(url)
         if not m:
             p.add(f"{where}.url", f"要是完整網址（https://…），現在是 {url!r}")
@@ -415,11 +460,15 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         path = _get(tbl, "path", str, "", where, p)
         if not path.strip():
             p.add(f"{where}.path", "必填（檔案、資料夾或程式的路徑）")
+        elif len(path) > MAX_TEXT:
+            p.add(f"{where}.path", f"太長（最多 {MAX_TEXT} 字）")
         return Action(**common, path=path)
-    # menu
+    # menu：可以是空的（剛新增的球、還沒放東西），畫面上會寫「還沒有項目」
     items = _str_list(tbl, "items", where, p)
-    if not items:
-        p.add(f"{where}.items", "選單至少要一個項目（動作的 id）")
+    if len(items) > MAX_ITEMS:
+        p.add(f"{where}.items", f"太多了（最多 {MAX_ITEMS} 項；分成幾個子選單吧）")
+    if len(set(items)) != len(items):
+        p.add(f"{where}.items", "同一個項目放了兩次")
     if aid in items:
         p.add(f"{where}.items", "選單不能包含自己")
     return Action(**common, items=items)
@@ -446,6 +495,9 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     if not isinstance(raw_actions, list):
         p.add("[[actions]]", "要用 [[actions]] 寫成一串")
         raw_actions = []
+    if len(raw_actions) > MAX_ACTIONS:
+        p.add("[[actions]]", f"動作太多了（最多 {MAX_ACTIONS} 個）")
+        raw_actions = raw_actions[:MAX_ACTIONS]
     for i, tbl in enumerate(raw_actions):
         a = _action(i, tbl, p)
         if a is None:
@@ -467,10 +519,13 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     if not isinstance(bindings_raw, dict):
         p.add("[gestures.bindings]", "要是一個表格，例如 swipe_up = \"ui.show\"")
     else:
-        for g, aid in bindings_raw.items():
-            if g not in GESTURES:
-                hint = difflib.get_close_matches(g, GESTURES, n=1)
-                p.add("[gestures.bindings]", f"不認得的手勢 {g!r}，可用：{', '.join(GESTURES)}"
+        for g, aid in flatten_bindings(bindings_raw).items():
+            if not registry.valid_binding_key(g):
+                known = registry.binding_keys()
+                hint = difflib.get_close_matches(g, known, n=1)
+                simple = [k for k in known if "." not in k]
+                p.add("[gestures.bindings]", f"不認得的手勢 {g!r}，可用：{', '.join(simple)}"
+                      "（單手的手勢前面可以加 left. 或 right.）"
                       + (f"（是不是 {hint[0]!r}？）" if hint else ""))
             elif not isinstance(aid, str) or aid not in all_actions:
                 p.add(f"[gestures.bindings].{g}", f"沒有 id 是 {aid!r} 的動作")

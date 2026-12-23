@@ -18,7 +18,8 @@ from .actions import ActionResult, Dispatcher
 from .config import Config, ConfigError
 from .events import EventHub
 from .gestures.camera import CameraWorker, FakeCameraWorker, camera_support
-from .gestures.detector import GESTURES, GestureDetector
+from .gestures import registry
+from .gestures.detector import GestureDetector
 from .gestures.landmarks import HandFrame
 from .platform import Platform, PlatformError
 
@@ -70,6 +71,13 @@ class Runtime:
         self._hand_visible = False
 
         from .camera_install import CameraInstaller  # 放在這裡：它 import doctor，doctor 又會回頭找 runtime
+        from .icons import IconStore
+        from .settings import Store
+
+        self.notice = ""  # 第一次啟動、設定檔搬家之類要告訴人的一句話（網頁顯示一次）
+        self.store = Store(cfg.source) if cfg.source else None
+        self.icons = IconStore((cfg.source.parent if cfg.source else home) / "icons")
+        self.pick_path = None  # 原生的「選檔案」視窗（webview 外殼或 tkinter）；沒有就 None
 
         self.installer = CameraInstaller(
             publish=self.hub.publish, model_dir=home / "models",
@@ -102,7 +110,10 @@ class Runtime:
             "camera_install": self.installer.public(),
             "fake_camera": self.fake_camera,
             "detector": snap,
-            "gestures": list(GESTURES),
+            "gestures": [g.name for g in registry.all_gestures()],
+            "gesture_registry": registry.public(),
+            "notice": self.notice,
+            "settings": {"writable": self.store.writable()[0] if self.store else False},
             "platform": {"name": self.platform.name, "dry_run": self.platform.dry_run},
             "hotkey_error": self.hotkey_error,
         }
@@ -208,8 +219,9 @@ class Runtime:
         self.hub.publish({"type": "action", **ev})
         return result
 
-    def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False) -> str | None:
-        action_id = self.config.bindings.get(gesture)
+    def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False,
+                       hand: str | None = None) -> str | None:
+        action_id = self.config.resolve_binding(gesture, hand)
         action = self.config.action(action_id) if action_id else None
         self.hub.publish({
             "type": "gesture", "gesture": gesture, "action": action_id,
@@ -286,12 +298,14 @@ class Runtime:
 
     # ------------------------------------------------------------ 設定熱重載
 
-    def _mtime(self) -> float:
+    def _mtime(self) -> tuple[int, int]:
+        """檔案的「版本」：修改時間（奈秒）＋大小。同一秒內寫兩次也分得出來。"""
         src = self.config.source
         try:
-            return src.stat().st_mtime if src else 0.0
+            st = src.stat() if src else None
         except OSError:
-            return 0.0
+            return (0, 0)
+        return (st.st_mtime_ns, st.st_size) if st else (0, 0)
 
     def reload_if_changed(self) -> bool:
         src = self.config.source
@@ -309,6 +323,11 @@ class Runtime:
             return False
         self.apply_config(new)
         return True
+
+    def settings_applied(self, new: Config) -> None:
+        """設定畫面寫完檔：馬上套用（不等檔案監看），也記下新的 mtime，免得監看再套一次。"""
+        self.apply_config(new)
+        self._config_mtime = self._mtime()
 
     def apply_config(self, new: Config) -> None:
         old = self.config

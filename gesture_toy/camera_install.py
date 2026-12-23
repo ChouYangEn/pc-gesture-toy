@@ -175,7 +175,7 @@ class CameraInstaller:
 
         def progress(got: int, total: int) -> None:
             pct = int(got * 100 / total) if total else 0
-            if pct != last[0]:
+            if pct - last[0] >= 4 or (pct == 100 and last[0] != 100):  # 每 4% 推一次就夠
                 last[0] = pct
                 self._emit("model", step="下載手部模型…", pct=pct)
 

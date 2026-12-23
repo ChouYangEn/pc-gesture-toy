@@ -18,6 +18,18 @@ TOKEN = "test-token-123"
 BASE = f"http://127.0.0.1:{PORT}"
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path_factory, monkeypatch):
+    """每個測試都有自己的 GESTURE_TOY_HOME：設定、備份、圖示、模型都寫在 tmp，不碰真的 %APPDATA% 或 ~/.config。"""
+    from gesture_toy import paths
+
+    home = tmp_path_factory.mktemp("gt-home")
+    monkeypatch.setenv("GESTURE_TOY_HOME", str(home))
+    # 開發者自己 repo 裡的 config/actions.toml 絕對不能被測試「搬走」
+    monkeypatch.setattr(paths, "legacy_config", lambda: home / "no-legacy" / "actions.toml")
+    return home
+
+
 @pytest.fixture
 def example_config():
     return configmod.load(configmod.CONFIG_DIR / "actions.example.toml")

@@ -32,7 +32,7 @@ OK, WARN, FAIL, INFO, BUSY = "OK", "!!", "XX", "--", ".."
 
 BASE_REQ = "requirements.txt"
 CAMERA_REQ = "requirements-camera.txt"
-BASE_MODULES = ("fastapi", "uvicorn")
+BASE_MODULES = ("fastapi", "uvicorn", "tomlkit")
 CAMERA_MODULES = ("mediapipe", "cv2")
 STAMP_NAME = "gesture-toy-installed.json"
 
@@ -248,14 +248,18 @@ def check_config(r: Report, path: Path | None) -> configmod.Config | None:
         r.add(FAIL, f"Config file {shown} has {len(exc.problems)} problem(s):",
               *[f"  - {p}" for p in exc.problems[:12]],
               "  ..." if len(exc.problems) > 12 else "",
-              f"Fix: edit config\\{shown} and run start.bat again (the file must be saved as UTF-8).")
+              f"Fix: edit {shown} and run start.bat again (the file must be saved as UTF-8; "
+              "the last good copies are in the backups folder next to it).")
         return None
     n = sum(1 for a in cfg.actions.values() if not a.builtin)
     name = cfg.source.name if cfg.source else "?"
     r.add(OK, f"Config {name}: {n} actions, {len(cfg.launcher)} on the home screen, {len(cfg.bindings)} gestures bound")
-    if name == "actions.example.toml":
-        r.add(INFO, "Using the example config. To make it yours: copy config\\actions.example.toml "
-                    "to config\\actions.toml and edit that.")
+    from . import paths
+
+    if cfg.source and cfg.source.resolve() == paths.seed_config().resolve():
+        r.add(INFO, "Using the example config read-only. Start without --config to get your own copy.")
+    elif cfg.source:
+        r.add(INFO, f"Your settings live in {paths.display(cfg.source)} (edit them in GestureToy: Settings).")
     return cfg
 
 
@@ -320,7 +324,7 @@ def check_port(r: Report, port: int) -> None:
               "Starting it again only brings the running one to the front.")
     else:
         r.add(FAIL, f"Port {port} is used by another program.",
-              f"Fix: set  port = {port + 1}  under [app] in config\\actions.toml (or start with --port {port + 1}).")
+              f"Fix: set  port = {port + 1}  under [app] in your actions.toml (or start with --port {port + 1}).")
 
 
 # ---------------------------------------------------------------- 全部
