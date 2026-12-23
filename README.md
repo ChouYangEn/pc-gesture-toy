@@ -563,3 +563,54 @@ docs/                research.md、security.md、trial-week.md、roadmap.md、bu
 與 pystray（LGPL-3.0）、選配的 MediaPipe（Apache-2.0）與 OpenCV（Apache-2.0）；從原始碼跑時用 pip 安裝，不重新散布它們。
 安裝程式（GestureToy.exe）例外：它把 Python 與這些套件一起打包，每一個的授權全文在安裝資料夾的 `THIRD-PARTY-LICENSES.txt`
 （[docs/build.md](docs/build.md)）。
+
+## 參與貢獻
+
+歡迎回報問題、提點子、送 PR。開始之前請看：
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)：開發環境、測試、規矩（範例一律虛構、UTF-8、argv、不准執行請求內容的端點…）、
+  怎麼加一種動作或一個手勢、PR 要過什麼。
+- [SECURITY.md](SECURITY.md)：發現安全問題**不要開公開 issue**，用 GitHub 的私下漏洞回報。
+- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)：Contributor Covenant 2.1。
+- 開 issue 有兩種表單：回報問題（會問版本、Windows、顯示縮放、鏡頭）、功能建議或新手勢。
+
+## English
+
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+**GestureToy** is a small "life launcher" for Windows: a column of glowing orbs docked to the right edge of the screen.
+Click an orb and its items fan out to the left: hotkeys, CLI tools, URLs (in a chosen browser profile, or private/incognito),
+folders and programs. Everything is data in your own `actions.toml`, editable from a built-in settings screen.
+Optionally, a webcam lets you trigger the same actions with hand gestures (30 built-in gestures, two hands, plus gestures
+you record yourself), with a practice area that shows what the camera sees. Mouse and keyboard work fully without a
+camera. It is an experiment: success means it is still running a week later.
+
+- **Screenshots**: see the top of this README and [docs/screenshots/](docs/screenshots/)
+  (taken on Linux with `--dry-run` and a synthetic hand).
+
+  <img src="docs/screenshots/sidebar-open.jpg" alt="GestureToy sidebar with an orb's items fanned out" width="260">
+
+- **Install (Windows 10/11, x64)**: download the latest build from
+  [Releases](https://github.com/ChouYangEn/pc-gesture-toy/releases) and run it; no Python and no admin rights needed.
+  The build is not code-signed, so SmartScreen will say "unknown publisher" the first time
+  (*More info → Run anyway*); each release lists a SHA-256 to verify the download. Press **Ctrl + Alt + Space** to show or
+  hide the launcher; quit from the tray icon.
+- **Run from source**: Python 3.11+ (3.12 recommended). On Windows, double-click `start.bat`: it checks the machine,
+  creates `.venv` and installs what is missing. Or:
+  `python -m venv .venv`, `pip install -r requirements.txt` (add `requirements-camera.txt` for gestures),
+  `python -m gesture_toy`. On macOS/Linux it runs in dry-run mode (actions are only logged); `--fake-camera` shows the
+  whole gesture pipeline on a synthetic hand.
+- **Build the exe yourself**: see [docs/build.md](docs/build.md) (PyInstaller; the same steps CI runs on Windows).
+- **Develop**: `pip install -r requirements-dev.txt` and `python -m pytest` (seconds, no camera, no real key presses).
+  See [CONTRIBUTING.md](CONTRIBUTING.md#english).
+- **Privacy**: camera frames **never leave your machine**: they stay in memory only, are never saved, encoded, uploaded
+  or sent to the page (the UI only receives 21 landmark points per hand). The camera is off by default and its state is
+  always visible. The local server listens on `127.0.0.1` only and requires a random per-launch token. The only outbound
+  connection is the one-time, SHA-256-pinned hand model download (the packaged app ships the model and never goes
+  online). There is no telemetry. Details: [docs/security.md](docs/security.md); report vulnerabilities privately per
+  [SECURITY.md](SECURITY.md).
+- **License**: [Apache-2.0](LICENSE). The packaged app bundles Python and third-party packages under their own licenses;
+  their full texts ship with it as `THIRD-PARTY-LICENSES.txt`. The MediaPipe hand landmark model is published by Google
+  under Apache-2.0.
+
+Docs, comments and UI text are in Traditional Chinese; issues and pull requests in English are welcome.
