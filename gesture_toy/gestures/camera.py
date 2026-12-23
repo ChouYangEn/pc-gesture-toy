@@ -94,7 +94,7 @@ MJPG = ord("M") | (ord("J") << 8) | (ord("P") << 16) | (ord("G") << 24)  # FOURC
 EXPLORE_BACKENDS = ("CAP_DSHOW", "CAP_MSMF")  # 自動時這兩個只給窄畫面，就比一比誰的好
 
 # [camera] 裡鏡頭執行緒真的會用到的欄位：改了這些才要重開（enabled 是開關、preview 只是畫面，都不用重開）
-WORKER_FIELDS = ("device", "mirror", "width", "height", "model_path", "min_detection_confidence",
+WORKER_FIELDS = ("device", "mirror", "swap_hands", "width", "height", "model_path", "min_detection_confidence",
                  "min_tracking_confidence",
                  "num_hands", "retry")  # v0.4.0（P0 先分好類；P13 接上：num_hands 給 landmarker、retry 給開不到時的重試）
 BACKEND_LABELS = {"CAP_DSHOW": "DirectShow", "CAP_MSMF": "Media Foundation", "CAP_ANY": "OpenCV 自動選"}
@@ -221,7 +221,7 @@ class Stir:
         self._ref = self._dots(frame)
 
 
-def hands_from_result(result, width: int, height: int, mirror: bool) -> list[HandFrame]:
+def hands_from_result(result, width: int, height: int, mirror: bool, swap: bool = False) -> list[HandFrame]:
     """MediaPipe 的結果（只看 ``hand_landmarks``、``handedness``，duck typing）→ 最多兩隻 :class:`HandFrame`。
 
     左右手照 ``mirror`` 換成**你的**手（``handedness_label``）；點的座標照原樣（出了畫面就是 < 0 或 > 1）。
@@ -233,7 +233,7 @@ def hands_from_result(result, width: int, height: int, mirror: bool) -> list[Han
         pts = tuple((float(p.x), float(p.y)) for p in lms)
         zs = tuple(float(getattr(p, "z", 0.0) or 0.0) for p in lms)  # 深度：手勢庫算手指彎曲要用
         cats = cats_all[i] if i < len(cats_all) else []
-        side = handedness_label(cats[0].category_name if cats else "", mirror)
+        side = handedness_label(cats[0].category_name if cats else "", mirror, swap)
         score = float(getattr(cats[0], "score", 1.0) or 1.0) if cats else 1.0
         hands.append(HandFrame(pts, aspect=width / height if height else 4 / 3, handedness=side, z=zs, score=score))
     return hands
@@ -975,7 +975,7 @@ class CameraWorker(threading.Thread):
             result = hands.detect(rgb, ts)
             t_infer = clock()
             del rgb  # 影像到此為止，只留下關鍵點
-            found = hands_from_result(result, w, h, s.mirror)
+            found = hands_from_result(result, w, h, s.mirror, getattr(s, "swap_hands", False))
             self.sink.on_frame(t, found)
             if perf is not None:
                 perf.processed(t, t_start, (t_prep - t_start) * 1000, (t_infer - t_prep) * 1000, clock(), len(found))

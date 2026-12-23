@@ -253,6 +253,7 @@ class CameraSettings:
     enabled: bool = True  # 啟動時開鏡頭——只在鏡頭套件與手部模型都已經在的時候（runtime.start）；寫 false 就不開
     device: int = 0
     mirror: bool = True
+    swap_hands: bool = False  # 左右手標反了（有些鏡頭驅動自己先鏡像過）：true＝對調
     width: int = 0   # 0＝自動：用鏡頭最寬的視野（16:9 優先；gestures/camera.py 的 AUTO_MODES）。舊版預設的 640×480 也當自動
     height: int = 0
     preview: bool = True
@@ -543,6 +544,7 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
         enabled=_get(tbl, "enabled", bool, True, w, p),
         device=_get(tbl, "device", int, 0, w, p, lo=0, hi=63),
         mirror=_get(tbl, "mirror", bool, True, w, p),
+        swap_hands=_get(tbl, "swap_hands", bool, False, w, p),
         width=_size(tbl, "width", 160, 3840, p),
         height=_size(tbl, "height", 120, 2160, p),
         preview=_get(tbl, "preview", bool, True, w, p),
