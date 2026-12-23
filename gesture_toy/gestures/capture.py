@@ -10,9 +10,12 @@
   推論做完拿的永遠是最新的，舊的直接丟（報告裡的「跳過舊的」）。
 - **時間戳是拍到的那一刻**：以前是「開始推論」的時間，推論慢的時候每一格的間隔被拉長，同一個滑動在手勢庫看起來
   變慢、變短（量過：推論 60 ms、畫面排隊時，比較像真人的滑動的成功率從 89% 掉到 73%）。
-- **沒看到手的時候省一點**（:class:`Pacer`）：連續 ``idle_after`` 秒沒看到手就降到 ``idle_fps``（還是會馬上看到手伸進來，
-  最多晚一格）；看到手立刻回到每一格都做。沒有任何東西要用手（沒綁手勢、沒開工具列導覽、沒開畫面、沒開空中滑鼠）
-  時更省（``rest_fps``）。MediaPipe 沒看到手的時候每一格都要在整張畫面找手掌（約 12 ms），是鏡頭開著時最大的固定成本。
+- **沒看到手的時候省一點**（:class:`Pacer`）：連續 ``idle_after`` 秒沒看到手就降到 ``idle_fps``；看到手立刻回到每一格都做。
+  沒有任何東西要用手（沒綁手勢、沒開工具列導覽、沒開畫面、沒開空中滑鼠）時更省（``rest_fps``）。
+  MediaPipe 沒看到手的時候每一格都要在整張畫面找手掌，是鏡頭開著時最大的固定成本。
+- **閒置時畫面一動就馬上做**（``wake``，2026-12-23）：降速的那段等待裡每來一格就問 ``wake.changed(frame)``
+  （鏡頭那邊的 :class:`~gesture_toy.gestures.camera.Stir`：跟上一次處理的那一格比，有沒有一塊變了）；變了＝手可能伸進來了，
+  這一格**馬上**處理，不等閒置的間隔（以前手伸進來最多晚 1/15 秒、沒東西要用手時晚 1/5 秒才第一次被看到）。
 
 隱私：畫面只在這個信箱裡待到被處理或被下一格換掉，關鏡頭時清空（:meth:`FrameSlot.close`）。
 
@@ -105,16 +108,19 @@ class Processor(threading.Thread):
     """
 
     def __init__(self, slot: FrameSlot, process: Callable[[Any, float], int], *, pacer: Pacer | None = None,
-                 perf=None, clock: Callable[[], float] = time.monotonic, name: str = "camera-infer") -> None:
+                 perf=None, clock: Callable[[], float] = time.monotonic, name: str = "camera-infer",
+                 wake: Any = None) -> None:
         super().__init__(name=name, daemon=True)
         self.slot = slot
         self.process = process
         self.pacer = pacer
         self.perf = perf
         self.clock = clock
+        self.wake = wake      # 有 changed(frame) -> bool、remember(frame) 的物件（camera.Stir）；None＝閒置時照間隔等
         self.error: BaseException | None = None
         self.mode = ""
         self.processed = 0
+        self.woken = 0        # 閒置時畫面動了、提早處理的次數
         self._stop_event = threading.Event()
 
     def stop(self) -> None:
@@ -136,11 +142,19 @@ class Processor(threading.Thread):
                 self.mode = mode
                 if self.perf is not None:
                     self.perf.set_mode(mode)
+            item = None
             if self.pacer is not None:
-                wait = last_start + self.pacer.interval(mode) - self.clock()
-                if wait > 0 and self._stop_event.wait(wait):  # 中間進來的格子只留最新的一格
-                    break
-            item = self.slot.take(timeout=0.5)
+                until = last_start + self.pacer.interval(mode)
+                if until > self.clock():
+                    if self.wake is None:
+                        if self._stop_event.wait(until - self.clock()):  # 中間進來的格子只留最新的一格
+                            break
+                    else:
+                        item = self._doze(until)  # 畫面動了就提早回來
+                        if self._stop_event.is_set():
+                            break
+            if item is None:
+                item = self.slot.take(timeout=0.5)
             if item is None:
                 if self.slot.closed:
                     break
@@ -148,10 +162,41 @@ class Processor(threading.Thread):
             frame, t = item
             last_start = self.clock()
             seen = self.process(frame, t)
+            if self.wake is not None and mode != "active":
+                self._remember(frame)
             del frame, item
             self.processed += 1
             if seen:
                 last_hand = self.clock()
+
+    def _doze(self, until: float) -> tuple[Any, float] | None:
+        """閒置的等待：每來一格問 ``wake.changed``；變了＝馬上回傳這一格。時間到了回傳最新的一格（可能是 None）。"""
+        held = None
+        while not self._stop_event.is_set():
+            left = until - self.clock()
+            if left <= 0:
+                newer = self.slot.take(timeout=0.0)
+                return newer if newer is not None else held
+            got = self.slot.take(timeout=left)
+            if got is None:
+                if self.slot.closed:
+                    return None
+                continue
+            held = got
+            try:
+                stirred = bool(self.wake.changed(got[0]))
+            except Exception:  # noqa: BLE001 — 只是提早，算不出來就照間隔等
+                stirred = False
+            if stirred:
+                self.woken += 1
+                return held
+        return None
+
+    def _remember(self, frame: Any) -> None:
+        try:
+            self.wake.remember(frame)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ---------------------------------------------------------------- 光線與速度的提示（計畫 4.7；只給畫面）

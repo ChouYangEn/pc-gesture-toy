@@ -8,7 +8,7 @@ docs/plans/camera-controller.md 4.1（讓位、鍵盤帶、主手）。約定：
 
 每一隻手（:class:`_Track`，:data:`HAND_STATES`）::
 
-    away ──看到手──▶ settling ──穩 SETTLE 秒（不是握拳、不在邊緣帶、不在鍵盤帶、不是遠的手）──▶ present
+    away ──看到手──▶ settling ──穩 SETTLE 秒（用手選 SETTLE_NAV；不是握拳、不在最邊上、不在鍵盤帶、不是遠的手）──▶ present
       ▲                ▲   ▲                                                                  │
       │                │   └──握拳 FIST_HOLD 秒／鍵盤帶／實體滑鼠（讓位）結束了：重新對位──────┤
       └──超過寬限──── grace ◀──看不到手──────────────────────────────────────────────────────┘
@@ -41,7 +41,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Mapping
 
 from ..hooks import Extension
-from .landmarks import FINGERS, INDEX_TIP, HandFrame
+from .landmarks import FINGERS, INDEX_TIP, WRIST, HandFrame
+from .library.poses import FIST_MAX_REACH
 from .strokes import ema_weight
 
 log = logging.getLogger(__name__)
@@ -59,14 +60,17 @@ OCCUPIED = ("face", "size", "unsure", "reach", "jump")  # 手在忙的原因（4
 
 # ---------------------------------------------------------------- 寫死的數字（安全；量過才改，改了測試一起改）
 LOST_GRACE = 0.3      # 看不到手這麼久之內當作沒離開（追蹤閃一下）；用手選、捏的試用期也用這個
-SETTLE = 0.4          # 回來要穩多久才接手（對位）
+SETTLE = 0.4          # 回來要穩多久才接手（對位）：空中滑鼠（會點；打字、講話的手要靠它不點）
+SETTLE_NAV = 0.25     # 用手選（工具列）的對位：0.4 時「手舉起來、停一下、捏」常常還沒對位完就捏了（那一下不算）；
+                      # 回來絕不進入的是 need_release（帶著捏回來要先放開），不是這個時間（2026-12-23 偵測範圍與效能）
 FIST_HOLD = 0.3       # 握拳多久算離開（離合器）
 DRAG_GRACE = 1.0      # 抓著東西（拖曳、用手選的一次捏）時在畫面中間跟丟：按著、定住，最多這麼久（4.3；量過再定 0.5～1.0）
 EDGE_EXIT = 0.3       # 從邊緣出去（不見之前在邊緣帶而且往外）：這麼久之後放開
 REGRAB = 1.5          # 跟丟之後回來的手離不見的地方幾個手掌以內＝同一隻手、接著抓
 DRAG_MAX = 30.0       # 拖曳最久按著多久（之後一定放開；研究 4.10）
-EDGE_WARN = 0.08      # 畫面四周這麼寬（比例）＝快出畫面了（預警；回來時在這裡面不對位）
-EDGE_BLOCK = 0.04     # 這麼寬＝不點（在這裡開始的捏不算；空中滑鼠的 EDGE_BAND 是同一個數字）
+EDGE_WARN = 0.08      # 畫面四周這麼寬（比例）＝快出畫面了（**只預警**：手在這一圈裡照樣對位、照樣能用；2026-12-23 以前
+                      # 在這裡面不對位，畫面四周 8% 一圈的用手選、空中滑鼠都不能用＝擁有者說的「範圍越改越小」）
+EDGE_BLOCK = 0.04     # 這麼寬＝已經在最邊上：不點（在這裡開始的捏不算）、還在進來（不對位）；空中滑鼠的 EDGE_BAND 是同一個數字
 EDGE_HOLD = 0.4       # 預警出現後至少留這麼久（在邊上晃不要一直閃）
 OUTWARD = 0.05        # 往外的速度（畫面比例／秒）至少這麼快才算「往外」
 OWNER_GRACE = 0.5     # 擁有者的手離開多久，別的手才能接手（還要穩 SETTLE 秒）
@@ -99,6 +103,8 @@ YIELD_PX = 8.0        # 游標跟我們送的位置差超過這麼多像素＝�
 YIELD_QUIET = 1.0     # 實體滑鼠停這麼久才接回（之後手還要穩 SETTLE 秒）
 SENT_KEEP = 0.5       # 我們送出的游標位置留多久（Windows 處理 SendInput 不是同步的）
 PINCH_ON = 0.35       # 握拳的判斷：拇指尖到食指尖比這個近＝捏住，不算握拳（跟 [gestures] pinch_on 的預設一樣）
+# 握拳還要四個指尖都收回手掌附近（手腕到指尖 ≤ FIST_MAX_REACH 個手掌，跟手勢庫的「握拳」同一個數字）：只看「手指沒伸直」的話，
+# 放鬆、半彎的手（捏之前、講話時最常見的手）也算握拳，0.3 秒就把用手選暫停（2026-12-23：快速捏一下的範圍 86% → 4%）
 
 
 @dataclass(frozen=True)
@@ -138,6 +144,23 @@ def leaving(points: tuple[tuple[float, float], ...], vel: tuple[float, float]) -
     if dist < EDGE_BLOCK or (dist < EDGE_WARN and out > OUTWARD):
         return name
     return ""
+
+
+def fist_reach(f: HandFrame) -> float:
+    """四個指尖離手腕最遠的那一個（手掌的倍數）：握拳約 0.7～0.9、放鬆半彎的手 1.2～1.6、張開 1.7～2.0。"""
+    w = f.p(WRIST)
+    size = max(f.palm_size, 1e-4)
+    return max(math.dist(w, f.p(FINGERS[n][3])) for n in FINGERS) / size
+
+
+def nearest_edge(points: tuple[tuple[float, float], ...]) -> str:
+    """這幾個點最靠近畫面的哪一邊（:data:`EDGES` 之一，不含 ""）。"""
+    best = ("", math.inf)
+    for x, y in points:
+        for name, dist in (("left", x), ("right", 1.0 - x), ("top", y), ("bottom", 1.0 - y)):
+            if dist < best[1]:
+                best = (name, dist)
+    return best[0]
 
 
 def edge_distance(points: tuple[tuple[float, float], ...]) -> float:
@@ -328,7 +351,11 @@ class Presence:
         curled = sum(not v for v in ext.values())
         self._rhythm(t, tr, ext["middle"] + ext["ring"] + ext["pinky"])  # 手型不看食指：捏一下、指一下不算換手型
         # ---- 握拳（四指全收、不是捏住；捏的時候另外三指是鬆的）、鍵盤帶、遠的手
-        if curled == 4 and not pinching and f.pinch_ratio > PINCH_ON:
+        # 握拳：四指收起、不是捏。用手選另外要指尖都收回手掌附近（真的拳頭）：放鬆半彎的手是捏之前最常見的手，
+        # 2026-12-23 以前它也算握拳，快速捏一下的範圍 86% → 4%。空中滑鼠照舊（四指收起就算）：打字、講話、拿東西的手
+        # 都是四指收起，算「離開」才不會點（tests/test_everyday.py 的 A4）
+        fist_like = curled == 4 and not pinching and f.pinch_ratio > PINCH_ON
+        if fist_like and (ctx.consumer == "mouse" or fist_reach(f) <= FIST_MAX_REACH):
             tr.fist_since = t if tr.fist_since is None else tr.fist_since
         else:
             tr.fist_since = None
@@ -371,13 +398,17 @@ class Presence:
         elif was_blocked:
             self._enter(t, tr, pinching)  # 張開了、離開鍵盤帶了：重新對位（還捏著的要先放開）
         if tr.phase == "settling":
-            if edge_distance((tr.norm,)) < EDGE_WARN:
-                tr.since = t  # 在邊緣帶：還在進來（或要出去），不對位
-            elif t - tr.since >= SETTLE:
+            if edge_distance((tr.norm,)) < EDGE_BLOCK:
+                tr.since = t  # 手掌中心在最邊上：還在進來（或要出去），不對位（預警帶 EDGE_WARN 只預警，不擋）
+            elif t - tr.since >= (SETTLE if ctx.consumer == "mouse" else SETTLE_NAV):
                 tr.phase, tr.reanchor, tr.released = "present", False, False
                 tr.accepted = True
-        if started and (tr.phase != "present" or edge_distance((tr.norm, tr.tip)) < EDGE_BLOCK):
-            tr.need_release = True  # 對位中、在最邊上開始的捏不算（正在進來或離開）：放開再捏
+        # 對位中開始的捏不算（正在進來）；在最邊上開始的捏：空中滑鼠（點擊）四邊都不算，用手選只有下緣不算（鍵盤、桌上的手；
+        # 2026-12-23 以前四邊都擋：指尖在畫面最邊上的快速捏一下全部被擋，左右兩欄、最上面一列都不能用）
+        at_edge = edge_distance((tr.norm, tr.tip)) < EDGE_BLOCK and (
+            ctx.consumer == "mouse" or nearest_edge((tr.norm, tr.tip)) == "bottom")  # 下緣＝鍵盤、桌上的手
+        if started and (tr.phase != "present" or at_edge):
+            tr.need_release = True  # 放開再捏
 
     def _missing(self, t: float, tr: _Track, holding: bool) -> None:
         if tr.phase == "away":
