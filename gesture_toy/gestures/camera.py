@@ -361,26 +361,79 @@ class DeviceGate:
 DEVICE_GATE = DeviceGate()
 
 
+SECOND_HAND_EVERY = 6  # 只看到一隻手的時候：每幾格才用「兩隻手」的模型找一次第二隻手（:class:`HandSearch`）
+
+
+class HandSearch:
+    """``num_hands = 2`` 時，只看到一隻手的那幾格怎麼省（2026-12-23「效能越改越差」）。
+
+    MediaPipe 的 VIDEO 模式追到的手比 ``num_hands`` 少時，**每一格**都要在整張畫面再找一次手掌：畫面裡只有一隻手的時候
+    （最常見），兩隻手的模型一格要 18～19 ms，只找一隻手的模型 10 ms（4 核心開發機、640 寬，docs/research.md）。
+    MediaPipe 不能中途改 ``num_hands``，所以建兩個：上一格只有一隻手 → 這一格用只追一隻手的那個，每 :data:`SECOND_HAND_EVERY`
+    格（30 fps 時一秒 5 次）才用兩隻手的那個找第二隻手；找到第二隻就每一格都用兩隻手的；只追一隻的那個跟丟了，同一格馬上
+    改用兩隻手的再找一次（不會少看一格）。代價：第二隻手伸進來最多晚 :data:`SECOND_HAND_EVERY` 格才被看到（雙手張開停住要 1 秒，
+    另一隻手的武裝要停 0.5 秒，都在裡面）。純 Python：只決定這一格用哪一個（測試直接造）。"""
+
+    def __init__(self, every: int = SECOND_HAND_EVERY) -> None:
+        self.every = max(1, every)
+        self.last = 0     # 上一格看到幾隻手
+        self.since = 0    # 離上一次用兩隻手的模型幾格
+
+    def one(self) -> bool:
+        """這一格先用只追一隻手的那個嗎。"""
+        return self.last == 1 and self.since < self.every - 1
+
+    def ran(self, one: bool, n: int) -> None:
+        self.since = self.since + 1 if one else 0
+        self.last = n
+
+
+def _count(result) -> int:
+    return len(getattr(result, "hand_landmarks", None) or [])
+
+
 class _MediaPipeHands:
-    """MediaPipe Hand Landmarker（:func:`landmarker_options`：VIDEO 模式、兩隻手、整個畫面）。測試換成假的。"""
+    """MediaPipe Hand Landmarker（:func:`landmarker_options`：VIDEO 模式、兩隻手、整個畫面）。測試換成假的。
+    兩隻手的時候另外建一個只追一隻手的（:class:`HandSearch`）：只看到一隻手的格子用它，推論快將近一倍。"""
 
     def __init__(self, model: Path, s) -> None:
         import mediapipe as mp  # 選配套件：只在真的開鏡頭時才載入
         from mediapipe.tasks.python import BaseOptions, vision
 
         opts = landmarker_options(s)
-        options = vision.HandLandmarkerOptions(
-            base_options=base_options(model, BaseOptions),
-            running_mode=vision.RunningMode[opts.pop("running_mode")], **opts,
-        )
+        mode = vision.RunningMode[opts.pop("running_mode")]
+
+        def make(n: int):
+            options = vision.HandLandmarkerOptions(base_options=base_options(model, BaseOptions), running_mode=mode,
+                                                   **{**opts, "num_hands": n})
+            return vision.HandLandmarker.create_from_options(options)
+
         self._mp = mp
-        self._landmarker = vision.HandLandmarker.create_from_options(options)
+        self._one = make(1) if opts["num_hands"] > 1 else None
+        try:
+            self._landmarker = make(opts["num_hands"])
+        except BaseException:
+            if self._one is not None:
+                _close_quietly(self._one)
+            raise
+        self.search = HandSearch()
 
     def detect(self, rgb, ts_ms: int):
         mp = self._mp
-        return self._landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts_ms)
+        image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+        search = self.search
+        if self._one is not None and search.one():
+            result = self._one.detect_for_video(image, ts_ms)
+            if _count(result) == 1:
+                search.ran(True, 1)
+                return result
+        result = self._landmarker.detect_for_video(image, ts_ms)  # 兩隻手的（或只追一隻的跟丟了：同一格再找一次）
+        search.ran(False, _count(result))
+        return result
 
     def close(self) -> None:
+        if self._one is not None:
+            _close_quietly(self._one)
         self._landmarker.close()
 
 
