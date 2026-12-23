@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import argparse
+import math
+import random
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterable, Sequence
 
 from . import link
@@ -20,7 +22,7 @@ from .detector import PRESETS, DetectorConfig
 from .hands import HandTracker
 from .library import GestureEngine
 from .library.frame import Frame
-from .library.realistic import negative_set, swipe_set
+from .library.realistic import camera_view, negative_set, random_swipe, swipe_frames, swipe_set
 from .synthetic import library_frames
 
 # 預設設定檔綁的滑動（往下滑預設不綁：放下手太像下滑）
@@ -87,6 +89,74 @@ def false_triggers(det: DetectorConfig, n_each: int = 30, seed: int = 0,
         total[name] += 1
         bad[name] += bool(fired)
     return total, bad
+
+
+def jittered(frames: Sequence[Frame], jitter: float, seed: int = 0) -> list[Frame]:
+    """每一格的時間戳加上 ±``jitter`` 秒的抖動（USB 鏡頭送來的間隔本來就不整齊），保持遞增。"""
+    if jitter <= 0:
+        return list(frames)
+    rng = random.Random(seed)
+    out: list[Frame] = []
+    last = -math.inf
+    for f in frames:
+        t = max(f.t + rng.uniform(-jitter, jitter), last + 1e-3)
+        last = t
+        out.append(replace(f, t=t))
+    return out
+
+
+@dataclass
+class Timing:
+    """一組條件（fps、抖動）下的滑動：成功率與「多快」。"""
+
+    fps: float
+    jitter: float
+    total: int = 0
+    ok: int = 0
+    onset_to_fire: list = field(default_factory=list)   # 開始滑 → 觸發（秒）
+    hold_to_armed: list = field(default_factory=list)   # 張開停住 → 武裝好（秒）
+
+    @property
+    def rate(self) -> float:
+        return self.ok / self.total if self.total else 0.0
+
+    @staticmethod
+    def pct(xs: list, p: float) -> float:
+        v = sorted(xs)
+        return v[min(len(v) - 1, max(0, math.ceil(p * len(v)) - 1))] if v else math.nan
+
+
+def timed(det: DetectorConfig, fps: float = 30.0, jitter: float = 0.0, n: int = 30, seed: int = 0,
+          directions: Sequence[str] = ("up", "left", "right"), enabled: Iterable[str] | None = DEFAULT_BOUND) -> Timing:
+    """比較像真人的滑動在鏡頭 ``fps``、時間戳抖動 ``jitter`` 秒之下（便宜的鏡頭在暗的地方會掉到 15 fps）：
+    成功率、開始滑 → 觸發、張開停住 → 武裝好。門檻都是秒數，fps 掉一半不該差很多（``tests/test_perf_budget.py``）。"""
+    out = Timing(fps, jitter)
+    for d in directions:
+        for i in range(n):
+            s = random_swipe(d, random.Random(f"{d}:{seed}:{i}"))
+            frames = jittered(camera_view(swipe_frames(s, seed=i, fps=fps), seed=i), jitter, seed=i)
+            hold_start = 0.3 + 0.4  # swipe_frames：0.3 秒沒有手、0.4 秒舉起來，之後停住
+            onset = hold_start + s.hold + ((0.12 + 0.1 * s.dip) if s.dip > 0 else 0.0)
+            tracker = HandTracker(det)
+            engine = GestureEngine(link.engine_config(det), enabled=enabled)
+            fired: list[tuple[str, str, float]] = []
+            armed = None
+            t0 = frames[0].t if frames else 0.0
+            for t, hands in library_frames(frames):
+                tracker.update(t, hands)
+                for e in engine.update(link.to_frame(t, tracker.last)):
+                    if e.name == "clutch" and e.phase == "hold" and armed is None:
+                        armed = t - t0
+                    elif e.phase == "fire":
+                        fired.append((e.name, e.hand, t - t0))
+            hand = "left" if s.hand.lower().startswith("l") else "right"
+            out.total += 1
+            if [(g, h) for g, h, _ in fired] == [(f"motion.swipe_{d}", hand)]:
+                out.ok += 1
+                out.onset_to_fire.append(fired[0][2] - onset)
+            if armed is not None:
+                out.hold_to_armed.append(armed - hold_start)
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:

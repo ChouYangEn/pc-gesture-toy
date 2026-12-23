@@ -187,6 +187,7 @@ python -m gesture_toy --port 8800      # 換 port
 python -m gesture_toy --no-browser     # 不自動開視窗（網址會印在主控台，含這次的 token）
 python -m gesture_toy --dry-run        # 什麼都不真的做，只記錄（試設定用）
 python -m gesture_toy --fake-camera    # 用合成的手示範整條手勢管線（隱含 --dry-run）
+python -m gesture_toy --perf 20        # 覺得慢：開鏡頭 20 秒、印效能報告（動作不會真的執行；GestureToy 開著的話先結束它）
 python run.py                          # 等於 python -m gesture_toy
 ```
 
@@ -567,6 +568,8 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   手勢偵測是用合成的關鍵點序列測的。第一次在 Windows 上用，`[gestures]` 的數字可能要調。
 - **便宜的 webcam 揮太快會糊掉**，MediaPipe 會「看不到手」幾格。偵測器有容忍（掉幾格沒關係；
   手在高速中消失、已經走了六成距離也算），但光線暗的時候還是會漏。房間亮一點、鏡頭 30 fps 最好。
+- **覺得慢、要試好幾次**：設定 →「效能」看鏡頭真的給幾 fps（暗的時候常常只剩一半）、推論幾 ms、武裝被打斷幾次，
+  按「複製效能報告」貼給我們（只有數字，沒有影像、路徑、名字）。量法與開發機上的數字：[docs/research.md](docs/research.md)「效能」。
 - **把視窗叫到前面**：Windows 只讓「剛收到使用者輸入」的程式搶前景。用手勢叫的時候會先送一下 Alt 解鎖，
   大多數情況可以；不行的話視窗會在工作列閃，按一下就好。
 - **虛擬桌面**：啟動器視窗在哪個桌面，叫出時 Windows 可能會跳回那個桌面。想讓它在每個桌面都出現：
@@ -610,14 +613,17 @@ gesture_toy/
   gestures/          library/（手勢庫：70 個內建手勢（含手指組合）＋自訂手勢，唯一會觸發的地方，docs/gestures.md）、link（鏡頭的手接到手勢庫）、
                      registry（能綁的名字、舊名字）、landmarks、detector（武裝動畫、沒滑成的原因）、strokes（滑動的裁判）、
                      hands（兩隻手、捏、指標）、navigator（捏住上下選、快速捏一下進入：只送 nav 事件、不執行）、camera（鏡頭）、
-                     model（模型快取）、synthetic（合成的手）、swipelab（量滑動的成功率與誤觸）
+                     capture（鏡頭只讀、推論只拿最新的一格）、model（模型快取）、synthetic（合成的手）、
+                     swipelab（量滑動的成功率、誤觸、不同 fps 下要幾秒）
+  perf.py            效能的數字與報告（設定的「效能」頁、--perf）
   lab/               實驗室（測試中、預設關）：air_mouse.py（空中滑鼠；真的動游標的是 platform/mouse.py）
   web/               index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                      settings.js（設定）＋practice.js（練習場、手勢盒）＋fingers.js（手指組合的選擇器，兩邊共用）＋
-                     nav.js（用手操作的焦點圈、空中滑鼠的橫幅）＋lab.js（設定裡的「用手操作工具列」「實驗室」）、icons.js（原生，沒有 build）
+                     nav.js（用手操作的焦點圈、空中滑鼠的橫幅）＋lab.js（設定裡的「用手操作工具列」「實驗室」）＋
+                     perf.js（設定裡的「效能」）、icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）
 tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
-tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）
+tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）、perf_report.py（量哪裡花時間）
 start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
 packaging/           PyInstaller spec、瘦身規則、入口、圖示、授權清單；Inno Setup 安裝程式（gesture_toy.iss、build.ps1、smoke_test.ps1）（docs/build.md）
 .github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、包安裝程式並實際裝／升級／解除安裝、發 prerelease

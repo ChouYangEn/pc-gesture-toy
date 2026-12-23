@@ -54,6 +54,7 @@ python3 -m venv .venv
 | 鏡頭是選配：`import cv2`／`mediapipe` 只能在真的開鏡頭的那條路上 | 沒裝鏡頭套件其他功能照常 | `test_library_catalog.py`、`test_runtime.py` |
 | 平台相關的東西只在 `gesture_toy/platform/`；使用者資料放哪只在 `gesture_toy/paths.py` | 之後才加得了 macOS；exe 不准寫東西在自己旁邊 | `test_settings.py::test_config_dir_per_system`、`test_packaging.py::test_frozen_app_keeps_user_data_out_of_its_folder`（平台層的界線靠 review） |
 | 網頁裡設定檔來的字一律 `textContent`；沒有 SPA 框架、沒有 build step、不從網路載字型或腳本 | 沒有 XSS 入口；CSP `script-src 'self'` | `test_web.py` |
+| 手勢的門檻、平滑**一律用秒，不用格數**（平滑用 `strokes.ema_weight`）；鏡頭的時間戳是拍到的時間 | 便宜的鏡頭在暗的地方掉到 15 fps、推論慢的時候會跳格：照格數算的規則會跟著變慢、變難 | `test_perf_budget.py` |
 
 ## 怎麼加一種動作（`type`）
 

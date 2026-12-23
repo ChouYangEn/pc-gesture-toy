@@ -61,7 +61,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - 技術棧：Python 3.11+、FastAPI、Uvicorn、原生 JS／CSS。**沒有 SPA 框架、沒有 build step**、不從網路載字型或腳本（CSP 也不准）。
 - 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG（`tests/test_web.py` 掃）。
 - 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來
-  （`lab.js` 用 `window.GTSettingsExtra` 往設定畫面加「用手操作工具列」「實驗室」兩頁；`nav.js` 畫用手操作的焦點、空中滑鼠的橫幅）；
+  （`lab.js` 用 `window.GTSettingsExtra` 往設定畫面加「用手操作工具列」「實驗室」兩頁，`perf.js` 再把它包起來加「效能」一頁；
+  `nav.js` 畫用手操作的焦點、空中滑鼠的橫幅）；
   開著時要告訴 server（`POST /api/ui/panel`）：外殼不自動收起、練習場裡手勢不執行。
 - 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、對話框、抽屜、顯示／收起），畫面是 layout 的事——
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
@@ -106,19 +107,23 @@ gesture_toy/
   runtime.py    設定＋平台＋鏡頭＋偵測器＋事件＋外殼
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
   events.py     執行緒 → asyncio → SSE
+  perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
-                navigator（用手操作工具列：只送 nav 事件）、camera（選配）、model、
+                navigator（用手操作工具列：只送 nav 事件）、camera（選配）、capture（鏡頭執行緒只讀、推論執行緒只拿最新的一格、
+                沒手時省一點；純 Python）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
-                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js、icons.js、favicon.svg
+                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）、
+                icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
-tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）
+tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）、
+                              perf_report.py（量哪裡花時間：Python 管線、手勢要幾秒、鏡頭排隊的模型、選配的 MediaPipe 推論）
 packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單（notices.py＋
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
@@ -135,6 +140,8 @@ python -m gesture_toy --doctor         # 檢查環境（start.bat 先跑它；--
 python -m gesture_toy --check          # 只檢查設定檔
 python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
 python -m gesture_toy --selftest out.txt  # 檢查這一份程式（exe：GestureToy.exe --selftest out.txt）
+python -m gesture_toy --perf 20        # 開鏡頭 20 秒、印效能報告（dry-run；跟設定「效能」頁的「複製效能報告」同一份）
+python tools/perf_report.py            # 開發用：量哪裡花時間（--infer 加上 MediaPipe；數字在 docs/research.md「效能」）
 python -m gesture_toy --stop           # 請同一個資料夾在跑的那一份結束（安裝程式用；docs/security.md）
 tools\build-installer.bat              # 在 Windows 上建 dist\GestureToy-Setup-<版本>.exe（docs/build.md）
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1   # 試裝、跑、升級、解除安裝（不碰真的設定）
@@ -161,6 +168,9 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 
 - 手勢庫接上 GestureToy：`tests/test_gesture_link.py`（一個動作只觸發一次、舊名字、只評估有綁的、參數、目錄端點、錄自訂手勢）；
   手勢庫本身：`tests/test_library_*.py`（`library/synth.py` 的 3D 合成手；`synthetic.library_frames` 換成鏡頭送出來的樣子）。
+- 效能：`tests/test_perf_budget.py`（Python 管線的預算、門檻照秒數算：15／30 fps＋時間戳抖動、只處理最新的一格（假的鏡頭、
+  假的 cv2／mediapipe）、沒手時省一點、給網頁的快照節流、報告沒有個人資料、`--perf`、叫出來時先擺視窗再搶焦點）。
+  **鏡頭的時間戳是拍到的時間**、平滑照時間算（`strokes.ema_weight`）、新的門檻一律用秒不用格數（鏡頭在暗的地方會掉到 15 fps）。
 - 偵測器：`tests/test_detector.py` 用 `gestures/synthetic.py` 產生的關鍵點序列（武裝、逾時、四個方向、慢慢飄、抖動、
   掉格、模糊消失、跳動、冷卻）；`tests/test_hands.py` 用 `frames2` 測兩隻手、捏的 hysteresis、指標、雙手張開、左右手、
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。

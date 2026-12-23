@@ -42,9 +42,14 @@
     return { easing: 'linear(' + pts.join(', ') + ')', ms: Math.round(dur * 1000) };
   }
   const HAS_LINEAR = window.CSS && CSS.supports('animation-timing-function', 'linear(0, 0.5, 1)');
-  const RISE = HAS_LINEAR ? spring(0.62, 0.7, 64) : { easing: 'cubic-bezier(.2, 1.3, .3, 1)', ms: 900 };
-  const ROW = HAS_LINEAR ? spring(0.44, 0.74, 48) : { easing: 'cubic-bezier(.2, 1.2, .3, 1)', ms: 620 };
-  const SOFT = HAS_LINEAR ? spring(0.5, 0.86, 40) : { easing: 'cubic-bezier(.16, 1, .3, 1)', ms: 560 };
+  // 升起來：叫出來的那一刻就要看得到（擁有者：「慢悠悠打開」）。以前 0.62 秒的彈簧＋每顆晚 52 ms，最後一顆約 0.8 秒才到；
+  // 現在約 0.24 秒到位（還是稍微衝過頭一點點），每顆晚 16 ms、最多晚 110 ms：全部 0.35 秒內到。
+  const RISE = HAS_LINEAR ? spring(0.36, 0.8, 48) : { easing: 'cubic-bezier(.2, 1.25, .3, 1)', ms: 420 };
+  const RISE_STAGGER = 16;   // 每顆球晚幾 ms
+  const RISE_STAGGER_MAX = 110;
+  // 選項一排滑開、焦點移動（ROW）與打開一顆球的那一疊（SOFT）：同樣約 0.2 秒到位，彈的感覺不變
+  const ROW = HAS_LINEAR ? spring(0.36, 0.76, 48) : { easing: 'cubic-bezier(.2, 1.2, .3, 1)', ms: 460 };
+  const SOFT = HAS_LINEAR ? spring(0.4, 0.86, 40) : { easing: 'cubic-bezier(.16, 1, .3, 1)', ms: 440 };
   const root = document.documentElement.style;
   root.setProperty('--spring-row', ROW.easing);
   root.setProperty('--spring-row-ms', ROW.ms + 'ms');
@@ -80,6 +85,12 @@
 
     const reduce = () => core.reduceMotion.matches;
     const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+    // 每一格（rAF）都會跑的地方只在值變了才寫 DOM：寫了一樣的值也會讓瀏覽器重算樣式
+    const setData = (node, key, v) => { if (node && node.dataset[key] !== v) node.dataset[key] = v; };
+    const setAttr = (node, key, v) => { if (node && node.getAttribute(key) !== v) node.setAttribute(key, v); };
+    let stateColor = '';
+    let stateColorOf = '';
+    const arcShown = new WeakMap(); // 進度圈上一次寫的值
     function setGlyph(name) {
       if (name === glyphName) return;
       glyphName = name;
@@ -703,20 +714,21 @@
       rootEl().classList.remove('is-sunk');
       if (reduce() || !Element.prototype.animate) return;
       const vh = window.innerHeight;
+      // 一開始就看得到（不從全透明、不從畫面最底下飛上來）：距離短、起點半透明，一出現就能點、能用鍵盤
       riseTargets().forEach((t, i) => {
         const r = t.getBoundingClientRect();
-        const dy = Math.min(560, vh - r.top + 40);
+        const dy = Math.min(220, vh - r.top + 40);
         anims.push(t.animate([
-          { transform: 'translateY(' + dy + 'px) scale(.55)', opacity: 0 },
+          { transform: 'translateY(' + dy + 'px) scale(.7)', opacity: 0.25 },
           { transform: 'translateY(0) scale(1)', opacity: 1 },
-        ], { duration: RISE.ms, delay: 40 + i * 52, easing: RISE.easing, fill: 'backwards' }));
+        ], { duration: RISE.ms, delay: Math.min(RISE_STAGGER_MAX, i * RISE_STAGGER), easing: RISE.easing, fill: 'backwards' }));
       });
       anims.push($('#o-spine').animate([
         { transform: 'scaleY(0)', opacity: 0 }, { transform: 'scaleY(1)', opacity: 1 },
-      ], { duration: RISE.ms + 200, easing: SOFT.easing, fill: 'backwards' }));
+      ], { duration: RISE.ms, easing: SOFT.easing, fill: 'backwards' }));
       anims.push($('#o-hero').animate([
-        { transform: 'translateY(26px)', opacity: 0 }, { transform: 'none', opacity: 1 },
-      ], { duration: SOFT.ms, delay: 160, easing: SOFT.easing, fill: 'backwards' }));
+        { transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 },
+      ], { duration: SOFT.ms, delay: 60, easing: SOFT.easing, fill: 'backwards' }));
     }
 
     function sink() {
@@ -933,23 +945,24 @@
 
       status(st) {
         const s = $('#o-status');
-        s.dataset.state = st.vs;
+        setData(s, 'state', st.vs);
         s.classList.toggle('has-hand', st.hand);
         s.classList.toggle('is-on', st.on);
         setText($('#o-status-label'), RAIL_LABEL[st.vs] || st.vs);
-        s.setAttribute('aria-label', '鏡頭與手勢：' + st.label);
+        setAttr(s, 'aria-label', '鏡頭與手勢：' + st.label);
         if (!s.classList.contains('flash')) setGlyph(st.vs === 'locked' ? 'lock' : st.on ? 'hand' : 'camera');
-        $('#o-hero-cam').dataset.state = st.vs;
+        setData($('#o-hero-cam'), 'state', st.vs);
         setText($('#o-hero-cam-label'), st.label);
         setText($('#o-hero-cam-sub'), st.sub);
         if (open && open.kind === 'status') {
           const lbl = $('#o-cam-label');
           if (lbl) {
-            $('#o-cam').dataset.state = st.vs;
+            setData($('#o-cam'), 'state', st.vs);
             $('#o-cam').classList.toggle('has-hand', st.hand);
             setText(lbl, st.label);
             setText($('#o-cam-sub'), st.sub);
-            $('#o-cam-privacy').hidden = !st.privacy;
+            const priv = $('#o-cam-privacy');
+            if (priv.hidden !== !st.privacy) priv.hidden = !st.privacy;
             const sw = $('#o-cam-switch');
             if (sw.dataset.on !== String(st.on) || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
           }
@@ -961,16 +974,23 @@
         const off = String(RING_C * (1 - st.progress));
         const vis = st.progress > 0.002 ? '1' : '0';
         const railArc = $('#o-status-ring .o-arc');
-        railArc.style.strokeDashoffset = off;
-        railArc.style.opacity = vis;
-        const color = getComputedStyle($('#o-status')).getPropertyValue('--state').trim() || '#22d3ee';
+        if (arcShown.get(railArc) !== off + vis) { // 讀回來的字跟寫進去的不一樣（會加 px）：記住自己寫過什麼
+          arcShown.set(railArc, off + vis);
+          railArc.style.strokeDashoffset = off;
+          railArc.style.opacity = vis;
+        }
+        if (stateColorOf !== st.vs) { // getComputedStyle 會逼瀏覽器馬上重算樣式：只在狀態變了才讀
+          stateColorOf = st.vs;
+          stateColor = getComputedStyle($('#o-status')).getPropertyValue('--state').trim() || '#22d3ee';
+        }
+        const color = stateColor;
         if (st.on) core.drawHand($('#o-status-canvas'), 58, color, 2.6);
         const big = open && open.kind === 'status' && $('#o-cam-canvas');
         if (big) {
           core.drawHand(big, 112, color, 2.4);
           updateCoverage();
           const arc = $('#o-stack-head .o-cam-ring .o-arc');
-          if (arc) { arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
+          if (arc && arcShown.get(arc) !== off + vis) { arcShown.set(arc, off + vis); arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
         }
       },
 

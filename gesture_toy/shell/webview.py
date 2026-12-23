@@ -91,8 +91,12 @@ class WebviewShell:
     def is_visible(self) -> bool:
         return self.mode == "expanded"
 
-    def expand(self, source: str = "ui") -> None:
-        """把視窗擺回右邊、整個高度。滑鼠碰邊叫出來的不搶焦點；快捷鍵、手勢、系統匣叫出來的要焦點（鍵盤才能用）。"""
+    def expand(self, source: str = "ui", focus: bool = True) -> None:
+        """把視窗擺回右邊、整個高度。滑鼠碰邊叫出來的不搶焦點；快捷鍵、手勢、系統匣叫出來的要焦點（鍵盤才能用）。
+
+        ``focus=False``：只擺視窗，焦點等一下再搶（:meth:`focus`）——runtime 先讓網頁開始播「升起來」，
+        搶焦點（Windows 的前景鎖，20～60 ms）不擋在「看得到」前面。
+        """
         from ..runtime import WINDOW_TITLE
 
         with self._lock:
@@ -105,7 +109,14 @@ class WebviewShell:
             if was == "hidden" and self.window is not None:
                 self.window.show()
             self.platform.place_window(WINDOW_TITLE, self.full_rect())
-        if source != "edge":
+        if focus:
+            self.focus(source)
+
+    def focus(self, source: str = "ui") -> None:
+        """叫出來之後搶焦點（鍵盤才能用）；滑鼠碰邊叫出來的不搶。"""
+        from ..runtime import WINDOW_TITLE
+
+        if source != "edge" and self.mode == "expanded":
             self.platform.focus_window(WINDOW_TITLE)
 
     def collapse(self, source: str = "ui") -> None:

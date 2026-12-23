@@ -1,0 +1,520 @@
+"""效能：Python 管線的預算、門檻照秒數算（15／30 fps、時間戳抖動）、只處理最新的一格、沒手時省一點、
+給網頁的快照節流、效能報告與 ``--perf``、叫出來時先擺視窗再搶焦點。
+
+不碰真的鏡頭：鏡頭執行緒用假的 cv2／mediapipe（只有這幾個函式），推論的時間用 sleep 模擬。
+預算故意給得很寬（CI 的 Windows 機器慢、又跟別的工作搶 CPU）：守的是「沒有變成十倍慢」，真的數字看
+``python tools/perf_report.py``、擁有者電腦上的 ``python -m gesture_toy --perf 20``。
+"""
+
+from __future__ import annotations
+
+import getpass
+import itertools
+import math
+import platform as pyplatform
+import sys
+import threading
+import time
+import types
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import pytest
+
+from gesture_toy import config as configmod
+from gesture_toy import perf as perfmod
+from gesture_toy.gestures import swipelab
+from gesture_toy.gestures.capture import FrameSlot, Pace, Pacer, Processor
+from gesture_toy.gestures.detector import DetectorConfig
+from gesture_toy.gestures.hands import HandTracker
+from gesture_toy.gestures.strokes import ema_weight
+from gesture_toy.gestures.synthetic import demo_loop, frames2
+from gesture_toy.perf import PerfMonitor, summarize
+from gesture_toy.runtime import Runtime
+
+from conftest import PORT, TOKEN, auth, wait_for
+
+
+def make_rt(tmp_path, platform, cfg=None) -> Runtime:
+    cfg = cfg or configmod.load(configmod.CONFIG_DIR / "actions.example.toml")
+    return Runtime(cfg, platform, token=TOKEN, port=PORT, home=tmp_path, gestures_dir=tmp_path / "g")
+
+
+# ---------------------------------------------------------------- Python 管線的預算
+
+@pytest.mark.parametrize("panel", ["none", "practice"])
+def test_python_pipeline_fits_in_a_frame(tmp_path, platform, panel):
+    """一格 runtime._on_frame（偵測器、手勢庫、工具列、推給網頁）：這台開發機約 0.1 ms，預算 4 ms 平均、15 ms p95。
+    30 fps 一格只有 33 ms，推論要拿走大部分；Python 這一段不准吃掉它。"""
+    rt = make_rt(tmp_path, platform)
+    rt.set_panel(panel)  # 練習場：70 個手勢全部評估
+    try:
+        ms = []
+        for t, hands in itertools.islice(demo_loop(30.0), 600):
+            a = time.perf_counter()
+            rt._on_frame(t, hands)
+            ms.append((time.perf_counter() - a) * 1000)
+        s = summarize(ms)
+        assert s["avg"] < 4.0 and s["p95"] < 15.0, s
+        p = rt.perf.snapshot()["ms"]["pipeline"]
+        assert p and p["n"] == perfmod.WINDOW  # 每一格都量了（留最近 WINDOW 筆）
+    finally:
+        rt.shutdown()
+
+
+def test_snapshots_are_built_only_when_they_are_sent(tmp_path, platform):
+    """給網頁的偵測器快照最多 10 次／秒、骨架最多 15 次／秒，跟鏡頭的 fps 無關；不送的那一格不算快照。"""
+    rt = make_rt(tmp_path, platform)
+    got: list[dict] = []
+    rt.hub.publish = got.append
+    calls = {"det": 0, "lib": 0}
+    real_det, real_lib = rt.detector.snapshot, rt.engine.snapshot
+
+    def det_snap(t):
+        calls["det"] += 1
+        return real_det(t)
+
+    def lib_snap():
+        calls["lib"] += 1
+        return real_lib()
+
+    rt.detector.snapshot = det_snap
+    rt.engine.snapshot = lib_snap
+    try:
+        # 4 秒、60 fps、手一直在畫面裡慢慢晃（不觸發任何東西）
+        seq = frames2([(4.0, {"right": ((0.4, 0.5), (0.6, 0.55), "fist")})], fps=60)
+        for t, hands in seq:
+            rt._on_frame(t, hands)
+        det = [e for e in got if e["type"] == "detector"]
+        marks = [e for e in got if e["type"] == "landmarks"]
+        assert 30 <= len(det) <= 4 * 10 + 5
+        assert 45 <= len(marks) <= 4 * 15 + 5
+        assert calls["lib"] == len(det)                       # 手勢庫的快照只在推的時候算
+        assert calls["det"] <= len(det) + len(marks)          # 偵測器的快照：推快照或骨架的時候才算
+        assert calls["det"] < len(seq) / 2
+    finally:
+        rt.shutdown()
+
+
+# ---------------------------------------------------------------- 門檻照秒數：15／30 fps、抖動
+
+def test_smoothing_is_time_based():
+    """「30 fps 時新值佔 a」：15 fps 的一步＝30 fps 的兩步（時間常數一樣），30 fps 就是原本的 a。"""
+    for a in (0.45, 0.5, 0.6):
+        assert ema_weight(a, 1 / 30) == pytest.approx(a)
+        one = 1 - ema_weight(a, 2 / 30)
+        two = (1 - ema_weight(a, 1 / 30)) ** 2
+        assert one == pytest.approx(two)
+        assert ema_weight(a, 10.0) == pytest.approx(1.0)
+    assert ema_weight(0.6, 0.0) == 0.6 and ema_weight(1.0, 0.07) == 1.0
+
+
+def test_realistic_swipes_work_the_same_at_15_and_30_fps_with_jitter():
+    """便宜的鏡頭在暗的地方掉到 15 fps、USB 送來的間隔不整齊：滑動的成功率與「多快觸發」不能跟 30 fps 差很多。"""
+    det = DetectorConfig.preset("easy")
+    a = swipelab.timed(det, fps=30, jitter=0.008, n=20)
+    b = swipelab.timed(det, fps=15, jitter=0.012, n=20)
+    assert a.rate >= 0.8 and b.rate >= 0.8, (a.rate, b.rate)
+    assert abs(a.rate - b.rate) <= 0.1
+    # 開始滑 → 觸發：15 fps 最多晚一兩格（不是兩倍）
+    assert swipelab.Timing.pct(b.onset_to_fire, 0.5) <= swipelab.Timing.pct(a.onset_to_fire, 0.5) + 0.1
+    # 張開停住 → 武裝：照秒數（arm_hold 0.5 秒），不照格數
+    for r in (a, b):
+        assert 0.3 <= swipelab.Timing.pct(r.hold_to_armed, 0.5) <= 0.6
+
+
+@pytest.mark.parametrize("fps", [15.0, 30.0])
+def test_pinch_is_recognized_after_the_same_time_at_any_fps(fps):
+    """捏的距離有平滑：照時間算，30 fps 與 15 fps 都是捏下去之後約 1/15 秒認出來
+    （以前一格一格平滑：15 fps 要 0.13 秒、10 fps 0.2 秒）。"""
+    seq = frames2([(0.6, {"right": ((0.5, 0.5), None, "open")}), (0.6, {"right": ((0.5, 0.5), None, "pinch")})], fps=fps)
+    tr = HandTracker()
+    t_pinch = seq[round(0.6 * fps)][0]
+    got = None
+    for t, hands in seq:
+        if any(e.kind == "pinch_start" for e in tr.update(t, hands)):
+            got = t
+            break
+    assert got is not None and got - t_pinch <= 0.075
+
+
+# ---------------------------------------------------------------- 只處理最新的一格（grab-latest）
+
+class FakeFrame:
+    """假的影像：只有 shape／copy（測試不需要 numpy）。``i``＝第幾格，``t``＝拍到的時間。"""
+
+    def __init__(self, i: int, t: float, hand: bool = True, shape=(480, 640, 3)) -> None:
+        self.i, self.t, self.hand, self.shape = i, t, hand, shape
+
+    def copy(self):
+        return FakeFrame(self.i, self.t, self.hand, self.shape)
+
+
+def test_frame_slot_keeps_only_the_newest():
+    slot = FrameSlot()
+    assert slot.put("a", 1.0) is False
+    assert slot.put("b", 2.0) is True  # 「a」還沒被拿走就換掉了
+    assert slot.take(0.01) == ("b", 2.0)
+    assert slot.take(0.01) is None
+    slot.put("c", 3.0)
+    slot.close()
+    assert slot.take(0.01) is None and slot.put("d", 4.0) is False  # 關了：清空、不再收
+
+
+def test_processor_takes_the_newest_frame_and_keeps_capture_times():
+    """鏡頭 100 fps、推論一格 30 ms：處理到的永遠是最新的那一格（不排隊），時間戳是拍到的時間。"""
+    slot = FrameSlot()
+    seen: list[tuple[int, float, float, float]] = []  # (第幾格, 那一格拍到的時間, 交給處理的時間戳, 開始處理)
+
+    def process(frame, t):
+        seen.append((frame.i, frame.t, t, time.monotonic()))
+        time.sleep(0.03)
+        return 1
+
+    proc = Processor(slot, process)
+    proc.start()
+    stop = threading.Event()
+    newest = {"i": -1}
+
+    def camera():
+        i = 0
+        while not stop.is_set():
+            t = time.monotonic()
+            newest["i"] = i
+            slot.put(FakeFrame(i, t), t)
+            i += 1
+            time.sleep(0.01)
+
+    cam = threading.Thread(target=camera, daemon=True)
+    cam.start()
+    time.sleep(0.6)
+    stop.set()
+    cam.join(1)
+    proc.stop()
+    proc.join(1)
+    assert not proc.is_alive() and proc.error is None
+    assert len(seen) >= 8 and slot.replaced >= len(seen)  # 處理不到的那幾格丟掉了
+    idx = [i for i, _, _, _ in seen]
+    assert idx == sorted(set(idx))
+    ages = [start - t for _, _, t, start in seen]
+    assert sorted(ages)[len(ages) // 2] < 0.03  # 拿到的那一格最多是一格之前拍的（不是排了好幾格）
+    assert all(shot == t for _, shot, t, _ in seen)  # 時間戳＝拍到的時間，不是開始處理的時間
+
+
+def test_pacer_modes():
+    p = Pacer(Pace(idle_after=2.0, idle_fps=10.0, rest_fps=4.0))
+    assert p.mode(10.0, last_hand=9.0) == "active" and p.interval("active") == 0.0
+    assert p.mode(12.0, last_hand=9.0) == "idle" and p.interval("idle") == pytest.approx(0.1)
+    needed = {"on": False}
+    q = Pacer(needed=lambda: needed["on"])
+    assert q.mode(0.0, 0.0) == "rest" and q.interval("rest") == pytest.approx(1 / Pace().rest_fps)
+    needed["on"] = True
+    assert q.mode(0.0, 0.0) == "active"
+
+
+def test_idle_without_hands_then_back_to_every_frame_when_a_hand_appears():
+    """沒看到手一陣子：降到 idle_fps；手一出現：每一格都做（手伸進來最多晚一格）。"""
+    slot = FrameSlot()
+    hand = {"on": False}
+    done: list[float] = []
+    perf = PerfMonitor()
+
+    def process(frame, t):
+        done.append(time.monotonic())
+        return 1 if hand["on"] else 0
+
+    proc = Processor(slot, process, pacer=Pacer(Pace(idle_after=0.1, idle_fps=10.0)), perf=perf)
+    proc.start()
+    stop = threading.Event()
+
+    def camera():
+        i = 0
+        while not stop.is_set():
+            t = time.monotonic()
+            slot.put(FakeFrame(i, t), t)
+            i += 1
+            time.sleep(0.005)  # 200 fps
+
+    cam = threading.Thread(target=camera, daemon=True)
+    cam.start()
+    try:
+        assert wait_for(lambda: proc.mode == "idle", 2.0)
+        n0, t0 = len(done), time.monotonic()
+        time.sleep(0.5)
+        idle_rate = (len(done) - n0) / (time.monotonic() - t0)
+        assert idle_rate <= 14, idle_rate  # 每秒 10 格（給一點餘裕）
+        assert perf.snapshot()["mode"] == "idle"
+        hand["on"] = True
+        assert wait_for(lambda: proc.mode == "active", 1.0)
+        n1, t1 = len(done), time.monotonic()
+        time.sleep(0.3)
+        assert (len(done) - n1) / (time.monotonic() - t1) > 2 * idle_rate  # 看到手：每一格都做
+    finally:
+        stop.set()
+        cam.join(1)
+        proc.stop()
+        proc.join(1)
+
+
+# ---------------------------------------------------------------- 鏡頭執行緒（假的 cv2／mediapipe）
+
+class _FakeCap:
+    """假的 cv2.VideoCapture：100 fps、每一格記下拍到的時間。"""
+
+    instances: list["_FakeCap"] = []
+
+    def __init__(self, device, backend):
+        self.props: dict = {}
+        self.released_at: float | None = None
+        self.n = 0
+        self.log: list[tuple[int, float]] = []
+        _FakeCap.instances.append(self)
+
+    def isOpened(self):
+        return True
+
+    def set(self, k, v):
+        self.props[k] = v
+        return True
+
+    def get(self, k):
+        return 30.0
+
+    def getBackendName(self):
+        return "FAKE"
+
+    def read(self):
+        time.sleep(0.01)
+        t = time.monotonic()
+        self.n += 1
+        self.log.append((self.n, t))
+        return True, FakeFrame(self.n, t, hand=(self.n // 20) % 2 == 0)
+
+    def release(self):
+        self.released_at = time.monotonic()
+
+
+def _fake_camera_modules(detect_ms: float = 25.0, fail_after: int | None = None):
+    calls: list[tuple[int, int, float]] = []  # (第幾格, 時間戳 ms, 什麼時候)
+
+    cv2 = types.SimpleNamespace(
+        CAP_DSHOW=700, CAP_ANY=0, CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5,
+        CAP_PROP_BUFFERSIZE=38, COLOR_BGR2RGB=4, VideoCapture=_FakeCap,
+        cvtColor=lambda src, code, dst=None: src.copy() if dst is None else _into(dst, src),
+        flip=lambda src, code, dst=None: src.copy() if dst is None else _into(dst, src),
+    )
+
+    @dataclass
+    class BaseOptions:
+        model_asset_path: str | None = None
+        cpu_num_threads: int | None = None
+
+    class Landmarker:
+        def detect_for_video(self, image, ts):
+            frame = image.data
+            calls.append((frame.i, ts, time.monotonic()))
+            if fail_after is not None and len(calls) > fail_after:
+                raise RuntimeError("推論壞掉了（測試）")
+            time.sleep(detect_ms / 1000)
+            pt = [types.SimpleNamespace(x=0.5, y=0.5, z=0.0)] * 21
+            cat = [types.SimpleNamespace(category_name="Right", score=0.9)]
+            return types.SimpleNamespace(hand_landmarks=[pt] if frame.hand else [], handedness=[cat] if frame.hand else [])
+
+        def close(self):
+            calls.append((-1, -1, time.monotonic()))
+
+    created: dict = {}
+
+    def create(options):
+        created["options"] = options
+        return Landmarker()
+
+    vision = types.SimpleNamespace(
+        HandLandmarkerOptions=lambda **kw: kw, RunningMode={"VIDEO": "VIDEO"},
+        HandLandmarker=types.SimpleNamespace(create_from_options=create))
+    mp = types.ModuleType("mediapipe")
+    mp.Image = lambda image_format, data: types.SimpleNamespace(data=data)
+    mp.ImageFormat = types.SimpleNamespace(SRGB=1)
+    tasks = types.ModuleType("mediapipe.tasks")
+    tpy = types.ModuleType("mediapipe.tasks.python")
+    tpy.BaseOptions = BaseOptions
+    tpy.vision = vision
+    mods = {"cv2": cv2, "mediapipe": mp, "mediapipe.tasks": tasks, "mediapipe.tasks.python": tpy}
+    return mods, calls, created
+
+
+def _into(dst: FakeFrame, src: FakeFrame) -> FakeFrame:
+    dst.i, dst.t, dst.hand, dst.shape = src.i, src.t, src.hand, src.shape
+    return dst
+
+
+class _Sink:
+    def __init__(self):
+        self.frames: list[tuple[float, int]] = []
+        self.status: list[tuple[str, str]] = []
+
+    def on_frame(self, t, hands):
+        self.frames.append((t, len(hands)))
+
+    def on_status(self, state, message=""):
+        self.status.append((state, message))
+
+
+@pytest.fixture
+def fake_camera(monkeypatch, tmp_path):
+    _FakeCap.instances.clear()
+    model = tmp_path / "hand_landmarker.task"
+    model.write_bytes(b"fake")
+
+    def start(**kw):
+        mods, calls, created = _fake_camera_modules(**kw)
+        for name, mod in mods.items():
+            monkeypatch.setitem(sys.modules, name, mod)
+        from gesture_toy.gestures import camera
+
+        settings = replace(configmod.CameraSettings(), model_path=str(model))
+        sink = _Sink()
+        perf = PerfMonitor()
+        w = camera.CameraWorker(settings, tmp_path, sink, perf=perf)
+        w.start()
+        return w, sink, perf, calls, created
+
+    return start
+
+
+def test_camera_worker_reads_and_infers_on_separate_threads(fake_camera):
+    w, sink, perf, calls, created = fake_camera(detect_ms=25.0)
+    try:
+        assert wait_for(lambda: len(sink.frames) >= 15, 5.0)
+    finally:
+        w.stop()
+        w.join(3)
+    cap = _FakeCap.instances[-1]
+    assert not w.is_alive()
+    assert cap.props.get(38) == 1                                     # 緩衝只要一格
+    assert created["options"]["base_options"].cpu_num_threads in (1, 2)  # MediaPipe 的執行緒數
+    frames = [c for c in calls if c[0] >= 0]
+    stamps = [ts for _, ts, _ in frames]
+    assert stamps == sorted(set(stamps))                              # VIDEO 模式的時間戳嚴格遞增
+    # 讀得比推論快：中間的格子丟掉了，處理到的是最新的那一格（年紀 < 兩格的間隔）
+    assert cap.n > len(frames) * 1.5
+    s = perf.snapshot()
+    assert s["frames"]["dropped"] > 0 and s["ms"]["age"]["p50"] < 20
+    assert s["fps"]["captured"] > s["fps"]["processed"] > 0
+    assert s["camera"]["backend"] == "FAKE" and s["camera"]["size"] == (640, 480)
+    # 時間戳＝拍到（讀到）的時間（鏡頭執行緒記的），不是開始推論的時間：VIDEO 模式的時間戳也從它算
+    captured = dict(cap.log)
+    t_sink = [t for t, _ in sink.frames]
+    for (i, ts, at), t in zip(frames, t_sink):
+        assert captured[i] <= t <= captured[i] + 0.005 and t <= at
+        assert ts == pytest.approx(round((t - t_sink[0]) * 1000), abs=1)
+    # 關鏡頭：推論執行緒先停（最後一次推論在 release 之前），再放掉鏡頭、關掉 MediaPipe
+    closed = [at for i, _, at in calls if i == -1]
+    assert closed and cap.released_at is not None
+    assert max(at for _, _, at in frames) <= cap.released_at <= closed[0]
+    assert ("off", "") in sink.status
+
+
+def test_inference_errors_reach_the_ui(fake_camera):
+    w, sink, perf, calls, created = fake_camera(detect_ms=1.0, fail_after=3)
+    assert wait_for(lambda: any(s == "error" for s, _ in sink.status), 5.0)
+    w.join(3)
+    assert not w.is_alive()
+    assert any("推論壞掉了" in m for s, m in sink.status if s == "error")
+    assert _FakeCap.instances[-1].released_at is not None
+
+
+# ---------------------------------------------------------------- 報告、端點、--perf
+
+def test_report_counts_the_arming_funnel_and_fires(tmp_path, platform):
+    """「要試好幾次」：報告看得到武裝開始幾次、武裝好幾次、滑成幾次；最近的觸發有拍到→判完→動作做完的時間。"""
+    rt = make_rt(tmp_path, platform)
+    try:
+        for t, hands in itertools.islice(demo_loop(30.0), 30 * 10):
+            rt._on_frame(t, hands)
+        assert wait_for(lambda: any(r["act_ms"] is not None for r in rt.perf.snapshot()["fires"]))
+        s = rt.perf.snapshot()
+        f = s["funnel"]
+        assert f["arming"] >= f["armed"] >= 3 and f["swiped"] >= 2
+        assert s["arm_s"]["p50"] == pytest.approx(0.5, abs=0.07)
+        fire = next(r for r in s["fires"] if r["gesture"] == "motion.swipe_up")
+        assert fire["action"] == "ui.show" and fire["hand"] == "right" and fire["rule"]
+        text = rt.perf.text(s)
+        assert "武裝：開始" in text and "motion.swipe_up 右手 → ui.show" in text
+    finally:
+        rt.shutdown()
+
+
+def test_report_has_no_personal_data(tmp_path, platform, monkeypatch):
+    rt = make_rt(tmp_path, platform)
+    try:
+        for t, hands in itertools.islice(demo_loop(30.0), 200):
+            rt._on_frame(t, hands)
+        text = rt.perf.text()
+    finally:
+        rt.shutdown()
+    for secret in {getpass.getuser(), pyplatform.node(), str(Path.home()), str(tmp_path)} - {""}:
+        assert secret not in text
+    assert "\\" not in text and "/home" not in text and "Users" not in text
+
+
+def test_perf_endpoint_needs_the_token(client):
+    assert client.get("/api/perf").status_code == 403
+    r = client.get("/api/perf", headers=auth())
+    assert r.status_code == 200 and "text" in r.json() and r.json()["perf"]["frames"]["processed"] == 0
+    assert client.post("/api/perf/reset", headers=auth(), json={}).status_code == 200
+
+
+def test_perf_command_with_the_fake_camera(capsys):
+    from gesture_toy.__main__ import main
+
+    assert main(["--perf", "1", "--fake-camera"]) == 0
+    out = capsys.readouterr().out
+    assert "效能報告" in out and "處理" in out and "dry-run" in out
+
+
+def test_perf_command_says_why_the_camera_did_not_open(tmp_path, platform, monkeypatch):
+    rt = make_rt(tmp_path, platform)
+    said: list[str] = []
+    monkeypatch.setattr("gesture_toy.runtime.camera_support", lambda: (False, "還沒安裝鏡頭套件（測試）"))
+    try:
+        assert perfmod.measure(rt, 1.0, said.append) == 2
+    finally:
+        rt.shutdown()
+    assert any("還沒安裝鏡頭套件" in s for s in said)
+
+
+# ---------------------------------------------------------------- 叫出來：先擺視窗、網頁馬上播，最後才搶焦點
+
+def test_show_places_the_window_then_tells_the_page_then_takes_focus(tmp_path, platform):
+    from gesture_toy.shell import webview
+
+    rt = make_rt(tmp_path, platform)
+    order: list[str] = []
+    real_place, real_focus = platform.place_window, platform.focus_window
+    platform.place_window = lambda title, rect: (order.append("place"), real_place(title, rect))[1]
+    platform.focus_window = lambda title: (order.append("focus"), real_focus(title))[1]
+    rt.hub.publish = lambda ev: order.append("page:" + ev.get("op", "")) if ev.get("type") == "ui" else None
+    rt.shell = webview.WebviewShell(rt, rt.url)
+    try:
+        rt.ui_show(source="gesture")
+        assert order == ["place", "page:show", "focus"]
+        order.clear()
+        rt.shell.mode = "strip"
+        rt.ui_show(source="edge")  # 滑鼠碰邊叫出來的：不搶焦點
+        assert order == ["place", "page:show"]
+    finally:
+        rt.shutdown()
+
+
+def test_report_explains_a_dim_room_and_a_busy_cpu():
+    """鏡頭在暗的地方掉到一半 fps、推論跟不上：報告最後直接說是什麼、怎麼辦。"""
+    s = {"fps": {"requested": 30, "captured": 14.8, "processed": 9.0}, "frames": {"captured": 300}, "mode": "active",
+         "reasons": {"miss:too_slow": 2}}
+    text = perfmod.report_text(s)
+    assert "只送來 15 fps（要 30）" in text and "光線暗" in text
+    assert "推論跟不上鏡頭" in text
+    assert "滑太慢（miss:too_slow）×2" in text
+    ok = perfmod.report_text({"fps": {"requested": 30, "captured": 29.9, "processed": 29.5}, "frames": {"captured": 300},
+                              "mode": "active"})
+    assert "提示" not in ok

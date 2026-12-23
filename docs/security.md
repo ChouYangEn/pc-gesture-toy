@@ -66,6 +66,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `GET /` 、`/static/*` | 頁面本身（沒有秘密；沒有 token 只會顯示「請從 GestureToy 開啟」） |
    | `GET /api/state` | 目前的設定（給 UI 用）、鏡頭狀態 |
    | `GET /api/events` | SSE：狀態、手勢、動作結果、骨架座標 |
+   | `GET /api/perf`、`POST /api/perf/reset` | 效能的數字（fps、每一段幾 ms、武裝的次數、最近幾次觸發）與純文字報告；reset 只把數字歸零。沒有參數；報告裡沒有路徑、使用者名稱、電腦名稱、影像（`gesture_toy/perf.py`） |
    | `POST /api/actions/{id}` | 執行設定檔裡的那一個動作 |
    | `POST /api/gestures/{name}/simulate` | 模擬一個**能綁的手勢名稱**（`gestures/registry.py`：目錄的 id、舊名字、格式正確的 `custom.<id>`，可以加 `left.`／`right.`），跟真的手勢走同一條綁定 |
    | `POST /api/camera` | `{"on": true｜false}` |

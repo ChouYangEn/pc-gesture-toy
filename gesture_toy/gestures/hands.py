@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 
 from .detector import DetectorConfig, Event, GestureDetector
 from .landmarks import HandFrame
+from .strokes import ema_weight
 
 HANDS = ("left", "right")
 
@@ -129,17 +130,19 @@ class HandTracker:
             st.ratio = None
             st.pointer = None
             return
-        if t - st.last_seen > c.lost_grace:
+        dt = t - st.last_seen
+        if dt > c.lost_grace:
             st.seen_since = t  # 剛進畫面（或離開夠久又回來）
         st.last_seen = t
         r = frame.pinch_ratio
-        st.ratio = r if st.ratio is None else 0.5 * r + 0.5 * st.ratio
+        k = ema_weight(0.5, dt)  # 照時間平滑（30 fps 時一半一半）：鏡頭掉到 15 fps，捏也不會晚兩倍才認出來
+        st.ratio = r if st.ratio is None else k * r + (1 - k) * st.ratio
         closing = min(r, st.ratio) < c.pinch_off  # 看原始值：平滑過的會慢一拍，指標會先被拖走
         tip = frame.index_tip
         if st.pointer is None:
             st.pointer = tip
         elif not closing:  # 手指往拇指靠的時候先定住指標
-            a = c.pointer_smoothing
+            a = ema_weight(c.pointer_smoothing, dt)
             st.pointer = (a * tip[0] + (1 - a) * st.pointer[0], a * tip[1] + (1 - a) * st.pointer[1])
         hub, size = frame.palm_center, max(frame.palm_size, 1e-4)
         if st.pinching and st.press is not None:
