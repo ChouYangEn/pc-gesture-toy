@@ -243,7 +243,7 @@ def test_a_pinch_started_while_settling_needs_a_release(air):
 
 
 def test_6_fist_is_a_clutch(air):
-    """握拳 0.3 秒：進暫停；握著拳移動 2 個手掌：游標不動；張開：0.4 秒後相對接續。"""
+    """握拳 0.3 秒：進暫停；握著拳移動 2 個手掌：游標不動；張開：SETTLE 秒後相對接續。"""
     seq = frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.3, {R: ((0.5, 0.5), (0.55, 0.5), "open")})])
     feed(air, seq)
     t = end_of(seq)
@@ -255,7 +255,7 @@ def test_6_fist_is_a_clutch(air):
     carry = frames2([(0.6, {R: ((0.55, 0.5), (0.55 - 2 * PALM_X, 0.5), "fist")})], t0=end_of(fist))
     feed(air, carry)
     assert moves_after(air, n) == [] and air.air.mouse.pos == pos
-    reopen = frames2([(0.35, {R: ((0.55 - 2 * PALM_X, 0.5), None, "open")})], t0=end_of(carry))
+    reopen = frames2([(pm.SETTLE - 0.1, {R: ((0.55 - 2 * PALM_X, 0.5), None, "open")})], t0=end_of(carry))
     feed(air, reopen)
     assert pres(air)["state"] == "paused" and moves_after(air, n) == []  # 還在對位
     feed(air, frames2([(0.3, {R: ((0.55 - 2 * PALM_X, 0.5), None, "open")}),
@@ -989,4 +989,40 @@ def test_leaving(pt, vel, want):
 def test_the_numbers_are_the_documented_ones():
     assert (pm.LOST_GRACE, pm.SETTLE, pm.FIST_HOLD, pm.DRAG_GRACE, pm.EDGE_EXIT, pm.REGRAB) == (0.3, 0.4, 0.3, 1.0, 0.3, 1.5)
     assert (pm.EDGE_WARN, pm.EDGE_BLOCK, pm.OWNER_GRACE, pm.YIELD_PX, pm.YIELD_QUIET) == (0.08, 0.04, 0.5, 8.0, 1.0)
+    assert pm.SETTLE_NAV == 0.25 and pm.SETTLE_NAV <= pm.SETTLE
     assert math.isclose(pm.FAR_HAND, 0.45) and pm.SIZE_BAND == (0.4, 2.5) and math.isclose(pm.LOW_SCORE, 0.35)
+
+
+def test_a_relaxed_half_curled_hand_is_not_a_fist_for_the_toolbar_but_is_for_the_air_mouse():
+    """2026-12-23：放鬆、半彎的手（捏之前最常見的手）四指都「沒伸直」，以前算握拳 → 用手選 0.3 秒就暫停，快速捏一下的範圍
+    86% → 4%。用手選要真的拳頭（指尖都收回手掌附近）；空中滑鼠照舊四指收起就算（打字、講話的手不點，A4）。"""
+    from gesture_toy.gestures.library.synth import make_hand
+    from gesture_toy.gestures.landmarks import HandFrame
+
+    def frame(pose: str) -> HandFrame:
+        h = make_hand(pose, center=(0.5, 0.5), size=0.15, aspect=16 / 9)
+        return HandFrame(tuple((x, y) for x, y, _ in h.landmarks), aspect=16 / 9, handedness="right",
+                         z=tuple(z for _, _, z in h.landmarks), score=0.97)
+
+    relaxed, fist = frame("relaxed"), hand(0.5, 0.5, 0.15, pose="fist", aspect=16 / 9, handedness="right")
+    assert pm.fist_reach(fist) <= pm.FIST_MAX_REACH < pm.fist_reach(relaxed)
+    for consumer, mode, want in (("nav", "nav", ""), ("mouse", "mouse", "fist")):
+        p = Presence()
+        ctx = Ctx(mode=mode, consumer=consumer)
+        for i in range(40):
+            p.update(i / 30, {"right": relaxed}, ctx)
+        assert p.tracks["right"].blocked == want, consumer
+        q = Presence()
+        for i in range(40):
+            q.update(i / 30, {"right": fist}, ctx)
+        assert q.tracks["right"].blocked == "fist", consumer  # 真的拳頭兩邊都是離合器
+
+
+def test_the_edge_band_only_warns_and_only_the_very_edge_holds_settling():
+    """手掌中心在 4%～8% 那一圈（預警帶）：照樣對位、接手；在最邊上（< 4%）才不對位。"""
+    for x, want in ((0.06, "present"), (0.02, "settling")):
+        p = Presence()
+        ctx = Ctx(mode="nav", consumer="nav")
+        for i in range(30):
+            p.update(i / 30, {"right": hand(x, 0.5, 0.15, pose="open", handedness="right")}, ctx)
+        assert p.tracks["right"].phase == want, x

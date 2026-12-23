@@ -78,6 +78,9 @@ STABLE_SECONDS = 30.0           # 好好看了這麼久才又出問題＝新的�
 QUIET_RETRY = 30.0              # [camera] retry：很快的重試用完（或任何例外）之後，每隔這麼久安靜地再試一次（計畫 4.5、A11）
 QUIET_HINT = "按鏡頭開關（或 C）馬上再試；每 {s:g} 秒也會自己再試一次"
 LIGHT_EVERY = 1.0               # 平均亮度多久算一次（capture.brightness；只是提示）
+STIR_GRID = (32, 18)            # 閒置時「畫面動了嗎」取幾個點（寬 × 高；:class:`Stir`）
+STIR_LEVEL = 36                 # 一個點（B＋G＋R，0～765）變了這麼多＝這個點動了（鏡頭的雜訊遠小於這個）
+STIR_POINTS = 3                 # 至少這麼多個點動了＝畫面動了（手伸進來）
 ONE_HAND_NOTE = "只看一隻手（[camera] num_hands = 1）：雙手手勢不會觸發"
 
 # 畫面大小（docs/gestures.md「鏡頭的視野」）：[camera] width／height 沒寫或 0＝自動，用鏡頭最寬的視野。
@@ -188,6 +191,33 @@ def infer_size(width: int, height: int) -> tuple[int, int]:
     if width <= INFER_WIDTH or width <= 0 or height <= 0:
         return width, height
     return INFER_WIDTH, max(2, round(height * INFER_WIDTH / width))
+
+
+class Stir:
+    """閒置時「畫面動了嗎」（``capture.Processor`` 的 ``wake``）：手伸進來的那一格馬上處理，不等閒置的間隔。
+
+    每一格只取 :data:`STIR_GRID` 個點（720p 約每 40 像素一個；B＋G＋R 加起來，幾微秒），跟上一次**處理**的那一格的同樣
+    那幾個點比：至少 :data:`STIR_POINTS` 個點變了 :data:`STIR_LEVEL` 以上＝動了。只在記憶體裡留這 576 個數字
+    （認不出任何東西；關鏡頭就跟著推論執行緒一起丟掉）。不用 import numpy（鏡頭給的畫面本身就是陣列）。"""
+
+    def __init__(self, grid: tuple[int, int] = STIR_GRID, level: int = STIR_LEVEL, points: int = STIR_POINTS) -> None:
+        self.grid, self.level, self.points = grid, level, points
+        self._ref = None
+
+    def _dots(self, frame):
+        h, w = frame.shape[:2]
+        sx, sy = max(1, w // self.grid[0]), max(1, h // self.grid[1])
+        return frame[sy // 2::sy, sx // 2::sx].sum(axis=2, dtype="int32")
+
+    def changed(self, frame) -> bool:
+        dots = self._dots(frame)
+        ref = self._ref
+        if ref is None or ref.shape != dots.shape:
+            return False
+        return int((abs(dots - ref) > self.level).sum()) >= self.points
+
+    def remember(self, frame) -> None:
+        self._ref = self._dots(frame)
 
 
 def hands_from_result(result, width: int, height: int, mirror: bool) -> list[HandFrame]:
@@ -822,7 +852,8 @@ class CameraWorker(threading.Thread):
                                     buffer=1 if small_buffer else "驅動預設", threads=inference_threads(),
                                     hands=hands_wanted(s))
         slot = FrameSlot()
-        proc = Processor(slot, self._processor(hands), pacer=self.pacer, perf=self.perf)
+        proc = Processor(slot, self._processor(hands), pacer=self.pacer, perf=self.perf,
+                         wake=Stir() if self.pacer is not None else None)
         proc.start()
         # 安靜的重試：等第一格真的走完整條路（讀到、推論完）才說「偵測中」——打得開、一推論就壞的話不要每 30 秒閃一次
         # 「好了」又「壞了」。接上了（視訊會議結束、睡眠回來）網頁看到「關＋原因 → 偵測中」會說一聲

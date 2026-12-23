@@ -101,6 +101,8 @@ class EventHub:
         loop = self._loop
         if loop is None or loop.is_closed():
             return
+        if not self._subs and item is not CLOSE:
+            return  # 網頁沒連上：不叫醒 server 的 loop（骨架、偵測器的快照每秒二十幾次；連上時拿 latest＋下一筆）
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
