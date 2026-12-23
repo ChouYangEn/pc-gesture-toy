@@ -1,7 +1,8 @@
 """建 exe 時寫 THIRD-PARTY-LICENSES.txt：exe 裡帶了哪些別人的套件、各自的授權全文。
 
 用 pip 裝的時候，授權跟著套件一起裝在使用者的電腦上；打包成 exe＝**我們在散布它們**（Python 本身、FastAPI、
-MediaPipe、OpenCV、numpy……），所以授權要一起放進去：``_internal\\THIRD-PARTY-LICENSES.txt``。
+MediaPipe、OpenCV、numpy……），所以授權要一起放進去：``_internal\\THIRD-PARTY-LICENSES.txt``
+（安裝程式把它改放在安裝資料夾的最上層，不在 _internal 裡重複：packaging/gesture_toy.iss）。
 
 只列真的被打包進去的套件：從 PyInstaller 收集到的模組名（``a.pure``、``a.binaries``、``a.datas``）反查是哪個
 distribution（``importlib.metadata.packages_distributions()``），所以 pytest、PyInstaller 這些只在建置環境裡的不會列進來。

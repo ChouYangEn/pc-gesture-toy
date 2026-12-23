@@ -32,6 +32,15 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   不放擁有者的名字、信箱、真的路徑。`config/actions.toml`（擁有者真正的設定）不進版控。
 - **.ps1、.bat 只能 ASCII**（Windows PowerShell 5.1 與 cmd.exe 都用 cp950 讀）；**.bat 一定 CRLF**（`.gitattributes` 守著，
   LF 結尾的 .bat 會被 cmd.exe 解析錯）、只用 `goto` 不用多行 `( )` 區塊（路徑裡有 `)` 就壞）。`tests/test_doctor.py` 掃這些。
+- **安裝程式（`packaging/gesture_toy.iss`，Inno Setup，照 KaraStrum／MuSheefacT 的做法，docs/build.md）**：
+  **AppId 永遠不准改**（升級、解除安裝靠它；`tests/test_packaging.py` 釘住）；「目前使用者」安裝、不要系統管理員；
+  升級與解除安裝前一律跑 `GestureToy.exe --stop`（`instance.py`：具名事件，**不加 HTTP 端點、token 不落地**）；
+  解除安裝只刪 GestureToy 自己寫的東西、只在叫 `GestureToy` 的資料夾、**使用者資料預設保留**（靜默一律保留，`/DELETEUSERDATA` 才刪），
+  找資料夾的規則跟 `paths.py` 一樣（`GESTURE_TOY_HOME` → `APPDATA`／`LOCALAPPDATA` 環境變數 → 已知資料夾）——改 `paths.py` 的位置或
+  新增寫進使用者資料夾的東西，要一起改 .iss 的刪除清單（測試會比對）。版本只在 `pyproject.toml`（＝`__init__.py`），
+  安裝檔名 `GestureToy-Setup-<版本>.exe`＋`.sha256`。.iss 是 UTF-8（build.ps1 編譯前轉 BOM＋CRLF）；`build.ps1`、`smoke_test.ps1` 是 ASCII。
+- **打包瘦身只在 `packaging/prune.py`**：每條規則寫理由；手部模型、網頁、範例設定、任何授權檔永遠不准拿掉（`NEVER`）。
+  拿掉什麼要靠 exe 的 `--selftest` 證明還能用。
 - **鏡頭是選配**：沒裝 OpenCV／MediaPipe 時其他功能一定要照常；`import cv2`／`mediapipe` 只能出現在真的開鏡頭的那條路上。
 - **平台相關的東西只在 `gesture_toy/platform/`**：Windows 的 Win32（ctypes）在 `win32.py`，其他系統與測試用 `dryrun.py`，
   選檔視窗在 `dialogs.py`。游標、主螢幕、搬視窗、拿掉工作列按鈕也是平台層的方法（`cursor_pos`、`primary_screen`、
@@ -96,9 +105,10 @@ gesture_toy/
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
-tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-exe.bat（自己建 exe）
-packaging/                    GestureToy.exe：PyInstaller spec、入口 launcher.py、圖示、授權清單、CI 報告工具（docs/build.md）
-.github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、上傳 zip、發 prerelease
+tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）
+packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單、CI 報告工具；
+                              安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
+.github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
 docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
@@ -112,7 +122,8 @@ python -m gesture_toy --check          # 只檢查設定檔
 python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
 python -m gesture_toy --selftest out.txt  # 檢查這一份程式（exe：GestureToy.exe --selftest out.txt）
 python -m gesture_toy --stop           # 請同一個資料夾在跑的那一份結束（安裝程式用；docs/security.md）
-tools\build-exe.bat                    # 在 Windows 上建 dist\GestureToy\GestureToy.exe（docs/build.md）
+tools\build-installer.bat              # 在 Windows 上建 dist\GestureToy-Setup-<版本>.exe（docs/build.md）
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1   # 試裝、跑、升級、解除安裝（不碰真的設定）
 python -m pytest                       # 全部測試（不需要鏡頭、不送真的按鍵、幾秒內跑完）
 node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node＋playwright）
 ```

@@ -14,7 +14,7 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
   兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、捏一下就執行。
 - **全部是資料**：動作、選單、手勢綁定都在你自己的 `actions.toml`（`%APPDATA%\GestureToy\`），設定畫面寫的就是它，
   記事本改了存檔幾秒內也會自動套用。
-- **雙擊 `start.bat` 就能開始**：它會先檢查環境、缺什麼就說怎麼補（沒有 Python 會問你要不要幫你裝 3.12）。
+- **下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**：不用裝 Python、不用系統管理員；或從原始碼**雙擊 `start.bat`**，它會先檢查環境、缺什麼就說怎麼補。
 
 這是一個實驗：「這東西用起來到底爽不爽？」成功的定義是——一週後它還開著。
 
@@ -68,9 +68,11 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 
 兩條路，選一條：
 
-- **exe（不用裝 Python）**：GitHub 上的 **Actions** → 最新一次成功的 Windows 建置 → **Artifacts** 下載 zip、解壓縮、
-  雙擊 `GestureToy.exe`。鏡頭套件與手部模型都包在裡面。（建置流程另外維護；名稱以 Actions 頁面上的為準。）
-- **start.bat（從原始碼跑）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），
+- **安裝程式（不用裝 Python，建議）**：**下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**。
+  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**，
+  雙擊、照著精靈按下一步（不用系統管理員），裝完從 **開始** 功能表的 **GestureToy** 開。鏡頭套件與手部模型都包在裡面。
+  細節在下面「[不想裝 Python：安裝程式](#不想裝-python安裝程式)」。
+- **start.bat（從原始碼跑、要改程式）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），
   **雙擊 `start.bat`**。要鏡頭手勢的話雙擊 **`start-camera.bat`**，或之後在 GestureToy 裡按鏡頭開關，它會問你要不要一鍵安裝。
 
 start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟動：
@@ -107,22 +109,26 @@ start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟�
 - 鍵盤：`↑ ↓` 在球之間移動、`←`／`Enter` 打開選項並走進去、`↑ ↓` 選、`Enter` 執行（選單就往下展開）、
   `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起、`C` 開關鏡頭、`,` 設定。
 - 選單裡任何一列：滑鼠停著右上角會出現一支筆（或按右鍵）＝直接編輯它；網址會直接跳到網址那一格。
-- 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`；exe 版本已經包好了）。
+- 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`；安裝版已經包好了）。
 
-### 不想裝 Python：直接下載 GestureToy.exe
+### 不想裝 Python：安裝程式
 
-GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → **GestureToy-windows-x64.zip**
-（還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run → **Artifacts**）。
-解壓後雙擊 `GestureToy\GestureToy.exe`：
+1. GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → 下載 **GestureToy-Setup-X.Y.Z.exe**
+   （還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run → **Artifacts**）。
+2. 雙擊它。第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
+3. 安裝精靈（繁體中文）→ 可以勾「建立桌面圖示」「登入 Windows 時自動啟動 GestureToy」→ 安裝。**不需要系統管理員權限**，
+   裝在你自己的 `%LOCALAPPDATA%\Programs\GestureToy`。
+4. 從 **開始** 功能表的 **GestureToy** 開（裝完那一頁也可以直接勾「啟動 GestureToy」）。
 
-- 第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
-- **整個資料夾一起留著**（`_internal\` 是它的 Python 與套件）；鏡頭套件與手部模型都已經在裡面，不用另外裝、不連網。
-- 設定檔在 `%APPDATA%\GestureToy\actions.toml`（第一次執行時從範例建立；跟 start.bat 版用的是同一份）、
-  log 在 `%LOCALAPPDATA%\GestureToy\logs\`——都不在 exe 旁邊，升級不會不見。
-- 沒有黑色主控台；出錯會跳訊息框。結束：系統匣的 GestureToy 圖示 →「結束」。
-  自我檢查：`start /wait GestureToy.exe --selftest %TEMP%\gt.txt`。
+- 鏡頭套件與手部模型都已經在裡面，不用另外裝、不連網。沒有黑色主控台；出錯會跳訊息框。結束：系統匣的 GestureToy 圖示 →「結束」。
+- **設定檔在 `%APPDATA%\GestureToy\actions.toml`**（第一次執行時從範例建立；跟 start.bat 版用的是同一份）、
+  log 在 `%LOCALAPPDATA%\GestureToy\logs\`——都不在程式資料夾裡。
+- **升級**：下載新版的 Setup 直接執行（裝回同一個地方，先請在跑的 GestureToy 結束，設定不動）。
+- **解除安裝**：設定 →「應用程式」→ GestureToy。它會問要不要一併刪除你的設定與資料，**預設保留**。
+- 自我檢查：`start /wait "" "%LOCALAPPDATA%\Programs\GestureToy\GestureToy.exe" --selftest %TEMP%\gt.txt`。
 
-下載、第一次執行（SmartScreen、防毒誤判）、自己用 `tools\build-exe.bat` 建、CI 做了什麼：[docs/build.md](docs/build.md)。
+下載與安裝（SmartScreen、防毒誤判）、裝在哪裡、解除安裝、`_internal` 是什麼、自己用 `tools\build-installer.bat` 建、CI 做了什麼：
+[docs/build.md](docs/build.md)。
 
 ### 用 PowerShell 或手動
 
@@ -130,7 +136,7 @@ GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Window
 .\tools\start.ps1            # 等於 start.bat
 .\tools\start.ps1 -Camera    # 等於 start-camera.bat
 .\tools\start.ps1 -Check     # 等於 start.bat check
-.\tools\autostart.ps1        # 開機登入時自動啟動（沒有主控台視窗；-Remove 取消）
+.\tools\autostart.ps1        # 開機登入時自動啟動（沒有主控台視窗；-Remove 取消；安裝版用 Setup 的選項，同一個捷徑）
 ```
 
 如果 PowerShell 說不能執行指令碼：`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`。完全手動：
@@ -443,7 +449,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 
 - **還沒裝鏡頭套件**：按鏡頭開關（或 `C`）會問「要現在幫你裝嗎？」（MediaPipe＋OpenCV 約 130 MB，再加手部模型 8 MB）。
   按「幫我裝」就在 GestureToy 自己的 `.venv` 裡 `pip install -r requirements-camera.txt`、下載模型，**不用重開**鏡頭就打開了；
-  過程一步一步顯示。失敗的話會列出 pip 的最後幾行與手動指令。exe 版本已經包好，不會問。
+  過程一步一步顯示。失敗的話會列出 pip 的最後幾行與手動指令。安裝版（GestureToy-Setup）已經包好，不會問。
 
 - **開關**：點右邊最上面的狀態球 → 「鏡頭」那一列、鍵盤 `C`、`start-camera.bat`（或 `--camera on|off`），
   或設定檔 `[camera] enabled`（grid 版面是右上角的 `CAM` 開關）。關掉＝釋放鏡頭裝置（鏡頭燈會熄）。
@@ -535,11 +541,11 @@ gesture_toy/
                      settings.js（設定）＋practice.js（練習場、手勢盒）、icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）
 tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
-tools/               start.ps1、autostart.ps1、screenshots.cjs、build-exe.bat（自己建 GestureToy.exe）
+tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）
 start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
-packaging/           GestureToy.exe 的 PyInstaller spec、入口、圖示、授權清單（docs/build.md）
-.github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、發 prerelease
-docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（exe 與 CI）、gestures.md（手勢目錄）、screenshots/
+packaging/           PyInstaller spec、瘦身規則、入口、圖示、授權清單；Inno Setup 安裝程式（gesture_toy.iss、build.ps1、smoke_test.ps1）（docs/build.md）
+.github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、包安裝程式並實際裝／升級／解除安裝、發 prerelease
+docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（安裝程式與 CI）、gestures.md（手勢目錄）、screenshots/
 ```
 
 ## 開發
@@ -555,5 +561,5 @@ docs/                research.md、security.md、trial-week.md、roadmap.md、bu
 
 [Apache-2.0](LICENSE)。相依套件：FastAPI（MIT）、Uvicorn（BSD-3-Clause）、tomlkit（MIT）、Windows 上的 pywebview（BSD-3-Clause）
 與 pystray（LGPL-3.0）、選配的 MediaPipe（Apache-2.0）與 OpenCV（Apache-2.0）；從原始碼跑時用 pip 安裝，不重新散布它們。
-GestureToy.exe 例外：它把 Python 與這些套件一起打包，每一個的授權全文在 exe 旁邊的 `_internal\THIRD-PARTY-LICENSES.txt`
+安裝程式（GestureToy.exe）例外：它把 Python 與這些套件一起打包，每一個的授權全文在安裝資料夾的 `THIRD-PARTY-LICENSES.txt`
 （[docs/build.md](docs/build.md)）。

@@ -7,11 +7,16 @@
 
 ### 1. 不開鏡頭先跑（5 分鐘）
 
-兩條路選一條：GitHub **Actions** 最新一次成功的 Windows 建置 → **Artifacts** 下載 zip、解壓縮、雙擊 `GestureToy.exe`；
-或 **Code → Download ZIP**（或 `git clone https://github.com/ChouYangEn/pc-gesture-toy.git`）之後**雙擊 `start.bat`**。
+兩條路選一條：
 
-start.bat 會先一行一行檢查（`[OK]`／`[!!]`／`[XX]`），第一次會自己建 `.venv`、裝套件；沒有 Python 3.11～3.15 會問你要不要
-幫你裝 3.12（按 `Y`，裝完直接繼續、不用重開）。然後螢幕右邊出現一條側邊欄：一排發光的球從下面彈上來。
+- **安裝程式（建議）**：GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z** → **Assets** →
+  下載 **GestureToy-Setup-X.Y.Z.exe** → 雙擊（SmartScreen 擋的話：**其他資訊 → 仍要執行**）→ 照精靈安裝（不用系統管理員；
+  「登入 Windows 時自動啟動」可以先不勾，第 4 步再決定）→ 從 **開始** 功能表的 **GestureToy** 開。
+- **原始碼**：**Code → Download ZIP**（或 `git clone https://github.com/ChouYangEn/pc-gesture-toy.git`）之後**雙擊 `start.bat`**。
+  start.bat 會先一行一行檢查（`[OK]`／`[!!]`／`[XX]`），第一次會自己建 `.venv`、裝套件；沒有 Python 3.11～3.15 會問你要不要
+  幫你裝 3.12（按 `Y`，裝完直接繼續、不用重開）。
+
+兩條路讀的是同一份設定（`%APPDATA%\GestureToy\actions.toml`）。開起來之後，螢幕右邊出現一條側邊欄：一排發光的球從下面彈上來。
 
 | 試 | 看 |
 |---|---|
@@ -102,7 +107,7 @@ start.bat 會先一行一行檢查（`[OK]`／`[!!]`／`[XX]`），第一次會�
 
 ## 一週紀錄
 
-想要每天開機就有它：`.\tools\autostart.ps1`（`-Remove` 取消）。每天睡前填一行就好：
+想要每天開機就有它：安裝版重新執行一次 Setup、勾「登入 Windows 時自動啟動 GestureToy」；原始碼版用 `.\tools\autostart.ps1`（`-Remove` 取消；兩個是同一個捷徑，不會重複）。每天睡前填一行就好：
 
 每天也記一下最常用的是哪個手勢（滑動、讚、自己錄的…），寫在最後一欄。
 
