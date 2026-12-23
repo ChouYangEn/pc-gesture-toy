@@ -211,3 +211,99 @@ def test_tray_image_is_drawn():
 
     img = tray_image(32)
     assert img.size == (32, 32) and img.getpixel((16, 16))[3] > 200
+
+
+# ---------------------------------------------------------------- v0.4.0（P3）：顯示但不拿焦點、全螢幕
+
+def focuses(platform):
+    return sum(1 for c in platform.calls if c[0] == "focus")
+
+
+def collapse(runtime, shell):
+    runtime.ui_hide("ui")
+    assert wait_for(lambda: shell.mode != "expanded")
+
+
+def test_gestures_edge_and_the_air_mouse_show_the_launcher_without_taking_focus(shell, runtime, platform):
+    """3.3：手在選球不需要鍵盤焦點——你原本的視窗還是前景（快捷鍵、打字都照常送到它）。"""
+    collapse(runtime, shell)
+    for source in ("gesture", "edge", "air_mouse"):
+        runtime.ui_show(source=source)
+        assert shell.mode == "expanded"
+        collapse(runtime, shell)
+    assert focuses(platform) == 0
+    runtime.ui_show(source="hotkey")  # 快捷鍵＝要用方向鍵：照樣搶焦點
+    assert focuses(platform) == 1
+    assert webview.WebviewShell.takes_focus("tray") and webview.WebviewShell.takes_focus("ui")
+    assert not webview.WebviewShell.takes_focus("gesture")
+
+
+def test_a_hidden_launcher_comes_back_for_a_gesture_without_activating(shell, runtime, platform, example_config,
+                                                                        monkeypatch):
+    runtime.config = replace(example_config, app=replace(example_config.app, dock="tray"))
+    collapse(runtime, shell)
+    runtime.ui_show(source="gesture")
+    assert shell.mode == "expanded" and shell.window.calls == ["hide"]  # pywebview 的 show() 一定 Activate()：不用它
+    assert ("show_without_focus", WINDOW_TITLE) in platform.calls and focuses(platform) == 0
+    collapse(runtime, shell)
+    monkeypatch.setattr(platform, "show_without_focus", lambda title: False)  # 做不到：退回會拿焦點的那一個
+    runtime.ui_show(source="gesture")
+    assert shell.window.calls == ["hide", "hide", "show"]
+
+
+def test_a_fullscreen_game_hides_the_strip_and_the_edge_does_not_reveal_it(shell, runtime, platform):
+    got = []
+    real = runtime.hub.publish
+    runtime.hub.publish = lambda ev: (got.append(ev), real(ev))
+    collapse(runtime, shell)
+    shell.set_fullscreen("game")
+    assert shell.mode == "hidden" and shell.window.calls == ["hide"]
+    assert got[-1] == {"type": "ui", "op": "hidden"}
+    platform.cursor = EDGE
+    for t in (10.0, 10.5, 11.0):
+        shell.clock_.t = t
+        assert shell.tick() is None  # 遊戲裡游標常停在邊上：不展開
+    shell.set_fullscreen("none")     # 離開遊戲：放回那一條、不搶焦點
+    assert shell.mode == "strip" and ("show_without_focus", WINDOW_TITLE) in platform.calls
+    left, _t, right, _b = places(platform)[-1]
+    assert right - left == webview.STRIP_W and focuses(platform) == 0
+    assert got[-1] == {"type": "ui", "op": "strip"}
+
+
+def test_collapsing_during_a_game_leaves_no_strip(shell, runtime, platform):
+    shell.set_fullscreen("game")  # 展開著：先記著
+    assert shell.mode == "expanded"
+    collapse(runtime, shell)
+    assert wait_for(lambda: shell.mode == "hidden") and shell.window.calls == ["hide"]
+    runtime.ui_show(source="hotkey")  # 快捷鍵照樣叫得出來
+    assert shell.mode == "expanded" and shell.window.calls == ["hide", "show"]
+
+
+def test_fullscreen_video_makes_the_strip_thin(shell, runtime, platform):
+    collapse(runtime, shell)
+    shell.set_fullscreen("video")
+    left, _t, right, _b = places(platform)[-1]
+    assert right - left == webview.STRIP_W_VIDEO and shell.mode == "strip"
+    shell.set_fullscreen("none")
+    left, _t, right, _b = places(platform)[-1]
+    assert right - left == webview.STRIP_W
+
+
+def test_the_system_package_drives_the_shell(shell, runtime, platform):
+    collapse(runtime, shell)
+    platform.fullscreen = "game"
+    runtime.poll_extensions(100.0)
+    assert shell.fullscreen == "game" and shell.mode == "hidden"
+    platform.fullscreen = "video"
+    runtime.poll_extensions(101.0)
+    assert shell.fullscreen == "video" and shell.mode == "strip"
+    left, _t, right, _b = places(platform)[-1]
+    assert right - left == webview.STRIP_W_VIDEO
+
+
+def test_the_edge_watcher_can_be_blocked_but_still_collapses():
+    w = EdgeWatcher(EdgeConfig(dwell=0, collapse_delay=0.1), expanded=False)
+    assert w.tick(0, EDGE, SCREEN, STRIP, blocked=True) is None
+    assert w.tick(1, EDGE, SCREEN, STRIP) == "expand"
+    w.tick(2, AWAY, SCREEN, WIN, blocked=True)
+    assert w.tick(3, AWAY, SCREEN, WIN, blocked=True) == "collapse"

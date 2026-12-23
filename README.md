@@ -473,7 +473,12 @@ window = "sidebar"   # sidebar＝右邊側邊欄 | app＝獨立小視窗 | fulls
 sidebar_width = 440
 layout = "orbs"      # orbs | grid
 open_on_start = true
-summon_hotkey = ["ctrl", "alt", "space"]   # [] 關掉
+# summon_hotkey = ["ctrl", "alt", "space"]   # 舊的寫法，照讀；現在寫在下面的 [hotkeys]
+
+[hotkeys]            # 全域快捷鍵集中在這裡（設定 →「操作與按鍵」會幫你寫、存之前先說撞到什麼）
+"ui.toggle" = ["ctrl", "alt", "space"]   # 叫出／收起；[] 關掉
+"ui.lock" = ["ctrl", "alt", "p"]         # 暫停全部手勢（預設不設）
+# "play-pause" = ["ctrl", "alt", "o"]    # 也可以給自己的動作；要有 Ctrl、Alt 或 Win
 
 [camera]
 enabled = true       # 啟動就開鏡頭（只在鏡頭套件與手部模型都在的時候；沒裝就照常啟動）。不要就寫 false
@@ -604,7 +609,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 - **虛擬桌面**：啟動器視窗在哪個桌面，叫出時 Windows 可能會跳回那個桌面。想讓它在每個桌面都出現：
   `Win + Tab` → 在 GestureToy 視窗上按右鍵 →「在所有桌面上顯示這個視窗」（視窗開著就一直有效）。
 - **送不到系統管理員權限的視窗**：前景是「以系統管理員身分執行」的程式時，Windows（UIPI）會擋掉模擬按鍵。
-- 全域快捷鍵如果被別的程式佔用，網頁會跳出提示；改 `[app] summon_hotkey`。
+- 全域快捷鍵如果被別的程式佔用，網頁會跳出一句中文（是哪一組、做什麼的）：設定 →「操作與按鍵」換一組，或關掉那個程式之後按「重試」。
 - **側邊欄貼齊在開發環境沒辦法實測**：位置用 `SystemParametersInfo(SPI_GETWORKAREA)`（暫時切成 per-monitor DPI）
   算、用 `SetWindowPos` 搬，並扣掉 Windows 10／11 視窗四周看不見的邊框；這些呼叫順序用假的 user32 測過，
   但真的螢幕、真的縮放（125%、150%）、Edge／Chrome app 視窗能縮到多窄，要在 Windows 上看。

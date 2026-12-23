@@ -330,7 +330,22 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 系統與光圈（P3，`system.py`、`platform/overlay.py`，`/api/system/`）
 
-（還沒有路由。）`last_foreground()` 的標題、路徑只在需要時讀、不進 log、不寫檔；鎖定＝關鏡頭、放開所有鍵；系統管理員的視窗＝不送、說出來。
+**沒有路由**（狀態只放在 `/api/state` 的 `system`＝`{session, fullscreen}` 與 `system` 事件；沒有任何端點收座標、視窗、指令）。
+
+- **前景視窗是隱私**：`last_foreground()` 的標題、路徑只在被問的時候讀（叫出啟動器之前、送快捷鍵之前），只放在記憶體
+  （`system.py` 的 `foreground()`、`win32.py` 的最後一個不是我們的視窗），**不進 log、不寫檔、不放進 `/api/state`**；
+  「沒送出」的訊息也不帶視窗的名字（`tests/test_system.py` 守著）。讀行程只開「查有限資訊」的權利（`PROCESS_QUERY_LIMITED_INFORMATION`、
+  `TOKEN_QUERY`），不讀它的記憶體、不改它；權限等級只從 token 那一塊緩衝區裡讀（不碰任意的指標，`integrity_from_label`）。
+- **鎖定、切換使用者、睡眠＝關鏡頭**（鎖著的電腦前面不該有鏡頭開著）、停空中滑鼠、**放開所有按著的鍵**；不給關。
+  解鎖、喚醒只把鏡頭還原成鎖定前的樣子，空中滑鼠不會自己重開（要人再按一次）。
+- **安全桌面**（UAC 的確認、Ctrl+Alt+Del）：手勢不執行、空中滑鼠拿不到手（自己暫停、放開按著的鍵）。全螢幕遊戲（`[presence] pause_in_games`）一樣。
+- **系統管理員的視窗（UIPI）**：Windows 會默默丟掉送給權限較高的視窗的鍵與滑鼠，`SendInput` 不會說。我們**事先查**（權限等級比我們高、
+  或打不開＝當成較高），快捷鍵的結果是「沒送出」（黃色）、不假裝成功；空中滑鼠的光圈變紅說「點不到」。**我們不繞過 UIPI**
+  （不做 uiAccess、不要求用系統管理員執行）。
+- **焦點**：`AllowSetForegroundWindow(ASFW_ANY)` 只在開網址、檔案之前叫（讓你開的那個程式到前面；我們自己不在前景時這一下什麼都不做）；
+  還焦點給原本的視窗（`restore_foreground`）只在 handle 還在、而且還是同一個程式的視窗時。
+- **光圈的視窗**：分層、滑鼠穿透（`WS_EX_TRANSPARENT`、`WM_NCHITTEST` 回 `HTTRANSPARENT`）、不拿焦點（`WS_EX_NOACTIVATE`、`MA_NOACTIVATE`）、
+  不在工作列；它只畫，不收任何輸入。
 
 ### 內建工具組（P5，`kits.py`，`/api/kits/`）
 
@@ -338,7 +353,15 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 操作與按鍵（P10，`controls.py`，`/api/controls/`）
 
-（還沒有路由。）
+- `GET /api/controls/state`：只讀。「操作與按鍵」那一頁、小抄、全域快捷鍵註冊得怎樣，**從設定檔算**（不是第二份資料）；不寫檔、不執行。
+- `POST /api/controls/check`：`{"ops": [...]}`（跟 `/api/settings/apply` 同一種修改）**只算不寫**：套在記憶體裡的設定副本上、
+  過讀檔同一個驗證器（`config.parse`）、列出會撞到什麼（同一組鍵、同一個手勢、系統在用的手型…）。不寫檔、不註冊、不執行任何東西；
+  真的存檔照舊走 `/api/settings/apply`（版本、先備份）。
+- `POST /api/controls/retry`：沒有參數。照設定檔裡的按鍵重新註冊全域快捷鍵（別的程式放掉之後）；不收按鍵、不執行動作。
+- 全域快捷鍵（`[hotkeys]`）按下去＝**用 id 執行**設定檔裡的那個動作（`Runtime.run_action`，跟按一顆球一樣）。設定畫面改快捷鍵只寫
+  `[hotkeys]`（`controls_set_hotkey`：只改設定檔、同一個驗證器）。驗證器擋：同一組鍵兩格、沒有 Ctrl／Alt／Win 的打字鍵
+  （會吃掉每個程式的打字）、Windows 保留的（Ctrl+Alt+Del、Win+L）、動作送的就是它自己的快捷鍵（會一直觸發自己）。
+  註冊不了（別的程式先拿走了）不重試到成功、不搶：說一句中文、等人按「重試」。
 
 ### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
 
