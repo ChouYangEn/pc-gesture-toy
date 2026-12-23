@@ -166,6 +166,8 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
 - 滑動好不好滑：`tests/test_swipe_realism.py`（`library/realistic.py` 的真人滑動＋鏡頭模型，`swipelab` 走鏡頭的路）；
   鏡頭偵測範圍與左右手：`tests/test_camera_coverage.py`（兩隻手、整個畫面、mirror 開關的左右手綁定）。
+  鏡頭的生命週期：`tests/test_camera_lifecycle.py`（假的 OpenCV：一次只有一個執行緒拿著鏡頭、OpenCV 丟例外撐得住、
+  後端退路 DirectShow → Media Foundation、自動挑最寬的 16:9、舊的 640×480 當成自動）。
 - 網頁端到端：`tests/e2e/e2e.cjs`（`tests/test_e2e.py` 叫它；`GESTURE_TOY_E2E=1` 才跑、沒有 Chromium 自動 skip）：真的起 dry-run 的
   GestureToy（鏡頭關、`--fake-camera` 各一份），點遍球、設定的每一種動作與流程、手勢分頁、練習場、手勢盒、小地圖、錄自訂手勢、
   用手操作工具列（nav 事件從頁面的 EventSource 注入）、實驗室；**主控台錯誤一律算失敗**（故意要 409／422 的那一步用 `allow()`）。

@@ -21,8 +21,8 @@ from pathlib import Path
 # (樣式, 理由)。樣式比的是 _internal\ 底下的相對路徑（PyInstaller TOC 的 dest_name），fnmatch、小寫。
 RULES: tuple[tuple[str, str], ...] = (
     ("cv2/opencv_videoio_ffmpeg*.dll",
-     "OpenCV's FFmpeg plugin reads video files and network streams; the camera opens with DirectShow "
-     "(gestures/camera.py), which never loads it"),
+     "OpenCV's FFmpeg plugin reads video files and network streams; the camera opens with DirectShow and "
+     "falls back to Media Foundation (gestures/camera.py), both built into OpenCV, so neither loads it"),
     ("mediapipe/tasks/c/dxcompiler.dll",
      "DirectX shader compiler, loaded on demand only by MediaPipe's GPU (WebGPU/D3D12) path; "
      "the hand landmarker runs on the CPU and libmediapipe.dll does not import it"),

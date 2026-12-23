@@ -210,7 +210,7 @@ PyInstaller 照「誰 import 了誰」收檔，套件附帶的外掛、範例、
 
 | 拿掉 | 大小 | 為什麼可以 |
 |---|---|---|
-| `cv2\opencv_videoio_ffmpeg*.dll` | 41 MB | OpenCV 讀影片檔、網路串流用的 FFmpeg 外掛；鏡頭用 DirectShow 開（`gestures/camera.py`），不會載入它 |
+| `cv2\opencv_videoio_ffmpeg*.dll` | 41 MB | OpenCV 讀影片檔、網路串流用的 FFmpeg 外掛；鏡頭用 DirectShow 開、打不開再換 Media Foundation（`gestures/camera.py`），兩個都內建在 OpenCV 裡，不會載入它 |
 | `mediapipe\tasks\c\dxcompiler.dll` | 18 MB | DirectX 著色器編譯器，只有 MediaPipe 的 GPU 路徑會動態載入；手部模型跑在 CPU，`libmediapipe.dll` 的 import 表裡沒有它 |
 | Pillow 的 AVIF／WebP／Tk | 8 MB | Pillow 只拿來畫系統匣圖示；那些外掛缺了它自己會接住 |
 | matplotlib 的範例資料、工具列圖示、DejaVu Sans 以外的字型 | 6 MB、160 個檔 | MediaPipe 一 import 就載 matplotlib，但從不畫圖 |
