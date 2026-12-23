@@ -9,6 +9,7 @@
 | 鍵送給誰 | :func:`target` | 「最前面是不是瀏覽器」（``kits.KitsExt``）跟「焦點還給誰」是同一個視窗：現在最前面的（不是 GestureToy 自己的）；GestureToy 在最前面＝叫出之前的那一個（P3 的 ``system``） |
 | 滑鼠側鍵 | :func:`click` | 內建的 ``mouse.back``／``mouse.forward``（``config.MOUSE_ACTIONS``）：送到**游標底下**的視窗（研究 #8：不用焦點、檔案總管也認）；游標底下是系統管理員的視窗＝沒送出 |
 | 只有一個桌面 | :func:`note` | 切虛擬桌面的鍵照送（讀到的桌面數不一定準，按了也沒壞處），結果多一句「只有一個桌面…」（``platform.desktop_count``；讀不到就不說） |
+| 留著的鍵還焦點（S-A） | :func:`stay_back` | ``after_run = "stay"`` 的鍵（換分頁、捲頁）從啟動器按：啟動器**不收**；它拿著焦點時（快捷鍵叫出的、用滑鼠點過它）先把焦點還給叫出之前的視窗再送。用手、滑鼠碰邊叫出的本來就沒拿焦點（「顯示但不拿焦點」）：什麼都不用做 |
 
 ``actions.Dispatcher`` 送快捷鍵、按側鍵時叫這裡（那幾行是這一包唯一動到 ``actions.py`` 的地方）。這裡不決定「要不要收起」
 （``kits.after_run``）、也不決定「這一組送不送給這個程式」（``kits.KitsExt.before_action``）。
@@ -115,6 +116,39 @@ def hand_back(ui: Any, platform: Any, *, keys: Sequence[str] | None = None,
     return back
 
 
+def hide(ui: Any, source: str, how: str = "collapse") -> None:
+    """從啟動器按、送鍵之前先收起：``collapse``（縮成一條／系統匣）或 ``hide``（整個藏起來，S-A）。
+    ``how`` 是 collapse 時照舊只傳來源（測試的假 ui 只收一個參數）。"""
+    if how == "hide":
+        ui.ui_hide(source, how="hide")
+    else:
+        ui.ui_hide(source)
+
+
+def stay_back(ui: Any, platform: Any, keys: Sequence[str]) -> bool:
+    """留著的鍵（``after_run = "stay"``）從啟動器按、要送給別的視窗（S-A，3.2、3.3）：啟動器不收。
+    **GestureToy 自己拿著焦點**（快捷鍵叫出的、用滑鼠點過它）→ 先把焦點還給叫出之前的視窗；還不回去而且這組鍵是對最前面
+    那個視窗做的 → 丟 ``NotSent``（不送給自己）。用手勢、滑鼠碰邊叫出的本來就沒拿焦點（「顯示但不拿焦點」）、
+    媒體鍵與音量鍵（系統處理的，送到哪都一樣）、啟動器看不到：什麼都不做。回傳有沒有還焦點。"""
+    from . import kits
+
+    try:
+        names = [keymod.canonical(k) for k in keys]
+    except KeyError:
+        names = list(keys)
+    if not names or all(k in kits.MEDIA_KEYS for k in names) or not kits.launcher_showing(ui):
+        return False
+    if not _ours_in_front(platform):
+        return False
+    if give_back_focus(ui):
+        return True
+    if needs_target(keys):
+        from .actions import NotSent
+
+        raise NotSent(NOT_BACK)
+    return False
+
+
 def note(platform: Any, keys: Sequence[str]) -> str:
     """送出之後結果多一句話（沒有就是空字串）：切虛擬桌面、可是只有一個桌面。讀不到桌面數就不說。"""
     try:
@@ -156,7 +190,11 @@ def click(d: Any, action: Any, source: str) -> str:
     if which not in SIDE:
         raise PlatformError(f"不認得的滑鼠鍵：{which!r}")
     if source == "ui" and kits.launcher_showing(d.ui):
-        d.ui.ui_hide(source)
+        how = kits.after_run(action, d.get_config()) if hasattr(d, "get_config") else "collapse"
+        hid = getattr(d, "_hid", None)
+        if hid is not None:
+            hid.add(action.id)  # 沒送出（游標底下是系統管理員的視窗）：Dispatcher 叫回來（S-A，3.6）
+        hide(d.ui, source, "hide" if how == "hide" else "collapse")
         time.sleep(d.hide_delay)
         hand_back(d.ui, d.platform)
     if _elevated_under(d.platform):

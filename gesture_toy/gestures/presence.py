@@ -882,16 +882,23 @@ class PresenceExt(Extension):
 
     def _context(self, t: float, visible: bool) -> Ctx:
         """runtime 這一格的樣子。只讀屬性、不拿 runtime 的鎖（鏡頭執行緒，要快）。
-        用手選開不開跟 ``runtime._hands_ui`` 的 ``nav_on`` 同一個條件。"""
+        誰拿手（用手選還是空中滑鼠）只問 runtime 這一格算好的 ``handoff.role``（S-A：啟動器展開＝選、收起＝游標），
+        跟 ``runtime._hands_ui`` 同一個答案。"""
         rt = self.rt
         cfg = rt.config
         air = rt.air
         locked = bool(rt.locked)
-        recording = getattr(getattr(rt, "engine", None), "recorder", None) is not None
         panel = rt.panel_shown()
-        air_on = bool(air.active)
-        nav_on = (cfg.navigation.enabled and not locked and not recording and panel == "none"
-                  and not air_on and not rt.fake_camera)
+        handoff = getattr(rt, "handoff", None)
+        if handoff is not None:
+            role = handoff.role
+            air_on = bool(air.active) and role in ("mouse", "guard")  # 空中滑鼠開著、而且手是游標（不是在選球）
+            nav_on = role == "nav"
+        else:  # 沒有 handoff 的 runtime（測試的假物件）：0.3.0 的條件——空中滑鼠開著就不用手選
+            recording = getattr(getattr(rt, "engine", None), "recorder", None) is not None
+            air_on = bool(air.active)
+            nav_on = (cfg.navigation.enabled and not locked and not recording and panel == "none"
+                      and not air_on and not rt.fake_camera)
         consumer = "mouse" if air_on else "nav" if nav_on else ""
         if air_on:
             mode = "scroll" if getattr(air, "scroll_ref", None) is not None else "mouse"

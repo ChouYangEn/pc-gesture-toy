@@ -241,7 +241,9 @@ def test_air_mouse_start_moves_the_cursor_and_esc_is_registered(tmp_path, platfo
         assert state["active"] and state["enabled"] and state["dry_run"]
         assert ("hotkey_listener", ("esc",)) in platform.calls  # 開著的時候 Esc＝停
         assert any(e["type"] == "air_mouse" and e["op"] == "start" for e in got)
-        assert any(e["type"] == "ui" and e["op"] == "show" for e in got)  # 一定看得到「空中滑鼠開啟中」
+        # S-A：手控電腦＝手是游標。展開著的啟動器（手會在選球）讓開；狀態看那一條光與游標旁的光圈（一個指示）
+        assert [e["source"] for e in got if e["type"] == "ui" and e["op"] == "hide"] == ["air_mouse"]
+        assert not any(e["type"] == "ui" and e["op"] == "show" for e in got)
         assert state["status"] == "paused" and state["paused"]  # 開了，等手（手穩住才動）
         feed(r, frames2([(0.5, {R: ((0.5, 0.5), None, "open")}), (0.6, {R: ((0.5, 0.5), (0.7, 0.4), "open")})]))
         moves = [c for c in r.air.mouse.calls if c[0] == "move"]

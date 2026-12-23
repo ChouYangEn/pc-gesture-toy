@@ -333,6 +333,12 @@ class SystemExt(Extension):
             return None
         if getattr(self.rt.config.air_mouse, "overlay", True) is False:  # [air_mouse] overlay = false（P2 的設定）
             return None
+        # S-A：啟動器展開、手在選球（游標定在原地）、剛收起：光圈跟一個指示說同一件事（接手中・選／滑鼠），
+        # 不是空中滑鼠自己的「暫停」；「游標先停在這裡」「游標回來了」各寫兩次（handoff.Handoff.halo）
+        handoff = getattr(self.rt, "handoff", None)
+        said = handoff.halo() if handoff is not None else None
+        if said is not None:
+            return said
         custom = getattr(air, "halo_state", None)
         if callable(custom):
             return custom()
