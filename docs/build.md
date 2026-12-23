@@ -1,7 +1,7 @@
 # 打包成 GestureToy.exe（與 Windows CI）
 
 不想裝 Python、不想跑 start.bat 的話：下載建好的 **GestureToy.exe**（一個資料夾），解壓、雙擊就好。
-exe 是 GitHub Actions 在 Windows 上建的，建完會先自我檢查（`--selftest`），過了才上傳。
+exe 是 GitHub Actions 在 Windows 上建的，建完會先自我檢查（`--selftest`），全部過了才發成 **GitHub Release**（預覽版）。
 
 - 想從原始碼跑、改程式：照 [README](../README.md) 的 `start.bat`。exe 與 start.bat 功能一樣，設定檔格式也一樣。
 - 這份文件：怎麼下載、第一次執行會遇到什麼、使用者資料放哪裡、自己怎麼建、CI 做了什麼、為什麼這樣選。
@@ -10,9 +10,11 @@ exe 是 GitHub Actions 在 Windows 上建的，建完會先自我檢查（`--sel
 
 ## 下載與第一次執行
 
-1. GitHub 上這個 repo → **Actions** → 左邊 **windows** → 點最新一次**綠色勾勾**的 run。
-2. 頁面最下面 **Artifacts** → **GestureToy-windows-x64.zip**（要登入 GitHub；保留 14 天，過期就找新的 run，
-   或在 windows 那一頁按 **Run workflow** 重建一次）。
+1. GitHub 上這個 repo → 右邊 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)**（標著 Pre-release）→
+   **Assets** → **GestureToy-windows-x64.zip**。Release 說明的最後有這個 zip 的 SHA-256，可以用
+   `Get-FileHash .\GestureToy-windows-x64.zip` 核對。
+2. 還沒發成 Release 的版本（例如還沒改版本號的新 commit）：**Actions** → 左邊 **windows** → 最新一次**綠色勾勾**的 run →
+   頁面最下面 **Artifacts** → **GestureToy-windows-x64.zip**（要登入 GitHub；保留 14 天）。
 3. （建議）解壓前：對 zip 按右鍵 → **內容** → 勾 **解除封鎖** → 確定。從網路下載的檔案帶著「來自網路」的標記，
    不解除的話裡面每個檔都會被 SmartScreen 盯一次。
 4. 解壓到你想放的地方，例如 `C:/Users/me/Apps/GestureToy/`。**整個資料夾一起留著**：
@@ -171,6 +173,7 @@ dist/GestureToy/GestureToy --selftest selftest.txt
 | Live start | 照使用者的方式起一次（`--no-browser --port 8799`），等首頁出來再關掉；一樣檢查 exe 旁邊沒有多出檔案，並列出它寫到 `%APPDATA%`／`%LOCALAPPDATA%` 的檔（annotation「user data」） |
 | Zip ＋ Upload | `GestureToy-windows-x64.zip`（`archive: false`：下載下來就是那個 zip，不會 zip 包 zip），selftest 過了才上傳 |
 | Verdict | 一行看完全部；任何一區不是 success（包括被跳過）就讓 job 失敗 |
+| Release | **前面全部 success 才跑**：tag `v<版本>` 已經存在就只留一個 notice 跳過；不存在就 `gh release create`（預覽版、指到這次的 commit、附上 zip） |
 
 - **刻意不設 `PYTHONUTF8`**：runner 的系統編碼是 cp1252，漏寫 `encoding=` 的中文讀寫會在這裡炸——跟擁有者的 cp950 一樣會出事的地方。
 - 重要的步驟都是 `continue-on-error`：一步壞了後面照做，**推一次就看得到全部的結果**，最後由 Verdict 判定。
@@ -192,6 +195,27 @@ SmartScreen 與防毒的反應、擁有者的 cp950 系統編碼（runner 是 cp
 
 ---
 
+## 發 Release：同一個 run 的最後一步
+
+- **不另外跑一次**：Release 是 windows.yml 的最後一步，用這個 run 剛建好、剛自我檢查過的 zip，不多花 Windows 分鐘數。
+- **只有全部綠了才發**：測試、`start.bat check`、建置、`--selftest`、實際啟動、壓 zip 都 success（Verdict 也過了）。
+- **版本只有一個地方**：`pyproject.toml` 的 `version`（`gesture_toy/__init__.py` 的 `__version__` 要一樣，
+  `ci_report.py version` 不一樣就失敗）。tag＝`v<版本>`，指到這次的 commit（`$GITHUB_SHA`）。
+  第一個打包版是 **v0.2.0**。
+- **同一個版本只發一次**：那個 tag 已經在了就跳過並留一個 notice（之後的 push 不會失敗、也不會重複發）。
+  要發新版：把 `pyproject.toml` 與 `gesture_toy/__init__.py` 的版本一起往上加，再 push。
+- **預覽版（prerelease）**：還沒在真的 webcam 上試過。真的用過、確定可以了，再到 GitHub 的 Release 頁面把「Set as a pre-release」取消。
+- 標題 `GestureToy vX.Y.Z (Windows x64)`；說明來自 `packaging/release-notes.md`（繁體中文：是什麼、下載→解壓→執行、
+  SmartScreen、資料放哪裡、已知限制），`ci_report.py notes` 在後面補上 zip 的 **SHA-256**、commit、這次 run 的連結與建置環境的版本。
+- 權限：job 有 `contents: write`，只有這一步用到（`GH_TOKEN` 是 runner 自己的 `secrets.GITHUB_TOKEN`）；不用第三方的 release action。
+- 從 API 看有沒有發出去：
+
+```bash
+gh release view v0.2.0 --repo <owner>/<repo> --json tagName,isPrerelease,url,assets --jq '{tagName, isPrerelease, url, assets: [.assets[].name]}'
+```
+
+---
+
 ## 檔案一覽
 
 | 檔案 | 是什麼 |
@@ -200,7 +224,8 @@ SmartScreen 與防毒的反應、擁有者的 cp950 系統編碼（runner 是 cp
 | `packaging/gesture_toy.spec` | PyInstaller 的設定：帶什麼、怎麼帶 |
 | `packaging/launcher.py` | exe 的入口：沒有主控台時的錯誤框、log、`--selftest` 不跳框 |
 | `packaging/notices.py` | 產生 `THIRD-PARTY-LICENSES.txt` |
-| `packaging/ci_report.py` | CI 的結果 → annotation／step summary；也負責壓 zip、量大小 |
+| `packaging/ci_report.py` | CI 的結果 → annotation／step summary；也負責壓 zip、量大小、讀版本、寫 Release 說明 |
+| `packaging/release-notes.md` | GitHub Release 說明的範本（`{version}` 會換掉；SHA-256 由 CI 補上） |
 | `packaging/requirements-build.txt` | 釘死版本的 PyInstaller |
 | `packaging/gesture_toy.ico`、`packaging/make_icon.py` | exe 的圖示與畫它的程式 |
 | `tools/build-exe.bat` | 在 Windows 上一鍵自己建 |

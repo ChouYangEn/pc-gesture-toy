@@ -26,6 +26,8 @@ jobs:
     name: Windows (tests, start.bat, exe)
     runs-on: windows-latest
     timeout-minutes: 45
+    permissions:
+      contents: write  # 只有最後一步（gh release create）用到；其他步驟不碰 GitHub
     defaults:
       run:
         shell: pwsh
@@ -237,3 +239,34 @@ jobs:
           OUTCOME_BUNDLE: ${{ steps.bundle.outcome }}
           SUMMARY_BUNDLE: ${{ steps.bundle.outputs.summary }}
         run: python packaging/ci_report.py verdict
+
+      # 全部綠了才發 Release（同一個 run，不另外花分鐘數）：預覽版——還沒在真的 webcam 上試過。
+      # tag＝v<pyproject.toml 的版本>、指到這次的 commit；那個 tag 已經存在就跳過（之後的 push 不會失敗、不會重複發）。
+      # 要發新版：把 pyproject.toml 與 gesture_toy/__init__.py 的版本一起往上加。
+      - name: Publish the GitHub prerelease
+        id: release
+        if: >-
+          ${{ success() && steps.tests.outcome == 'success' && steps.startbat.outcome == 'success'
+          && steps.build.outcome == 'success' && steps.selftest.outcome == 'success'
+          && steps.live.outcome == 'success' && steps.bundle.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = python packaging/ci_report.py version
+          if ($LASTEXITCODE -ne 0) { Write-Host $version; exit 1 }
+          $tag = "v$version"
+          gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "::notice title=release::tag $tag already exists, so no new release was made (bump the version in pyproject.toml and gesture_toy/__init__.py to publish another)"
+            exit 0
+          }
+          python packaging/ci_report.py notes packaging/release-notes.md dist/GestureToy-windows-x64.zip reports/release-notes.md --version $version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release create $tag dist/GestureToy-windows-x64.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "GestureToy $tag (Windows x64)" --notes-file reports/release-notes.md --prerelease
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error title=release::gh release create $tag failed (exit $LASTEXITCODE)"
+            exit 1
+          }
+          $url = gh release view $tag --repo $env:GITHUB_REPOSITORY --json url --jq .url
+          Write-Host "::notice title=release::published $tag as a prerelease: $url"
+          exit 0

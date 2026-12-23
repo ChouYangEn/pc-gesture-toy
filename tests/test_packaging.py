@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import re
 import struct
@@ -375,3 +376,47 @@ def test_license_file_lists_bundled_packages_with_their_texts(tmp_path):
     text = out.read_text(encoding="utf-8")
     assert text.startswith("GestureToy.exe bundles") and "\nPython 3." in text
     assert "License: " in text and "pytest" not in names  # 只列真的被打包的
+
+
+# ---------------------------------------------------------------- GitHub Release（同一個 run 的最後一步）
+
+def test_version_lives_in_pyproject_and_matches_the_package(ci):
+    import gesture_toy
+
+    assert ci.read_version() == gesture_toy.__version__
+
+
+def test_release_notes_template_covers_what_a_downloader_needs():
+    text = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
+    for want in ("{version}", "預覽版", "GestureToy-windows-x64.zip", "GestureToy.exe", "SmartScreen",
+                 "其他資訊", "仍要執行", "%APPDATA%\\GestureToy", "%LOCALAPPDATA%\\GestureToy", "webcam",
+                 "THIRD-PARTY-LICENSES.txt"):
+        assert want in text, want
+
+
+def test_release_notes_get_the_version_and_the_zip_hash(ci, tmp_path):
+    zpath = tmp_path / "GestureToy-windows-x64.zip"
+    zpath.write_bytes(b"PK\x05\x06" + b"\0" * 18)
+    out = tmp_path / "notes.md"
+    env = {"GITHUB_SHA": "0123456789abcdef", "GITHUB_RUN_ID": "7", "GITHUB_REPOSITORY": "owner/repo"}
+    assert ci.notes(PACKAGING / "release-notes.md", zpath, out, "9.9.9", env) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "v9.9.9" in text and "{version}" not in text
+    assert f"`{hashlib.sha256(zpath.read_bytes()).hexdigest()}`" in text
+    assert "commit `0123456789ab`" in text and "/owner/repo/actions/runs/7" in text
+    assert ci.outputs()["sha256"] == hashlib.sha256(zpath.read_bytes()).hexdigest()
+
+
+def test_workflow_publishes_a_prerelease_only_when_everything_passed():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    release = text[text.index("- name: Publish the GitHub prerelease"):]
+    assert text.index("- name: Verdict") < text.index("- name: Publish the GitHub prerelease")
+    assert "contents: write" in text and "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in release
+    for area in ("tests", "startbat", "build", "selftest", "live", "bundle"):
+        assert f"steps.{area}.outcome == 'success'" in release, area
+    assert "git/ref/tags/$tag" in release  # tag 已經在＝跳過，不重複發
+    for want in ("gh release create $tag dist/GestureToy-windows-x64.zip", "--target $env:GITHUB_SHA",
+                 '--title "GestureToy $tag (Windows x64)"', "--notes-file reports/release-notes.md", "--prerelease",
+                 "ci_report.py version", "ci_report.py notes packaging/release-notes.md"):
+        assert want in release, want
+    assert "uses:" not in release  # 不用第三方的 release action

@@ -68,7 +68,8 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 
 ### 不想裝 Python：直接下載 GestureToy.exe
 
-GitHub 上 **Actions** → **windows** → 最新一次綠色勾勾的 run → 最下面 **Artifacts** → **GestureToy-windows-x64.zip**。
+GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → **GestureToy-windows-x64.zip**
+（還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run → **Artifacts**）。
 解壓後雙擊 `GestureToy\GestureToy.exe`：
 
 - 第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。

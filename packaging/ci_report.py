@@ -14,6 +14,9 @@
     python packaging/ci_report.py newfiles dist/GestureToy reports/dist-files.txt --title selftest  # 多了檔＝寫在 exe 旁邊
     python packaging/ci_report.py userdata <資料夾>…  --title "user data"   # 列出 exe 寫到哪裡去了 → ::notice
     python packaging/ci_report.py verdict                        # 讀 OUTCOME_*／SUMMARY_* 環境變數，有失敗就 exit 1
+    python packaging/ci_report.py version                        # pyproject.toml 的版本（跟 gesture_toy.__version__ 不一樣就 exit 1）
+    python packaging/ci_report.py notes packaging/release-notes.md dist/GestureToy-windows-x64.zip reports/release-notes.md \
+        --version 0.2.0                                          # Release 的說明：範本＋zip 的 SHA-256＋來源
 
 GitHub 一個 step 最多 10 個 error（與 10 個 warning）annotation、一個 job 最多 50 個：每一步都有上限，
 超過的只寫一行「還有 N 個」，完整清單在 summary；最後的 verdict 一定排得進去。
@@ -22,16 +25,19 @@ GitHub 一個 step 最多 10 個 error（與 10 個 warning）annotation、一�
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import platform
 import re
 import shutil
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 from importlib import metadata
 from pathlib import Path
 
 SUMMARY_LINES = 200
+ROOT = Path(__file__).resolve().parent.parent
 KEY_PACKAGES = ("fastapi", "uvicorn", "mediapipe", "opencv-contrib-python", "numpy", "matplotlib",
                 "pyinstaller", "pyinstaller-hooks-contrib", "pywebview", "pystray", "pythonnet", "pytest")
 
@@ -324,6 +330,65 @@ def verdict(env=os.environ) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- GitHub Release
+
+def read_version(root: Path = ROOT) -> str:
+    """版本只有一個：pyproject.toml。gesture_toy/__init__.py 的 __version__ 一定要跟它一樣（tag 用它）。"""
+    version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    pkg = (root / "gesture_toy" / "__init__.py").read_text(encoding="utf-8")
+    m = re.search(r'^__version__ = "([^"]+)"', pkg, re.M)
+    if not m or m.group(1) != version:
+        raise ValueError(f"pyproject.toml says {version} but gesture_toy/__init__.py says {m.group(1) if m else '?'}")
+    return version
+
+
+def version() -> int:
+    try:
+        print(read_version())
+    except (ValueError, KeyError, OSError) as exc:
+        annotate("error", str(exc), title="version")
+        return 1
+    return 0
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def notes(template: Path, zip_path: Path, out: Path, ver: str, env=os.environ) -> int:
+    """Release 的說明＝checked-in 的範本（{version} 換掉）＋這一次建出來的 zip 的 SHA-256 與來源。"""
+    digest = sha256_file(zip_path)
+    body = _read(template).replace("{version}", ver).rstrip()
+    rows = [f"| 檔案 | `{zip_path.name}`（{_mb(zip_path.stat().st_size)}） |", f"| SHA-256 | `{digest}` |"]
+    sha = env.get("GITHUB_SHA", "")
+    if sha:
+        rows.append(f"| 原始碼 | commit `{sha[:12]}` |")
+    run = env.get("GITHUB_RUN_ID", "")
+    if run and env.get("GITHUB_REPOSITORY"):
+        url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{env['GITHUB_REPOSITORY']}/actions/runs/{run}"
+        rows.append(f"| 建置 | [GitHub Actions run {run}]({url}) |")
+    built = []
+    for name in ("mediapipe", "opencv-contrib-python", "fastapi", "pywebview", "pyinstaller"):
+        try:
+            built.append(f"{name} {metadata.version(name)}")
+        except metadata.PackageNotFoundError:
+            pass
+    rows.append(f"| 建置環境 | Python {platform.python_version()}" + (f"、{'、'.join(built)}" if built else "") + " |")
+    table = "\n".join(rows)
+    body += (f"\n\n## 檔案核對\n\n| | |\n|---|---|\n{table}\n\n"
+             f"核對（PowerShell）：`Get-FileHash .\\{zip_path.name} -Algorithm SHA256`，"
+             "結果要跟上面的 SHA-256 一樣（大小寫不拘）。\n")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(body, encoding="utf-8")
+    annotate("notice", f"{zip_path.name} SHA-256 {digest}", title="release")
+    output(sha256=digest)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="ci_report.py", description="CI 結果 → GitHub annotation／summary")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -356,6 +421,12 @@ def main(argv: list[str] | None = None) -> int:
     ud.add_argument("folders", type=Path, nargs="+")
     ud.add_argument("--title", required=True)
     sub.add_parser("verdict")
+    sub.add_parser("version")
+    nt = sub.add_parser("notes")
+    nt.add_argument("template", type=Path)
+    nt.add_argument("zip", type=Path)
+    nt.add_argument("out", type=Path)
+    nt.add_argument("--version", required=True)
     args = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
@@ -378,6 +449,10 @@ def main(argv: list[str] | None = None) -> int:
         return newfiles(args.folder, args.listing, args.title)
     if args.cmd == "userdata":
         return userdata(args.folders, args.title)
+    if args.cmd == "version":
+        return version()
+    if args.cmd == "notes":
+        return notes(args.template, args.zip, args.out, args.version)
     return verdict()
 
 
