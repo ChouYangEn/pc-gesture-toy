@@ -202,6 +202,8 @@ def test_a_stuck_audio_service_times_out_and_the_next_call_works():
     com.block = threading.Event()
     t0 = time.monotonic()
     assert a.volume() is None and time.monotonic() - t0 < 1.5  # 逾時＝不知道（畫面那一列不出現），不卡住
+    t0 = time.monotonic()
+    assert a.read() == AudioState() and not a.set_mic_muted(True) and time.monotonic() - t0 < 0.2  # 還卡著：不再排隊等
     com.block.set()
     com.block = None
     assert wait_for(lambda: a.volume() == 0.6)

@@ -274,6 +274,7 @@ class WindowsAudio(Audio):
         self._problem: str | None = None
         self._enum: Any = None    # 列舉器（只在 COM 執行緒上碰）
         self._iface: Any = None   # IAudioEndpointVolume 的介面類別
+        self._stuck: concurrent.futures.Future | None = None  # 逾時的那一個還沒回來：之後的不排隊等，直接當成讀不到
 
     def available(self) -> tuple[bool, str]:
         if self._problem is None:
@@ -287,6 +288,10 @@ class WindowsAudio(Audio):
         if not ok:
             return None
         with self._lock:
+            if self._stuck is not None:
+                if not self._stuck.done():
+                    return None  # 只有一條 COM 執行緒：排在卡住的那一個後面只會每次都等滿逾時（卡片、狀態都跟著慢）
+                self._stuck = None
             if self._pool is None:
                 self._pool = concurrent.futures.ThreadPoolExecutor(1, "audio-com", initializer=self.com.init)
             pool = self._pool
@@ -295,6 +300,8 @@ class WindowsAudio(Audio):
             return fut.result(self.timeout)
         except concurrent.futures.TimeoutError:
             log.warning("Windows 的音訊控制超過 %.1f 秒沒有回應", self.timeout)
+            with self._lock:
+                self._stuck = fut
             return None
         except Exception as exc:  # noqa: BLE001 — COMError（裝置被拔掉、服務出錯）：當成讀不到
             log.debug("音訊控制失敗：%r", exc)

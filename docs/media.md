@@ -194,6 +194,7 @@ Windows 的 **Core Audio**：`IMMDeviceEnumerator::GetDefaultAudioEndpoint`（�
 
 - COM 呼叫全部在自己的一條執行緒（`audio-com`，MTA；跟 `platform/uia.py` 同一個 `init_mta`），每次最多等 1 秒；
   逾時、沒有那個裝置（`E_NOTFOUND`）都當成「讀不到」（`None`），畫面那一列不出現、動作退回音量鍵或說為什麼。
+  逾時的那一個還沒回來之前，之後的呼叫不排在它後面等（直接「讀不到」），所以音訊服務卡住時卡片、狀態不會每次都慢 1 秒。
 - 測試用假的 COM（列舉器、裝置、`IAudioEndpointVolume`）跑真的 `WindowsAudio`：執行緒、逾時、兩個錄音角色、沒有裝置、沒有 comtypes。
 - dry-run：`DryRunAudio`（音量 50%、麥克風開著；`calls` 記下每一次）；macOS：`MacAudio`（還沒做的 stub：讀不到，說為什麼）。
 - 打包：純 Python、只用 comtypes 的核心（跟 UI Automation 同一個 hidden import），不用另外設定。
