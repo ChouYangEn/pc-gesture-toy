@@ -288,6 +288,12 @@ class FakeUser32:
     # 安全桌面
     def OpenInputDesktop(self, flags, inherit, access):
         assert access == win32.DESKTOP_READOBJECTS
+        if not self.desk:
+            # 真的 Windows 在安全桌面上開不了的時候，GetLastError 是 ERROR_ACCESS_DENIED；
+            # 不設的話，Windows 上 ctypes.get_last_error() 會讀到前面別的呼叫留下的錯誤碼（Linux 上沒有這個函式＝0）
+            setter = getattr(ctypes, "set_last_error", None)
+            if setter:
+                setter(win32.ERROR_ACCESS_DENIED)
         return self.desk
 
     def GetUserObjectInformationW(self, h, index, buf, size, need):
