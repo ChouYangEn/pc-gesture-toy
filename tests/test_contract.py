@@ -379,7 +379,8 @@ def test_overlay_and_audio_follow_the_mouse_pattern():
     au = audiomod.for_platform(dry)
     assert au.volume() == 0.5 and au.set_volume(2.0) and au.volume() == 1.0
     assert au.mic_muted() is False and au.set_mic_muted(True) and au.mic_muted() is True
-    nul = audiomod.for_platform(real)
+    # Windows 的 Core Audio 是 P7 的（tests/test_media_sound.py 用假的 COM 測）；這裡不能叫真的（Windows CI 會改到那台的音量）
+    nul = audiomod.for_platform(type("Other", (), {"dry_run": False, "name": "other"})())
     assert nul.volume() is None and not nul.set_volume(0.3) and nul.mic_muted() is None
 
 

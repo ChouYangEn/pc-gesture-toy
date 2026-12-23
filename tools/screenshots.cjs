@@ -670,11 +670,15 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
-  // 12) 媒體控制（dry-run 的示範播放器：在播的 Chrome（YouTube）、暫停的 Spotify）：媒體球在播＝小等化器＋一圈淡光、
-  //    打開是「正在播放」卡片；按暫停之後＝暫停記號
-  if (anyOf('media-playing.jpg', 'media-card.jpg', 'media-paused.jpg')) {
+  // 12) 媒體控制（dry-run 的示範播放器：在播的 Chrome（YouTube）、暫停的 Spotify；假的音量 50%）：新的設定（v0.4.0 的種子）
+  //    首頁第一顆是內建工具組的 kit.media。在播＝小等化器＋一圈淡光；打開是「正在播放」卡片（最下面是音量與麥克風）；
+  //    按暫停之後＝暫停記號；設定的「媒體與聲音」（P7）
+  if (anyOf('media-playing.jpg', 'media-card.jpg', 'media-paused.jpg', 'settings-media.jpg')) {
   app = await startApp(8852, ['--camera', 'off']);
   page = await open(browser, app.url, SIDEBAR);
+  // 第一次啟動問要放哪幾組：Esc 關掉就好（照預設、不寫設定檔——寫了會重新載入設定，--camera off 就不算了）
+  await page.waitForSelector('.modal .kit-chooser', { timeout: 8000 }).catch(() => {});
+  if (await page.$('.modal .kit-chooser')) await page.keyboard.press('Escape');
   await page.waitForSelector('.o-slot.m-playing');
   await page.waitForTimeout(900);
   await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
@@ -682,9 +686,12 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.waitForTimeout(1300);
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   await shot(page, 'media-playing.jpg');
-  await page.click('.o-slot[data-id="media"] .o-orb');
+  await page.click('.o-slot[data-id="kit.media"] .o-orb');
   await page.waitForSelector('.m-card .m-img:not([hidden])');
   await page.waitForSelector('.m-card .m-skipbtn.is-ready');  // 示範的 YouTube 出現了「略過」
+  await page.waitForSelector('.m-card .m-sound .m-range');
+  await post(page, '/api/media/command', { op: 'volume', value: 0.62 });
+  await page.waitForFunction(() => document.querySelector('.m-card .m-pct').textContent === '62%');
   await page.mouse.move(60, 820);
   await page.waitForTimeout(1300);
   await shot(page, 'media-card.jpg');
@@ -695,6 +702,18 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.waitForTimeout(1300);
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
   await shot(page, 'media-paused.jpg');
+  if (wanted('settings-media.jpg')) {
+    await page.keyboard.press(',');
+    await page.waitForSelector('#settings:not([hidden]) .set-link');
+    await page.click('.set-link >> text=媒體與聲音');
+    await page.waitForSelector('.m-autoskip');
+    await page.waitForTimeout(500);
+    // 「略過」那一段（自動按＋它的說明）在畫面中間：上面看得到倒退快轉，下面看得到「略過」的字
+    await page.evaluate(() => { const b = document.querySelector('#set-body'); const n = document.querySelector('.m-autoskip');
+      b.scrollTo(0, n.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop - 360); });
+    await page.waitForTimeout(300);
+    await shot(page, 'settings-media.jpg');
+  }
   await page.context().close();
   app.child.kill();
   }

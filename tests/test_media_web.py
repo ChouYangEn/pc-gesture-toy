@@ -42,6 +42,25 @@ for (const s of ['playing', 'paused', 'none', 'bogus']) {
   }
 }
 out.plans.empty = M.paintPlan(null, false);
+const acts = { 'kit.sound': { id: 'kit.sound', type: 'menu', items: ['sound.volume_up'] },
+  sub: { id: 'sub', type: 'menu', items: ['sound.mic_mute'] }, web: { id: 'web', type: 'menu', items: ['wiki'] } };
+out.sound = [
+  M.hasSound({ id: 'kit.media', type: 'menu', items: ['media.next', 'kit.sound'] }, acts),
+  M.hasSound({ id: 'x', type: 'menu', items: ['sub'] }, acts),
+  M.hasSound({ id: 'kit.sound', type: 'menu', items: [] }, acts),
+  M.hasSound({ id: 'y', type: 'menu', items: ['web', 'media.next'] }, acts),
+  M.hasSound({ id: 'z', type: 'url' }, acts),
+];
+out.soundPlan = [
+  M.soundPlan({ available: true, volume: 0.42, muted: false, mic: true }),
+  M.soundPlan({ available: false, volume: null, muted: null, mic: false, reason: '讀不到' }),
+  M.soundPlan({ available: false, volume: null, muted: null, mic: null, reason: '讀不到' }),
+  M.soundPlan(null),
+];
+const all = ['play_pause', 'next', 'prev', 'seek_back', 'seek_forward', 'faster', 'slower', 'speed_reset'];
+out.fallback = [M.fallbackMode(false, all), M.fallbackMode([], all), M.fallbackMode(['slower', 'faster', 'speed_reset'], all),
+  M.fallbackMode(true, all), M.fallbackMode(all, all), M.fallbackMode(['next'], all)];
+out.parts = (ctx.window.GTParts || []).map((p) => p.name);
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -86,6 +105,28 @@ def test_helpers(logic):
     assert logic["isMedia"] == [True, True, False, False]
 
 
+def test_sound_rows_follow_what_the_menu_holds(logic):
+    """卡片最下面的音量、麥克風：選單裡（含下一層）有聲音（sound.*、kit.sound）才畫；讀不到的那一列不畫。"""
+    assert logic["sound"] == [True, True, True, False, False]
+    vol, mic_only, nothing, empty = logic["soundPlan"]
+    assert vol == {"volume": 42, "muted": False, "mic": True, "show": True, "reason": ""}
+    assert mic_only == {"volume": None, "muted": None, "mic": False, "show": True, "reason": "讀不到"}
+    assert nothing["show"] is False and nothing["reason"] == "讀不到" and empty["show"] is False
+
+
+def test_fallback_keys_modes_for_the_settings_page(logic):
+    assert logic["fallback"] == ["off", "off", "speed", "all", "all", "custom"]
+
+
+def test_the_settings_page_is_a_part(logic):
+    """「媒體與聲音」一頁從 window.GTParts 的 settings(h) 接進設定畫面（不改 settings.js）。"""
+    assert logic["parts"] == ["media"]
+    js = MEDIA_JS.read_text(encoding="utf-8")
+    assert "views: { media: () => settingsView(h) }" in js and "op: 'set_section', section: 'media'" in js
+    # 自動按「略過」：打開之前一定先給人看那一句說明（media.skip.AUTO_NOTICE，從 GET /api/media 的 skip.notice 來）
+    assert "snap.skip && snap.skip.notice" in js and "auto_press_skip: true" in js
+
+
 def test_the_card_and_the_events_are_wired_in():
     orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
     app = (WEB / "app.js").read_text(encoding="utf-8")
@@ -96,6 +137,8 @@ def test_the_card_and_the_events_are_wired_in():
     # 只走這兩個 POST（固定的 op／數字、清單上的播放器）與兩個 GET
     calls = set(re.findall(r"'(/api/media[\w/]*)'", js))
     assert calls == {"/api/media", "/api/media/command", "/api/media/target", "/api/media/thumbnail", "/api/media/skip"}
+    # 其他的 API：只有設定頁讀建議的手勢（只讀）；寫設定一律走設定畫面的 h.save
+    assert set(re.findall(r"'(/api/(?!media)[\w/]*)'", js)) == {"/api/kits/list"}
 
 
 def test_nothing_skips_or_blocks_ads():

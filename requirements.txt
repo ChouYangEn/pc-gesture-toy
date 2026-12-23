@@ -9,5 +9,5 @@ pystray>=0.19; sys_platform == "win32"
 # 版本前面的 4! 是 PyWinRT 的世代（3.x 的套件跟 4.x 的 runtime 不能混用）。會帶 winrt-runtime（自己有 PyInstaller hook）、
 # Windows.Foundation、Foundation.Collections、Storage.Streams（縮圖）
 winrt-Windows.Media.Control>=4!10.0.28000.2705,<5!0; sys_platform == "win32"
-# Windows：UI Automation（按 YouTube 自己出現的「略過」按鈕，docs/media.md）。comtypes：MIT、純 Python
+# Windows：UI Automation（按 YouTube 自己出現的「略過」按鈕）與 Core Audio（音量、麥克風靜音），docs/media.md。comtypes：MIT、純 Python
 comtypes>=1.4,<2; sys_platform == "win32"

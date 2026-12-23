@@ -144,7 +144,7 @@ gesture_toy/
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
                 media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）、
-                uia（UI Automation：按 YouTube 自己的「略過」）、overlay（游標旁的光圈，P3）、audio（音量、麥克風，P7）
+                uia（UI Automation：按 YouTube 自己的「略過」）、overlay（游標旁的光圈，P3）、audio（Core Audio：音量、喇叭與麥克風靜音，P7）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
                 navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、presence（手的狀態，P1）、camera（選配）、
@@ -152,11 +152,12 @@ gesture_toy/
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）、calibrate（校正與教學，P12）
   media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
-                skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、
+                skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、sound（sound.*：音量、喇叭與麥克風靜音；讀、設在 platform/audio.py）、
                 runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）＋
-                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg；
+                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片與音量／麥克風兩列、
+                設定的「媒體與聲音」）、icons.js、favicon.svg；
                 v0.4.0 各包（window.GTParts，P0 先放空殼）：kits、controls、wizard、myfiles、onboarding、log、help、calibrate（.js／.css）
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）

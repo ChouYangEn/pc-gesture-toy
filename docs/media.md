@@ -1,18 +1,22 @@
 # 媒體控制（v0.4.0）
 
 控制正在播的 YouTube（Chrome／Edge）、Spotify、媒體播放器、VLC……：播放／暫停、上下一首、倒退／快轉、改速度、
-看現在播什麼、換「控制哪一個」。視窗在背景也行，不必切過去。
+看現在播什麼、換「控制哪一個」。視窗在背景也行，不必切過去。**聲音**也在這裡：系統音量、喇叭靜音、**麥克風靜音**
+（Windows 的音訊控制，每個程式都有效；見下面「聲音」）。
 
 ![在播：媒體球右下角一個會跳的小等化器、外面一圈很淡的光](screenshots/media-playing.jpg)
-![打開媒體球：最上面是「正在播放」卡片](screenshots/media-card.jpg)
+![打開媒體球：最上面是「正在播放」卡片，最下面是音量與麥克風](screenshots/media-card.jpg)
 ![暫停：等化器變成暫停記號](screenshots/media-paused.jpg)
+![設定 →「媒體與聲音」：控制誰、倒退快轉幾秒、自動按「略過」的說明、建議的手勢](screenshots/settings-media.jpg)
 
-（截圖是 dry-run 的**示範**播放器，`node tools/screenshots.cjs <python> media-playing.jpg media-card.jpg media-paused.jpg` 重拍。）
+（截圖是 dry-run 的**示範**播放器與假的音量，
+`node tools/screenshots.cjs <python> media-playing.jpg media-card.jpg media-paused.jpg settings-media.jpg` 重拍。）
 
 **不擋廣告、不提早跳過。** 廣告照樣播；唯一跟廣告有關的是：**YouTube 自己出現「略過」按鈕之後**，替你按那一顆按鈕
 （手勢／按鈕 `media.press_skip`，或預設關的 `auto_press_skip`；見下面「按 YouTube 自己的『略過』」）。沒有注入腳本、跳到結尾、
 改速度、靜音、擋廣告、碰播放器的廣告元素（`tests/test_media_web.py::test_nothing_skips_or_blocks_ads` 守著這個界線）。
-要改這一條是擁有者的決定，不是哪一次改程式順手加的。
+要改這一條是擁有者的決定，不是哪一次改程式順手加的。「聲音」那一組的靜音是**你自己按的系統開關**，跟廣告無關：
+按「略過」與自動按那條路碰不到音量（`tests/test_media_sound.py::test_the_skip_path_never_touches_the_sound`）。
 
 ## 它怎麼做到的
 
@@ -150,6 +154,62 @@ CPU／記憶體——這是自動按預設關、而且只在 YouTube 在播時�
 `requirements.txt`：`comtypes>=1.4,<2; sys_platform == "win32"`。打包：純 Python，spec 明寫 `comtypes`、`comtypes.automation`；
 `--selftest` 在一條丟掉的執行緒裡 import 它（`selftest.check_uia`）。
 
+## 聲音（音量、喇叭、麥克風）
+
+「聲音」那一組（`kit.sound`，`config/kits/sound.toml`）＝內建動作 `sound.*`：
+
+| 動作 | 做什麼 | 讀不到音量的電腦 |
+|---|---|---|
+| `sound.volume_up`／`sound.volume_down` | 系統音量跳到下一個 5% 的格子（45 → 50 → 55），順便取消靜音（跟鍵盤的音量鍵一樣） | 送鍵盤的音量鍵（Windows 自己顯示音量） |
+| `sound.volume_mute` | 喇叭／耳機靜音（切換） | 送鍵盤的靜音鍵 |
+| `sound.mic_mute` | **麥克風靜音**（切換）：預設的錄音裝置，「一般」與「通訊」兩個角色都設（會議軟體常用「通訊」那一個），每個程式都聽不到 | **沒送出**＋原因（不拿各家會議軟體不一樣的快捷鍵來猜，1.4） |
+| `kit.sound.output`（預設收起） | 打開 Windows 的「音效」設定（`ms-settings:sound`）：換喇叭／耳機、麥克風 | |
+| `kit.sound.mixer`（預設收起） | 打開 Windows 的「音量混合程式」（`ms-settings:apps-volume`）：個別調每個程式的音量 | |
+
+- **卡片最下面兩列**：媒體那一顆（裡面有 `kit.sound` 或 `sound.*` 的選單，含下一層）打開時，「正在播放」卡片最下面是
+  音量（喇叭靜音的鍵、滑桿、幾 %）與麥克風（一整列的開關：開著＝綠、靜音中＝紅、圖示劃一條）。讀不到的那一列不出現。
+  `kit.sound` 自己一顆球時（設定把它放到首頁），那一疊最上面是只有這兩列的小卡片。只有聲音的選單**不是**媒體球（沒有「正在播放」的記號）。
+- 滑桿與兩顆開關走 `POST /api/media/command`：`{"op": "volume", "value": 0～1}`、`{"op": "volume_mute"｜"mic_mute", "value": 1＝靜音｜0＝打開}`
+  ——**設成那個樣子**，不是切換（連點兩下不會弄反）。手勢、選單、全域快捷鍵用的是動作 id（切換）。
+- 狀態跟著卡片一起：`GET /api/media` 的 `sound`（`volume`、`muted`、`mic`；`null`＝讀不到），改了推一次 `media` 事件。
+  **在別的地方改的音量**（鍵盤、工作列）：打開卡片時、卡片開著時每 15 秒會更新（沒有訂 Core Audio 的變化通知：要 COM 回呼物件，
+  為了這個不值得多一條路）。
+- 「沒送出」：讀不到麥克風、讀不到喇叭時「設成靜音」——黃色、說為什麼（契約 4.3）。Windows 的音訊服務沒回應（逾時）＝錯誤。
+- **每個程式各自的音量**（session，`IAudioSessionManager2`）**沒有做**：SMTC 的播放器（app id）對不到音訊的 session
+  （Chrome 的聲音從另一個 utility 行程出來、一個程式好幾個 session），對錯了就是調到別的程式。要的人用 `kit.sound.mixer`
+  打開 Windows 自己的音量混合程式。
+
+### 怎麼做到的（`platform/audio.py`）
+
+Windows 的 **Core Audio**：`IMMDeviceEnumerator::GetDefaultAudioEndpoint`（輸出：`eRender`／`eConsole`＝工作列音量那一格控制的那一個；
+錄音：`eCapture` 的 `eConsole` 與 `eCommunications`）→ `IMMDevice::Activate` → `IAudioEndpointVolume` 的
+`Get／SetMasterVolumeLevelScalar`（0～1，跟 Windows 音量的數字一樣）、`Get／SetMute`。每次重新拿預設裝置（插拔耳機會換）。
+麥克風「是不是靜音」＝兩個角色都靜音才算。
+
+| 選項 | 結論 |
+|---|---|
+| **`comtypes` 的核心**（1.5.0，MIT，純 Python；「略過」的 UI Automation 已經在用） | **用這個**：不多一個套件；介面手寫（只宣告用到的六個方法，其他是佔位；順序照 Windows SDK 的 `mmdeviceapi.h`／`endpointvolume.h`，`tests/test_media_sound.py` 釘住） |
+| `pycaw`（MIT，有在維護） | 不用：它也是建在 comtypes 上、宣告的介面一樣，但多帶 `psutil`，用得到的只有幾十行 |
+| `comtypes.client.GetModule` | 不用：把產生的程式碼寫到硬碟，exe 不准寫東西 |
+
+- COM 呼叫全部在自己的一條執行緒（`audio-com`，MTA；跟 `platform/uia.py` 同一個 `init_mta`），每次最多等 1 秒；
+  逾時、沒有那個裝置（`E_NOTFOUND`）都當成「讀不到」（`None`），畫面那一列不出現、動作退回音量鍵或說為什麼。
+  逾時的那一個還沒回來之前，之後的呼叫不排在它後面等（直接「讀不到」），所以音訊服務卡住時卡片、狀態不會每次都慢 1 秒。
+- 測試用假的 COM（列舉器、裝置、`IAudioEndpointVolume`）跑真的 `WindowsAudio`：執行緒、逾時、兩個錄音角色、沒有裝置、沒有 comtypes。
+- dry-run：`DryRunAudio`（音量 50%、麥克風開著；`calls` 記下每一次）；macOS：`MacAudio`（還沒做的 stub：讀不到，說為什麼）。
+- 打包：純 Python、只用 comtypes 的核心（跟 UI Automation 同一個 hidden import），不用另外設定。
+
+## 做不到的：沒送出，不是錯誤
+
+媒體與聲音的動作做不到時回 `ActionResult.skipped`（黃色、說為什麼，啟動器不收、空中滑鼠不接手；契約 4.3）：
+
+- 播放器不支援（YouTube 改速度、Spotify 沒有速度）、播放器自己說不要（廣告時不能下一首）、現在沒有在播的、固定的那一個不在了；
+- 只有一個播放器可以換、沒有可以按的「略過」、剛按過、播的東西剛好換了；
+- 退回快捷鍵時找不到那個視窗、搶不到前景（什麼都沒按）、上一組還在送；讀不到麥克風。
+
+**錯誤**只剩真的出錯的：Windows 的媒體控制或音訊服務沒回應（逾時）、送鍵送到一半焦點被搶走、媒體鍵送不出去。
+例：dry-run 的 `media.faster`（示範的 Chrome 不收速度）以前回錯誤，現在是「沒送出：「YouTube（Chrome）」不接受加速；可以在…打開」。
+
 ## 設定
 
 ```toml
@@ -162,39 +222,34 @@ auto_press_skip = false     # YouTube 自己出現「略過」時自動按（預
 # skip_names = ["略過", "Skip"]   # 「略過」按鈕上的字（不寫＝內建的那一組）
 ```
 
-內建動作（放進選單、綁手勢都可以；`media.` 開頭保留給內建）：`media.play_pause`、`media.next`、`media.prev`、
+**設定畫面**：設定 →「媒體與聲音」（`web/media.js` 的設定頁；卡片右下角的齒輪也到這裡）——每一個都存回 `[media]`
+（`set_section`，跟讀檔同一個驗證器）：開機時控制哪一個、倒退／快轉一次幾秒、加速一次多少、做不到時改按快捷鍵
+（不要／只有改速度／全部）、**自動按「略過」**（打開之前先跳出那一句說明：`media.skip.AUTO_NOTICE` 原文，開關下面也一直寫著）、
+「略過」按鈕上的字（一行一個；空白＝內建的那一組）。最下面是**建議的手勢**（媒體＋聲音兩組）：「套用建議的手勢」先列出
+「＋ 比讚 → 播放／暫停…」與「不動：…已經綁了別的」，按了才綁（只綁還沒綁的）。
+
+內建動作（放進選單、綁手勢都可以；`media.`、`sound.` 開頭保留給內建）：`media.play_pause`、`media.next`、`media.prev`、
 `media.seek_back`、`media.seek_forward`、`media.faster`、`media.slower`、`media.speed_reset`、`media.target_next`、
-`media.press_skip`（按 YouTube 自己的「略過」）。
+`media.press_skip`（按 YouTube 自己的「略過」）；聲音：`sound.volume_up`、`sound.volume_down`、`sound.volume_mute`、`sound.mic_mute`。
 
 ### 媒體球的「正在播放」
 
 右邊那一排裡的**媒體球**＝選項裡（含下一層）有媒體動作（`media.*`）或送媒體鍵的快捷鍵的選單（`media.controller.media_orbs`）——
-看裡面放什麼，不認 id，所以自己做的媒體球、改了名字的也算。有任何一個播放器在播：球的右下角一個會跳的小等化器、外面一圈很淡的光；
+看裡面放什麼，不認 id，所以自己做的媒體球、改了名字的、內建工具組的 `kit.media` 都算（聲音的 `sound.*` 不算）。有任何一個播放器在播：球的右下角一個會跳的小等化器、外面一圈很淡的光；
 都暫停：靜止的暫停記號；什麼都沒有：原本的樣子。收成右邊一條時，在播的話下面一個粉紅的小點（上面的紅點是鏡頭）。
 `prefers-reduced-motion`：一樣的記號，但都不動（`media.js` 加 `m-static`，CSS 也有自己的 media query）。
 狀態跟著 WinRT 的事件推（不輪詢）；卡片開著時每 15 秒補拿一次，時間軸在網頁上自己往前算。
 
-### 提案：新的預設「媒體」球（v0.4.0 再決定）
+### 內建工具組：媒體（`kit.media`）與聲音（`kit.sound`）
 
-現在的「媒體」球是五個媒體鍵（播放／暫停、下一首、音量）。提案換成：
+新的設定（v0.4.0 的種子）首頁第一顆就是 `kit.media`（`config/kits/media.toml`；docs/kits.md）：播放／暫停、上一首、下一首、
+倒退、快轉、按「略過」、換控制的播放器，最後一項是「聲音」那一組（`kit.sound`：大聲、小聲、靜音、麥克風靜音）。
+改速度的三項預設收起（多數播放器不支援）。打開它＝「正在播放」卡片＋最下面的音量與麥克風。
 
-```toml
-[[actions]]
-id = "media"
-type = "menu"
-label = "媒體"
-icon = "music"
-color = "#f472b6"
-category = "媒體"
-items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "media.seek_forward",
-         "media.faster", "media.slower", "media.target_next", "vol-up", "vol-down", "mute"]
-```
-
-- 前八個走 Windows 的媒體控制（Chrome 在背景也能控制、可以倒退快轉、改速度、換播放器）；音量照舊用媒體鍵。
-- 舊的 `play-pause`、`next-track`（媒體鍵）留在設定檔裡當備用：Windows 的媒體控制用不了（沒裝套件、服務沒回應）時，
-  `media.play_pause` 自己也會退到媒體鍵。
-- 手勢建議：右手食指往右滑＝快轉、往左滑＝倒退（`right.fingers.1000.swipe_right`／`_left`）、比讚停住＝播放／暫停。
-- `config/actions.example.toml` 裡有註解掉的同一段；**預設還沒換**。
+- 建議的手勢（預設不綁；設定 →「媒體與聲音」或「內建工具組 → 媒體」綁上）：比讚＝播放／暫停、食指向右／左滑＝下一首／上一首、
+  順時針／逆時針畫圈＝快轉／倒退；握拳停住＝麥克風靜音。
+- 這一組自己的選項：`[kits.media] thumbnail = false`＝卡片不顯示縮圖（server 連讀都不讀，`GET /api/media/thumbnail` 回 404）。
+- 0.3.0 的設定檔（自己的「媒體」選單）照舊：卡片一樣會出現；音量那兩列只在選單裡有聲音（`sound.*`、`kit.sound`）時出現。
 
 ## 要在 Windows 上驗的
 
@@ -215,6 +270,11 @@ items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "med
       YouTube 分頁不在最前面時找不到；按鈕真正的無障礙名字是什麼（更新 `SKIP_NAMES`）、播放器那一塊叫什麼（`PLAYER_NAMES`）。
 - [ ] 「略過」的 Invoke 被 YouTube 當成真的點擊（有沒有被忽略）；第一次問時 Chrome 的樹還沒好，第二次有沒有找到。
 - [ ] `auto_press_skip = true`：每個可以略過的廣告只按一次；CPU 多用多少（工作管理員看 Chrome）；YouTube 沒在播時不碰網頁。
+- [ ] **聲音**：卡片的音量跟工作列的音量一樣（拉滑桿、按大聲小聲，工作列那一格跟著動）；靜音、取消靜音；插上耳機後換成耳機的音量。
+- [ ] 麥克風靜音：Teams／Zoom／Meet（瀏覽器）開會時按 `sound.mic_mute`，對方聽不到；會議軟體自己的靜音圖示會不會跟著變（不一定）；
+      「預設裝置」與「預設通訊裝置」是兩支不同的麥克風時兩支都靜音。沒有麥克風的電腦：那一列不出現、動作說「找不到麥克風」。
+- [ ] Core Audio 的 vtable：`tests/test_media_sound.py::test_windows_core_audio_interfaces_build_and_read_without_writing` 在 Windows CI 上建得出介面、讀得到（不寫）。
+- [ ] 音訊服務很慢或停掉（`net stop audiosrv`）：卡片 1 秒內出來、音量那一列不出現，大聲／小聲改送鍵盤的音量鍵。
 
 ## 出處
 
@@ -233,3 +293,7 @@ items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "med
   `ui/accessibility/platform/ax_platform.cc`／`.h`（`uia_provider_enabled_`、`SetUiaRequested`）。
 - comtypes：PyPI 1.5.0 的 `comtypes/client/_code_cache.py`、`_generate.py`（為什麼不用 `GetModule`）、`comtypes/__init__.py`（`sys.coinit_flags`）。
 - 「略過」這一段是這個 repo 自己寫的，沒有參考任何私人工具。
+- Core Audio：Wine 的 `include/mmdeviceapi.idl`、`include/endpointvolume.idl`（方法的順序、IID、CLSID、`EDataFlow`、`ERole`）；
+  微軟的 `IAudioEndpointVolume`、`IMMDeviceEnumerator::GetDefaultAudioEndpoint`（`E_NOTFOUND`）、`ERole`（eConsole／eCommunications）文件；
+  pycaw（github.com/AndreMiras/pycaw，MIT）的介面宣告拿來對照順序，沒有用它的程式。
+- Windows 的設定頁網址：`ms-settings:sound`、`ms-settings:apps-volume`（微軟的「啟動 Windows 設定」URI 清單）。

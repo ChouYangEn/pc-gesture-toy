@@ -77,7 +77,8 @@ CLAUDE.md 的規矩全部照舊，另外：
 `settings.apply_ops` 先認核心的修改（`put_action`、`delete_action`、`set_launcher`、`set_items`、`set_bindings`、`set_gesture_params`、
 `set_section`），再查 `hooks.SETTINGS_OPS`。各包在自己的模組用 `@hooks.settings_op("kits_hide")` 登記 `fn(doc, op)`：**只改 tomlkit 文件**，
 不寫檔、不執行；寫檔前照樣過同一個驗證器（`config.parse`）、要版本、先備份。名字不能跟核心的撞（撞了 import 時就丟）。
-簡單的 key＝value 不用登記：`set_section` 已經收 `launcher`（`items` 以外）、`presence`、`hotkeys`、`privacy`、`lock`、`quick`。
+簡單的 key＝value 不用登記：`set_section` 已經收 `launcher`（`items` 以外）、`presence`、`hotkeys`、`privacy`、`lock`、`quick`，
+P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體與聲音」用它）。
 
 ### 2.4 網頁（`window.GTParts`）
 
@@ -152,6 +153,7 @@ CLAUDE.md 的規矩全部照舊，另外：
   dry-run＝`RecordingOverlay`（只記狀態的順序）；其他＝`NullOverlay`，直到 P3 加上 Windows 的分層、穿透、置頂、不拿焦點的小視窗。
 - `platform/audio.py`（P7）：`Audio.volume()`、`set_volume(level)`、`mic_muted()`、`set_mic_muted(muted)`；做不到＝None／False（那一列不出現）。
   dry-run＝`DryRunAudio`；Windows 的 Core Audio 是 P7 的（COM 在自己的執行緒、有逾時，跟 `platform/uia.py` 同一套）。
+  P7 加的：`muted()`／`set_muted(muted)`（喇叭的靜音）、`read()`（三個一起讀，`AudioState`）、`available()`；Windows＝`WindowsAudio`、macOS＝`MacAudio`（stub）。
 - `platform/mouse.py`（P2 的檔；P0 加了詞彙）：`BUTTONS = ("left", "right", "middle", "x1", "x2")`、`Mouse.hscroll(notches)`；
   Windows 的 `SendInput` 旗標（中鍵、側鍵的 `mouseData`、水平滾輪）已經做好、在 Linux 上驗結構。側鍵＝瀏覽器組的上一頁／下一頁（P6）。
 

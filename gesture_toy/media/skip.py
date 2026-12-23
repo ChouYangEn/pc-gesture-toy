@@ -115,13 +115,14 @@ class SkipPresser:
     def press(self, *, auto: bool = False) -> "MediaResult":
         from .controller import MediaResult
 
+        # 沒有可以按的、剛按過、播的東西換了：都是「沒送出」（說為什麼，不是錯誤；契約 4.3）
         ok, why = self.finder.available()
         if not ok:
-            return MediaResult(False, "press_skip", why or NOTHING, "uia")
+            return MediaResult(False, "press_skip", why or NOTHING, "uia", skipped=True)
         with self._lock:
             now = self.clock()
             if auto and now - self._last_press < COOLDOWN:
-                return MediaResult(False, "press_skip", "剛按過，等一下", "uia")
+                return MediaResult(False, "press_skip", "剛按過，等一下", "uia", skipped=True)
             for s, w in self.candidates(self.controller._refresh(), playing_only=auto):
                 fp = fingerprint(s)
                 if auto and fp == self._last_fp and now - self._last_press < PER_AD:
@@ -132,14 +133,14 @@ class SkipPresser:
                 # 按之前再看一次 Windows 的媒體控制：還是同一段（標題、長度沒變）才按
                 again = next((x for x in self.controller._refresh() if x.app_id == s.app_id), None)
                 if again is None or fingerprint(again) != fp:
-                    return MediaResult(False, "press_skip", "播的東西剛好換了，沒有按", "uia")
+                    return MediaResult(False, "press_skip", "播的東西剛好換了，沒有按", "uia", skipped=True)
                 if not self.finder.press(button, self.names):
-                    return MediaResult(False, "press_skip", NOTHING, "uia")
+                    return MediaResult(False, "press_skip", NOTHING, "uia", skipped=True)
                 self._last_press, self._last_fp = self.clock(), fp
                 name = self.controller.name_of(s.app_id)
                 log.info("按了 %s 的「%s」（%s）", name, button.name, "自動" if auto else "手動")
                 return MediaResult(True, "press_skip", f"{name}：按了 YouTube 的「{button.name}」", "uia", name)
-        return MediaResult(False, "press_skip", NOTHING, "uia")
+        return MediaResult(False, "press_skip", NOTHING, "uia", skipped=True)
 
     def configure(self, config) -> None:
         """跟著 [media]：「略過」叫什麼名字、要不要自動按。"""

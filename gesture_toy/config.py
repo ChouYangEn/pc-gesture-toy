@@ -204,6 +204,19 @@ MOUSE_ACTIONS: dict[str, Action] = {
                             hint="滑鼠側鍵：送到游標底下的視窗", op="x2", after_run="collapse"),
 }
 BUILTIN_ACTIONS.update(MOUSE_ACTIONS)
+# ---- 聲音（「聲音」那一組 kit.sound；media/sound.py＋platform/audio.py：Windows 的 Core Audio）----
+# 跟媒體同一條路執行（type = "media"，op 是 media.SOUND_OPS），但不算「媒體動作」（媒體球的記號不看它們）。
+_SOUND = (
+    ("volume_up", "大聲一點", "volume-up", "系統音量大一格（5%）；讀不到音量時送鍵盤的音量鍵"),
+    ("volume_down", "小聲一點", "volume-down", "系統音量小一格（5%）"),
+    ("volume_mute", "靜音", "mute", "喇叭／耳機靜音；再按一次取消"),
+    ("mic_mute", "麥克風靜音", "mic", "預設的麥克風靜音（每個程式都聽不到，開會用）；再按一次打開"),
+)
+SOUND_ACTIONS: dict[str, Action] = {
+    f"sound.{op}": Action(f"sound.{op}", "media", label, icon=icon, color="#fb923c", category="聲音", hint=hint, op=op)
+    for op, label, icon, hint in _SOUND
+}
+BUILTIN_ACTIONS.update(SOUND_ACTIONS)
 # 內建動作的 id；自己的動作不能用。v0.4.0 先保留：kit.（內建工具組，P5）、sound.（音量、麥克風，P7）、mouse.（側鍵，P6）
 RESERVED_PREFIXES = ("ui.", "media.", "kit.", "sound.", "mouse.")
 # 內建工具組（config/kits，P5）的球與項目也會放進 BUILTIN_ACTIONS（出貨的樣子：設定畫面的名字、圖示、選項目的清單）：
