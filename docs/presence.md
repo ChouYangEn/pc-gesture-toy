@@ -163,6 +163,7 @@ edge_warning = true
 face_guard = true
 # face_zone = [0.30, 0.00, 0.70, 0.45]   # 校正過才寫（P12）
 # keyboard_line = 0.9                    # 校正過才寫（P12）
+# palm = 0.17                            # 校正過才寫（P12）：你平常的手掌多大（畫面高）；手剛進畫面、還沒有自己的中位數時「碰臉」拿它比
 ignore_far_hands = true
 pause_in_games = true        # P3 看這個
 ```
@@ -182,7 +183,10 @@ pause_in_games = true        # P3 看這個
 - **P3**：`keep_open`、`[presence] pause_in_games`；presence 每一格問 `system` 擴充的 `paused_code()`（鎖定、安全畫面、遊戲），
   暫停時 `phase = system`、不給用手選與空中滑鼠任何手（跟 P3 的 `filter_samples` 一致）。
 - **P4**：畫 `state`／`mode`／`phase`／`reason`／`edge`／`hold`（三處同色）；`keep_open` 時別自己收。
-- **P12（校正）**：寫 `[presence] face_zone`、`keyboard_line`、`main_hand`（同一個驗證器）；手勢盒的指標「定住、移動超過半格才換格」是
+- **P12（校正）**：寫 `[presence] face_zone`、`keyboard_line`、`main_hand`、`palm`（同一個驗證器；docs/calibrate.md）。
+  `palm`（P12 加的一行）只是「這隻手平常多大」的起點：一隻手剛進畫面、還沒有自己的中位數（2 秒）時，「碰臉」拿它比
+  （手直接伸到下巴、托腮的那一下）；這段時間在頭的區域裡也照樣記中位數，有了就照它（往後躺著用的人不會一直被擋）。
+  **遠的手不拿它比**：躺著、往後靠的你會被當成後面的人。沒校正過＝跟以前一模一樣。手勢盒的指標「定住、移動超過半格才換格」是
   `practice.js` 的事（presence 已經讓「捏著回來」不算快速捏一下：`HandTracker.veto`）。
 - **P14**：`realistic.py` 的抓頭、推眼鏡、拿杯子、兩人入鏡的軌跡接上 runtime 時，presence 會擋掉的會在 `gesture` 事件的 `suppressed`。
 

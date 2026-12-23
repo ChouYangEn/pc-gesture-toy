@@ -501,7 +501,22 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 校正與教學（P12，`lab/calibrate.py`，`/api/calibrate/`）
 
-（還沒有路由。）校正只寫設定檔（同一個驗證器）；教學只在 GestureToy 自己的視窗上真的點。
+校正**只寫設定檔**（`settings.Store.apply`：同一個驗證器、要版本、先備份），而且寫進去的數字**只從 server 自己量到的來**——
+請求裡只有步驟的名字與「哪隻手」，沒有任何數字、路徑、指令。錄的時候鏡頭執行緒只在記憶體裡留每一格手的幾個數字
+（手掌中心、錨點、手掌大小、拇指到食指的距離），**沒有影像**、不寫檔、不進 log；算完就丟。教學只在 GestureToy 自己的視窗上真的點。
+
+- `GET /api/calibrate/state`：只讀。現在設定裡校正管的那幾個值、這一次量到的結果（數字）、教學開著沒有。不收參數、不寫檔、不執行。
+- `POST /api/calibrate/record`：`{"step": "region|keyboard|still|pinch|face", "hand"?: "left|right"}`——只收固定的字。開始錄那一步
+  （秒數寫死在 `RECORD`），鏡頭關著回 409。不寫檔、不執行。
+- `POST /api/calibrate/cancel`：不收參數（多一個欄位就 422）。不錄了。
+- `POST /api/calibrate/apply`：`{"rev": "…", "steps": [固定的步驟名], "hand"?: "left|right"}`。把這一次**量到的**那幾步寫進設定檔
+  （`[presence] main_hand`、`keyboard_line`、`face_zone`、`palm`；`[air_mouse] margin_x`、`margin_y`、`speed`、`min_cutoff`；
+  `[gestures] pinch_on`、`pinch_off`）。版本不對 409、驗證器不收 422，跟設定畫面一樣；不執行任何東西。
+- `POST /api/calibrate/reset`：`{"rev": "…"}`。拿掉上面那幾個鍵（回到預設；`speed` 寫回「中」）。同一個驗證器、要版本、先備份。
+- `POST /api/calibrate/tutorial`：`{"on": true|false}`（網頁每 10 秒說一次「還開著」）。**教學開著時空中滑鼠只在 GestureToy 自己的
+  視窗上按下、捲動**：按下前看游標是不是在 `runtime.WINDOW_TITLE` 那個視窗的方框裡、而且那個視窗在最前面（讀不到＝不是），
+  不是就**不送**（游標照樣動），網頁說「這一下在視窗外面」。放開一定送（我們按下的、或開始之前就按著的），教學收掉時按著的一律放開；
+  30 秒沒說「還開著」或開了 15 分鐘就自己收掉。這條路只會讓空中滑鼠**點得更少**：不收座標、不開空中滑鼠、不執行。
 
 ## 其他
 
