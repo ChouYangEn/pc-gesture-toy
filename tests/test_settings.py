@@ -254,7 +254,7 @@ def test_export_one_orb_takes_everything_under_it(store):
     data = tomllib.loads(t)
     assert name.startswith("gesturetoy-tools-") and data["launcher"]["items"] == ["tools"]
     assert {a["id"] for a in data["actions"]} == {"tools", "notepad", "explorer", "terminal", "dev", "repo-status", "repo-log"}
-    assert store.export()[1] == text(store)  # 整份＝原樣（含註解）
+    assert store.export()[1] == store.path.read_bytes().decode("utf-8-sig")  # 整份＝原樣（含註解、含原本的換行）
     fresh = Store(store.path.with_name("other.toml"))
     fresh.path.write_text('[app]\nport = 8765\n', encoding="utf-8")
     cfg, _ = fresh.apply_import(t, "toml", fresh.rev())
@@ -307,6 +307,11 @@ def test_config_dir_per_system():
     assert paths.config_dir({"GESTURE_TOY_HOME": "/tmp/gt", "APPDATA": "C:/x"}, "nt") == Path("/tmp/gt")
     assert paths.display(Path("C:/Users/me/AppData/Roaming/GestureToy/actions.toml"),
                          {"APPDATA": "C:/Users/me/AppData/Roaming"}).startswith("%APPDATA%")
+    assert paths.display(Path("C:/Users/me/AppData/Roaming/GestureToy/actions.toml"),
+                         {"APPDATA": "C:\\Users\\me\\AppData\\Roaming\\"}).startswith("%APPDATA%")
+    # 只換在資料夾邊界上：Roaming2 不是 Roaming 底下
+    assert not paths.display(Path("C:/Users/me/AppData/Roaming2/x.toml"),
+                             {"APPDATA": "C:/Users/me/AppData/Roaming"}).startswith("%APPDATA%")
 
 
 def test_first_run_copies_the_seed_then_leaves_it_alone(isolated_home):

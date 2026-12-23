@@ -89,9 +89,11 @@ def display(path: Path, env: Mapping[str, str] | None = None) -> str:
     """給人看的路徑：把使用者資料夾換成 %APPDATA%／%LOCALAPPDATA%／~，畫面與 log 不印出真的使用者路徑。"""
     e = _env(env)
     text = str(path)
+    norm = text.replace("\\", "/").lower()
     for var in ("APPDATA", "LOCALAPPDATA"):
-        root = e.get(var)
-        if root and text.lower().startswith(root.lower()):
+        root = (e.get(var) or "").replace("\\", "/").rstrip("/")
+        # 不分 / 與 \ 比對（環境變數、Path 在 Windows 上的寫法不一定一樣），而且要在資料夾邊界上
+        if root and norm.startswith(root.lower()) and norm[len(root):len(root) + 1] in ("", "/"):
             return f"%{var}%" + text[len(root):]
     home = str(Path.home())
     if home and home != "/" and text.startswith(home):
