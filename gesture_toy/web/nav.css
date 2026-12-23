@@ -109,6 +109,22 @@ body.is-airmouse .edge-strip span {
   animation-duration: 1s;
 }
 
+/* 暫停中（手不見了、手剛回來還沒穩住）：還開著，但不動、不點——灰藍色、不閃，跟在動（紅黃色）、關著（沒有橫幅）一眼分得出來 */
+.air-banner.is-paused {
+  background: linear-gradient(100deg, rgba(56, 189, 248, .16), rgba(148, 163, 184, .14)), rgba(10, 12, 22, .92);
+  border-color: rgba(125, 211, 252, .7);
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, .12), 0 12px 32px -10px rgba(56, 189, 248, .45);
+  animation: none;
+}
+.air-banner.is-paused .air-banner-icon { background: rgba(125, 211, 252, .18); color: #7dd3fc; }
+.air-banner.is-paused .air-banner-how { color: #cbd5e1; }
+.air-banner.is-hint .air-banner-how { color: #fff; font-weight: 650; } /* 快出畫面了／到邊了 */
+body.is-airpaused .edge-strip span {
+  background: linear-gradient(180deg, var(--amber), #94a3b8);
+  box-shadow: 0 0 8px rgba(148, 163, 184, .7);
+  animation-duration: 3.2s;
+}
+
 /* ---------------------------------------------------------------- 設定：用手操作工具列、實驗室 */
 
 .lab-map { display: grid; gap: 6px; margin: 10px 0 4px; }
@@ -126,6 +142,7 @@ body.is-airmouse .edge-strip span {
 .lab-state b { font-size: 14px; }
 .lab-state small { font-size: 11.5px; color: var(--muted); }
 .lab-state.is-on b { color: var(--amber); }
+.lab-state.is-paused b { color: #7dd3fc; }
 .lab-preview {
   display: block; width: 100%; height: 170px; margin-top: 8px; border-radius: 14px;
   background: radial-gradient(120% 120% at 20% 20%, rgba(52, 211, 153, .06), rgba(8, 9, 20, .6));

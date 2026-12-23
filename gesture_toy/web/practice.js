@@ -11,7 +11,8 @@
 //   跟要的比；沒滑成時停在那一次）、沒滑成的原因用白話說（太慢、差幾公分、斜掉、手太早出畫面、還沒解鎖、手掌合起來）。
 //   練習場開著時 server 會評估所有手勢，但只回報、不執行任何動作（runtime.handle_gesture）。
 //   沒有鏡頭也能用「模擬一次」學流程。
-// - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行
+// - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，快速捏一下＝執行
+//   （放開的 pinch 事件帶 snap：server 用跟工具列同一條規則判斷，navigator.is_snap；捏住一陣子、捏著拖動都不算）
 //   （跟用滑鼠點一樣，走 POST /api/actions/{id}）。
 //
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -20,28 +21,28 @@
   const FINGERS = [['thumb', '拇'], ['index', '食'], ['middle', '中'], ['ring', '無'], ['pinky', '小']];
   const DRILL = [
     { key: 'arm', title: '解鎖', icon: 'hand', anim: 'arm', need: 3,
-      how: '張開手掌（五指打開），對著鏡頭停住 0.5 秒：圈跑滿、變綠就是解鎖了。解鎖之後 2 秒內的滑動才算數。' },
+      how: (g) => '張開手掌（五指打開），對著鏡頭停住 ' + g.arm_hold + ' 秒：圈跑滿、變綠就是解鎖了。解鎖之後 ' + g.arm_window + ' 秒內的滑動才算數。' },
     { key: 'motion.swipe_up', title: '上滑', icon: 'arrow-up', anim: 'up', need: 3,
       how: '先解鎖，再把手往上滑一段（不用很快）。手指放鬆、滑出畫面上緣都沒關係。' },
     { key: 'motion.swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先解鎖，再往左揮一段。' },
     { key: 'motion.swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先解鎖，再往右揮一段。' },
-    { key: 'pinch', title: '捏一下', icon: 'pinch', anim: 'pinch', need: 3,
-      how: '拇指尖碰一下食指尖再放開。這是手勢盒裡的「點」。' },
+    { key: 'pinch', title: '快速捏一下', icon: 'pinch', anim: 'pinch', need: 3,
+      how: '拇指尖很快碰一下食指尖就放開，手不要動。這是工具列的「進入」、手勢盒的「執行」；捏住不放、捏著移動都不算。' },
     { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1,
-      how: '兩隻手都張開、一起停住 1 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
+      how: (g) => '兩隻手都張開、一起停住 ' + g.both_hold + ' 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
   ];
   const DIR_WORD = { up: '往上', down: '往下', left: '往左', right: '往右' };
   const SWIPE_DIR = { 'motion.swipe_up': 'up', 'motion.swipe_down': 'down', 'motion.swipe_left': 'left', 'motion.swipe_right': 'right' };
   const LEVEL_NAME = { easy: '容易', normal: '一般', strict: '嚴格' };
   // 沒滑成的原因（server 的 miss 事件：reason＋數字），用白話說「怎麼改」
   const MISS_TIP = {
-    too_slow: (d) => '太慢了：' + (d.limit ? d.limit + ' 秒內' : '快一點') + '滑完' + (d.seconds ? '（這次用了 ' + d.seconds + ' 秒）' : '') + '。',
+    too_slow: (d) => '太慢了：' + (d.limit ? window.GTNum(d.limit) + ' 秒內' : '快一點') + '滑完' + (d.seconds ? '（這次用了 ' + window.GTNum(d.seconds) + ' 秒）' : '') + '。',
     too_short: (d) => '距離不夠：再' + (DIR_WORD[d.direction] || '遠') + ' ' + Math.max(1, shortCm(d)) + ' 公分'
       + (d.distance ? '（這次走了要的 ' + Math.round(d.distance * 100) + '%）' : '') + '。',
     diagonal: (d) => '斜掉了：直直地' + (DIR_WORD[d.direction] || '往一個方向') + '，不要斜著滑。',
     exited_early: () => '手跑出畫面太早：從畫面中間開始滑，或坐遠一點（滑出去之前要先走一段）。',
-    too_early: (d) => '還沒解鎖就滑了：先張開手掌停住 ' + (d.need || 0.5) + ' 秒，等圈跑滿、變綠再滑。',
-    closed: (d) => '手掌一動就合起來了：解鎖前要張開停住 ' + (d.need || 0.5) + ' 秒；解鎖後滑的時候手可以放鬆。',
+    too_early: (d) => '還沒解鎖就滑了：先張開手掌停住 ' + window.GTNum(d.need || 0.5) + ' 秒，等圈跑滿、變綠再滑。',
+    closed: (d) => '手掌一動就合起來了：解鎖前要張開停住 ' + window.GTNum(d.need || 0.5) + ' 秒；解鎖後滑的時候手可以放鬆。',
   };
   const FREE_NEED = 3;
   const FOPT = '__fingers';   // 「任選」的下拉選單裡代表「手指組合（用選擇器挑）」的那一項
@@ -68,13 +69,18 @@
     let viaFingers = false;    // 任選：是不是用手指組合的選擇器挑的
     let fpick = { mask: '1100', dir: 'up' };
     let catalog = null;        // GET /api/gestures 的 gestures
-    let box = null;            // {tiles: [{a, el}], hover, hand}
+    let box = null;            // {tiles: [{a, el}], hover, hand, press: {hand, tile}｜null（捏住時指著哪一格）}
     let lastPinch = 0;
     let live = null;           // 「手勢庫看到的」那一塊的節點
     let meter = null;          // 滑動的量表：{dir, el, dist, time, text}
     let lastTry = null;        // 上一次滑動的結果（量表停在那一次）：{ok, reason, data, at}
 
     // ---------------------------------------------------------------- 共用
+    // 設定裡實際生效的秒數（說明文字一律用這裡的，不寫死）
+    function timing() {
+      const g = (S.config || {}).gestures || {};
+      return { arm_hold: core.num(g.arm_hold || 0.5), arm_window: core.num(g.arm_window || 2.5), both_hold: core.num(g.both_hold || 1) };
+    }
     function camOff() { return !core.camOn(); }
     function camNote(text) {
       const n = el('div', 'pr-cam');
@@ -92,7 +98,7 @@
     function gname(id) { return core.gestureMeta(id).text; }
     function handState(name) {
       const d = ((S.det || {}).hands || {})[name];
-      const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
+      const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
       const seen = (S.hands || []).find((x) => x.hand === name);
       const lib = libHand(name);
       if (!seen) return { text: '沒看到', tone: 'off' };
@@ -183,8 +189,7 @@
         head.append(el('small', '', '第 ' + (step + 1) + ' 步，共 ' + DRILL.length + ' 步'), el('b', '', s.title), dots(n, s.need));
         const top = el('div', 'pr-card-top');
         top.append(hint, head);
-        let text = s.how;
-        if (s.key === 'two.both_open') text = text.replace('1 秒', (((S.config || {}).gestures || {}).both_hold || 1) + ' 秒');
+        const text = typeof s.how === 'function' ? s.how(timing()) : s.how;
         card.append(top, el('p', 'pr-how', text));
         const dir = swipeDir(s.key);
         if (dir) card.append(swipeDemo(dir), meterBox(dir), levelLine());
@@ -460,7 +465,7 @@
       // 時間的尺是「一筆最多幾秒」；太慢的提示另外說這個距離要幾秒內滑完
       const secs = d && d.seconds !== undefined ? d.seconds : 0;
       const limit = d && (d.max_time || d.limit) ? (d.max_time || d.limit) : 0;
-      setBar(meter.time, limit ? secs / limit : 0, limit ? secs.toFixed(1) + ' / ' + limit + ' 秒' : '');
+      setBar(meter.time, limit ? secs / limit : 0, limit ? secs.toFixed(1) + ' / ' + core.num(limit) + ' 秒' : '');
       meter.time.fill.dataset.over = limit && secs > limit ? 'true' : 'false';
     }
 
@@ -494,7 +499,7 @@
     }
     function simulate(s) {
       if (s.key === 'arm') { count('arm', null, '解鎖', true); return; }
-      if (s.key === 'pinch') { count('pinch', 'right', '捏', true); return; }
+      if (s.key === 'pinch') { count('pinch', 'right', '快速捏一下', true); return; }
       api('/api/gestures/' + encodeURIComponent(s.key) + '/simulate', {}).catch((e) => toast('err', e.message));
     }
     function count(key, hand, text, simulated) {
@@ -534,7 +539,7 @@
       const menuId = (cfg.gesture_box || {}).menu;
       const menu = cfg.actions[menuId];
       const head = el('div', 'box-head');
-      const sub = el('p', 'box-sub', '用食指指、捏一下（拇指碰食指）就執行；滑鼠點也可以。');
+      const sub = el('p', 'box-sub', '用食指指、快速捏一下（拇指碰食指）就執行；捏住不放、捏著移動都不算。滑鼠點也可以。');
       const menus = cfg.launcher.map((id) => cfg.actions[id]).filter((a) => a && a.type === 'menu');
       const pick = el('select', 'set-input box-pick');
       pick.setAttribute('aria-label', '盒子裡放哪一顆球');
@@ -546,7 +551,7 @@
       });
       head.append(sub, pick);
       body.append(head);
-      if (S.locked) body.append(el('p', 'box-warn', '手勢鎖著：捏不會執行。雙手張開停住 1 秒解開。'));
+      if (S.locked) body.append(el('p', 'box-warn', '手勢鎖著：捏不會執行。雙手張開停住 ' + timing().both_hold + ' 秒解開。'));
       if (camOff()) body.append(camNote('鏡頭關著：開鏡頭就能用手指；現在用滑鼠點。'));
       const area = el('div', 'box-area');
       area.id = 'box-area';
@@ -572,7 +577,7 @@
       cursor.setAttribute('aria-hidden', 'true');
       area.append(grid, cursor);
       body.append(area);
-      box = { tiles, hover: null, hand: null };
+      box = { tiles, hover: null, hand: null, press: null };
     }
     function fire(tileEl, a) {
       tileEl.classList.remove('is-fired'); void tileEl.offsetWidth; tileEl.classList.add('is-fired');
@@ -591,7 +596,12 @@
       const r = area.getBoundingClientRect();
       const nx = Math.min(1, Math.max(0, (hd.pointer[0] - 0.15) / 0.7));
       const ny = Math.min(1, Math.max(0, (hd.pointer[1] - 0.15) / 0.7));
-      const x = nx * r.width, y = ny * r.height;
+      // 盒子比畫面高（項目多、視窗矮）：指標只對到看得到的那一段，指到上下緣就往那邊捲（捏著的時候不捲：指標定住了）
+      const vr = body.getBoundingClientRect();
+      const top = Math.max(r.top, vr.top);
+      const visH = Math.max(1, Math.min(r.bottom, vr.bottom) - top);
+      const x = nx * r.width, y = (top - r.top) + ny * visH;
+      if (!hd.pinch) edgeScroll(ny);
       cursor.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
       cursor.style.setProperty('--c', HAND_COLOR[hd.hand]);
       cursor.classList.add('is-on');
@@ -599,6 +609,14 @@
       const hit = document.elementFromPoint(r.left + x, r.top + y);
       const tile = hit && hit.closest ? hit.closest('.box-tile') : null;
       setHover(box.tiles.find((t) => t.el === tile) || null);
+    }
+    // 指標在看得到的那一段的上下 12% 以內：往那邊捲，越靠邊越快（每一格最多 12px）
+    function edgeScroll(ny) {
+      const max = body.scrollHeight - body.clientHeight;
+      if (max <= 0) return;
+      const EDGE = 0.12;
+      const v = ny > 1 - EDGE ? (ny - (1 - EDGE)) / EDGE : ny < EDGE ? -(EDGE - ny) / EDGE : 0;
+      if (v) body.scrollTop = Math.max(0, Math.min(max, body.scrollTop + Math.round(v * 12)));
     }
     function setHover(t) {
       if (!box || box.hover === t) return;
@@ -619,8 +637,8 @@
           count(ev.gesture, ev.hand || null, ev.name || gname(ev.gesture), ev.source === 'simulate');
         } else if (ev.type === 'detector') {
           (ev.hand_events || []).forEach((h) => { if (h.kind === 'armed' && how === 'drill') count('arm', h.hand, '已解鎖', false); });
-        } else if (ev.type === 'pinch' && ev.down && how === 'drill') {
-          count('pinch', ev.hand, '捏', false);
+        } else if (ev.type === 'pinch' && !ev.down && ev.snap && how === 'drill') {
+          count('pinch', ev.hand, '快速捏一下', false); // 跟工具列、手勢盒同一條規則（server 的 snap）
         } else if (ev.type === 'miss') {
           const f = MISS_TIP[ev.reason];
           tip = (ev.hand ? HAND_NAME[ev.hand] + ' · ' : '') + (f ? f(ev) : '再試一次');
@@ -628,13 +646,16 @@
           const tb = $('#pr-tip');
           if (tb) { tb.textContent = tip; tb.hidden = false; tb.classList.remove('go'); void tb.offsetWidth; tb.classList.add('go'); }
         }
-      } else if (mode === 'box' && ev.type === 'pinch' && ev.down && box) {
-        box.hand = ev.hand;
+      } else if (mode === 'box' && ev.type === 'pinch' && box) {
+        // 捏住：記下指著哪一格（捏著的時候指標是定住的）；放開：只有快速捏一下（ev.snap）才執行那一格
+        if (ev.down) { box.hand = ev.hand; boxFrame(); box.press = { hand: ev.hand, tile: box.hover }; return; }
+        const press = box.press;
+        box.press = null;
+        if (!press || press.hand !== ev.hand || !ev.snap || !press.tile || S.locked) return; // 手勢鎖著不執行
         const now = performance.now();
-        if (now - lastPinch < 450 || S.locked) return; // 一次捏只算一下；手勢鎖著不執行
+        if (now - lastPinch < 450) return; // 一次捏只算一下
         lastPinch = now;
-        boxFrame();
-        if (box.hover) fire(box.hover.el, box.hover.a);
+        fire(press.tile.el, press.tile.a);
         const c = $('#box-cursor');
         if (c) { c.classList.remove('is-click'); void c.offsetWidth; c.classList.add('is-click'); }
       }
@@ -667,7 +688,7 @@
       void root.offsetWidth;
       root.classList.add('is-in');
       document.body.classList.add('has-practice');
-      api('/api/ui/panel', { panel: mode }).catch(() => {});
+      core.syncPanel();
       catalog = null; // 每次打開重讀（可能剛錄了一個新的）
       if (mode === 'practice') {
         step = 0; counts = {}; tip = ''; lastTry = null;
@@ -691,13 +712,14 @@
       root.classList.remove('is-in');
       root.classList.add('is-leaving');
       document.body.classList.remove('has-practice');
-      api('/api/ui/panel', { panel: 'none' }).catch(() => {});
+      core.syncPanel();
       setTimeout(() => { if (!mode) { root.hidden = true; root.classList.remove('is-leaving'); } }, core.reduceMotion.matches ? 0 : 240);
     }
     $('#pr-close').addEventListener('click', close);
     return {
       open, close, frame, onEvent,
       isOpen: () => !!mode,
+      mode: () => mode || 'none',
       refresh() { if (mode === 'box') renderBox(); else if (mode === 'practice') { catalog = null; renderPractice(); } },
       onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } },
     };

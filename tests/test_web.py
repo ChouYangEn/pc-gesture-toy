@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -23,8 +24,9 @@ def test_index_has_both_layouts_and_loads_layouts_before_the_core():
     assert 'id="orbs-root"' in HTML and 'id="grid-root"' in HTML
     scripts = re.findall(r'<script src="/static/([\w.]+)"', HTML)
     # defer 照順序：layout 先登記；fingers.js（手指組合的選擇器）給 settings.js、practice.js 用，要在它們前面
+    # perf.js（設定的「效能」頁）把 lab.js 的設定頁包起來：要在 lab.js 後面
     assert scripts == ["icons.js", "grid.js", "orbs.js", "fingers.js", "settings.js", "practice.js", "nav.js", "lab.js",
-                       "app.js"]
+                       "perf.js", "app.js"]
     assert all(re.search(r"<script [^>]*\bdefer\b", tag) for tag in re.findall(r"<script [^>]*>", HTML))
     assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css",
                                                                 "nav.css"]
@@ -136,3 +138,126 @@ def test_pinch_navigation_is_ignored_while_a_sheet_covers_the_toolbar():
     block = re.search(r"const BLOCKING = \[([^\]]*)\]", nav_js)
     assert block and {"'has-modal'", "'has-settings'", "'has-practice'"} <= {x.strip() for x in block.group(1).split(",")}
     assert "BLOCKING.some(" in nav_js[nav_js.index("const canNav"):nav_js.index("const canNav") + 400]
+
+
+def test_practice_states_the_configured_unlock_times():
+    """練習場「解鎖」那一步的秒數照設定檔（靈敏度「容易」是 2.5 秒），不是寫死的 2 秒（截圖檢查時找到的）。"""
+    js = (WEB / "practice.js").read_text(encoding="utf-8")
+    timing = js[js.index("function timing()"):js.index("function camOff")]
+    assert "g.arm_window" in timing and "g.arm_hold" in timing and "g.both_hold" in timing
+    arm = js[js.index("key: 'arm'"):js.index("key: 'motion.swipe_up'")]
+    assert "g.arm_hold" in arm and "g.arm_window" in arm
+
+
+def test_only_real_mouse_movement_moves_the_orb_selection():
+    """捏著選好一格、放開之前：畫面在不動的游標底下變（一疊展開、球升起來），Chromium 補送沒有位移的 mouseenter，
+    以前會把選取搶到游標底下那一格，放開就執行了它（tests/e2e 偶爾抓到「下一首」變成「靜音」）。"""
+    js = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "'mouseenter'" not in js.replace("（mouseenter／mousemove）", "")
+    hover = js[js.index("function onHover"):js.index("function setKbd")]
+    assert "e.movementX || e.movementY" in hover and "'mousemove'" in hover
+    assert js.count("onHover(") >= 5  # 定義＋球、選項、狀態那一疊的列、狀態球
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="沒有 node")
+def test_numbers_on_screen_are_rounded_and_trimmed():
+    src = (WEB / "app.js").read_text(encoding="utf-8")
+    fn = re.search(r"window\.GTNum = function.*?\n};\n", src, re.S).group(0)
+    script = "const window = {};\n" + fn + (
+        "console.log(JSON.stringify([0.9774999999999999, 1.0, 2.5, 0.1, 100, 1.005e0, undefined, ''].map(window.GTNum)))")
+    out = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout
+    assert json.loads(out) == ["0.98", "1", "2.5", "0.1", "100", "1", "", ""]
+
+
+def test_every_gesture_parameter_has_a_chinese_name():
+    from gesture_toy.gestures.detector import PRESETS
+    from gesture_toy.gestures.library.catalog import PARAM_LIMITS
+
+    src = (WEB / "settings.js").read_text(encoding="utf-8")
+    table = re.search(r"const PARAMS = \{(.*?)\n    \};", src, re.S).group(1)
+    named = set(re.findall(r"^\s+(\w+): \['[^']*[一-鿿]", table, re.M))
+    keys = set(PARAM_LIMITS) | {k for p in PRESETS.values() for k in p}
+    assert keys - named == set()
+
+
+def test_help_texts_do_not_hard_code_the_arm_window():
+    for name in ("practice.js", "app.js", "settings.js"):
+        src = (WEB / name).read_text(encoding="utf-8")
+        assert not re.search(r"(?<![\d.])2 秒內|arm_window: 2 ", src), name
+
+
+def test_the_focused_row_is_scrolled_into_view():
+    """擁有者：「用 snap＋上下的時候，選單有很多選項，旁邊的 slider 也要可以動」。以前 reveal() 拿 offsetTop 減 box.offsetTop：
+    選項的 <li> 是 position: relative，算出來永遠是負的，選單一長就一直捲回最上面。現在沿著 offsetParent 一路加到捲動的那一層。"""
+    js = (WEB / "orbs.js").read_text(encoding="utf-8")
+    reveal = js[js.index("function reveal(box, node)"):js.index("function edges(box)")]
+    assert "n = n.offsetParent" in reveal and "n !== box" in reveal and "node.offsetTop - box.offsetTop" not in reveal
+    assert "behavior: 'smooth'" in reveal and "reduce()" in reveal  # 平滑，但 prefers-reduced-motion 時直接跳
+    css = (WEB / "orbs.css").read_text(encoding="utf-8")
+    rows = re.search(r"\.o-rows \{[^}]*\}", css).group(0)
+    orbs = re.search(r"\.o-orbs \{[^}]*\}", css).group(0)
+    assert "position: relative" in rows and "position: relative" in orbs  # offsetParent 的那一層就是捲動的那一層
+    assert '.o-rows[data-more="down"]' in css and '.o-orbs[data-more="down"]' in css  # 還有東西的那一邊淡出
+    # 換一頁從最上面開始；選到的那一列（鍵盤、捏、食指模式）一定叫 reveal
+    assert "list.scrollTop = 0" in js
+    set_sel = js[js.index("function setSel(i, domFocus)"):js.index("function back()")]
+    assert "reveal($('#o-rows'), rows[sel].el)" in set_sel
+    # 手勢盒：指標只對到看得到的那一段，指到上下緣就捲
+    pr = (WEB / "practice.js").read_text(encoding="utf-8")
+    assert "edgeScroll(ny)" in pr and "function edgeScroll" in pr
+
+
+def test_the_hide_orb_is_the_last_stop_of_the_orb_column():
+    """擁有者：「收起可以直接放在外面這一列的最下面，使用者可以直接往下拉就關掉」：內建、最後一顆、不能刪、不佔 1～9。"""
+    js = (WEB / "orbs.js").read_text(encoding="utf-8")
+    build = js[js.index("function buildRail()"):js.index("function fitRail()")]
+    assert build.index("box.append(slot)") < build.index("box.append(hideOrb.slot)")  # 一般的球之後
+    hide = js[js.index("function buildHideOrb()"):js.index("const isHide")]
+    assert "o-num" not in hide and "'收起（Esc）'" in js and "contextmenu" not in hide  # 沒有數字、不能編輯
+    assert "Math.min(orbs.length, focusOrb + 1)" in js  # ↓（捏著往下）最後一站是它
+    assert "if (isHide(i)) { if (open) close(); showTip(null); core.hide(); return; }" in js
+    info = js[js.index("navInfo() {"):js.index("navTarget() {")]
+    assert "count: orbs.length + 2" in info and "'hide'" in info
+    nav_js = (WEB / "nav.js").read_text(encoding="utf-8")
+    assert "info.kind === 'hide'" in nav_js
+    assert 'id="o-hide"' not in HTML  # 底下那顆小的收起鍵換成了這顆球（不要兩個）
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="沒有 node")
+def test_rejected_gesture_settings_are_explained_with_the_chinese_names():
+    """參數頁存檔被 server 擋下來時，錯誤寫的是設定檔的鍵：換成畫面上的中文名字（PARAMS）與手勢的名字。"""
+    from dataclasses import fields
+
+    from gesture_toy import config as configmod
+    from gesture_toy.gestures.detector import DetectorConfig
+
+    src = (WEB / "settings.js").read_text(encoding="utf-8")
+    table = re.search(r"const PARAMS = \{(.*?)\n    \};", src, re.S).group(1)
+    named = set(re.findall(r"^\s+(\w+): \['[^']*[一-鿿]", table, re.M))
+    assert {f.name for f in fields(DetectorConfig)} - named == set()  # [gestures] 的每一個數字都有名字
+    show = src[src.index("function showProblems"):src.index("function showProblems") + 400]
+    assert "plainProblem(p)" in show and "problems.map(plainProblem)" in src
+    # 真的拿 server 的訊息跑一次
+    mini = ('[[actions]]\nid = "a"\ntype = "url"\nlabel = "A"\nurl = "https://example.com"\n[launcher]\nitems = ["a"]\n'
+            '[gestures]\narm_window = 99\n[gestures.params]\n"motion.swipe_left" = { distance = 99 }\n')
+    with pytest.raises(configmod.ConfigError) as exc:
+        configmod.parse(mini)
+    fn = re.search(r"    function plainProblem\(p\) \{.*?\n    \}\n", src, re.S).group(0)
+    script = ("const PARAMS = {" + table + "\n};\nconst paramName = (k) => (PARAMS[k] ? PARAMS[k][0] : k);\n"
+              "const core = { gestureMeta: (id) => ({ text: id === 'motion.swipe_left' ? '左揮' : id }) };\n" + fn
+              + "console.log(JSON.stringify(" + json.dumps(exc.value.problems) + ".map(plainProblem)))")
+    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    assert any(o.startswith("手勢的「解鎖後幾秒內要滑」：") for o in out), out
+    assert any(o.startswith("「左揮」的「快的一下至少滑多遠（手掌）」＝99：") for o in out), out
+    assert not any("arm_window" in o or ".distance" in o for o in out), out
+
+
+def test_the_air_mouse_click_limits_come_from_the_server():
+    """實驗室那一頁的「每一組點擊至少隔幾秒」照 lab/air_mouse.py 寫死的數字講（server 在狀態裡帶 limits），不自己抄一份。"""
+    from gesture_toy.lab import air_mouse
+
+    js = (WEB / "lab.js").read_text(encoding="utf-8")
+    assert "lim.click_gap" in js and "lim.burst_window" in js and "lim.burst_downs" in js
+    assert not re.search(r"至少隔 0\.\d+ 秒|3 秒內點太多", js)
+    rt = (Path(__file__).resolve().parent.parent / "gesture_toy" / "runtime.py").read_text(encoding="utf-8")
+    assert '"click_gap": airmod.CLICK_GAP' in rt and air_mouse.CLICK_GAP > 0

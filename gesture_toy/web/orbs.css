@@ -122,6 +122,23 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 }
 .o-orbs::-webkit-scrollbar { display: none; }
 .o-rail.is-crowded .o-orbs { justify-content: flex-start; }
+/* 球多到要捲（視窗很矮）：還有球的那一邊淡出（orbs.js 的 edges() 寫 data-more），跟著選到哪一顆捲 */
+.o-orbs[data-more="down"] { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 46px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 46px), transparent); }
+.o-orbs[data-more="up"] { -webkit-mask-image: linear-gradient(180deg, transparent, #000 46px); mask-image: linear-gradient(180deg, transparent, #000 46px); }
+.o-orbs[data-more="up down"] {
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 46px, #000 calc(100% - 46px), transparent);
+  mask-image: linear-gradient(180deg, transparent, #000 46px, #000 calc(100% - 46px), transparent);
+}
+
+/* 最下面那顆「收起」：內建、小一點、暗一點、沒有數字；用手往下拉到底就是它（高度比例＝orbs.js 的 HIDE_SLOT） */
+.o-slot.o-slot-hide { --c: #64748b; height: calc(var(--slot) * .72); }
+.o-orb.o-orb-hide {
+  width: calc(var(--orb) * .62); height: calc(var(--orb) * .62); color: #94a3b8;
+  background: radial-gradient(120% 100% at 50% 0%, #161a2c 0%, #07080f 80%);
+  box-shadow: inset 0 0 0 1px rgba(148, 163, 184, .28), inset 0 2px 2px rgba(255, 255, 255, .12), 0 0 0 4px rgba(7, 8, 18, .6);
+}
+.o-orb.o-orb-hide::before, .o-orb.o-orb-hide::after { opacity: .35; }
+.o-orb-hide .o-orb-icon .ico { width: 46%; height: 46%; stroke-width: 2.1; }
 
 .o-slot {
   --c: var(--violet); --mag: 1;
@@ -293,7 +310,7 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .o-stack {
   --c: var(--violet); --y: 12px;
   position: fixed; top: 0; right: calc(var(--rail-w) + var(--o-gap)); z-index: 7;
-  width: min(372px, calc(100vw - var(--rail-w) - var(--o-gap) - 12px)); max-height: calc(100vh - 24px);
+  width: min(372px, calc(100vw - var(--rail-w) - var(--o-gap) - 12px)); max-height: calc(100vh - 60px); /* ＝orbs.js place() 的上下留白 */
   display: flex; flex-direction: column;
   transform: translateY(var(--y)); opacity: 0; visibility: hidden; pointer-events: none;
   transition: transform var(--spring-soft-ms) var(--spring-soft), opacity .18s ease, visibility 0s linear .2s;
@@ -320,9 +337,17 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .o-back:hover { color: var(--text); background: rgba(255, 255, 255, .1); }
 
 .o-rows { /* 捲動的盒子會把陰影裁成方的：多留邊，再用負的 margin 拉回原位 */
+  position: relative; /* orbs.js 的 reveal() 從這裡量每一列的位置 */
   list-style: none; margin: 0 -10px -26px -14px; padding: 6px 16px 36px 24px; display: flex; flex-direction: column; gap: 8px;
-  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .15) transparent;
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .32) transparent;
   min-height: 0;
+}
+/* 選項多過畫面：還有選項的那一邊淡出（orbs.js 的 edges()），右邊的捲軸跟著選到的那一列走 */
+.o-rows[data-more="down"] { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 64px), transparent calc(100% - 8px)); mask-image: linear-gradient(180deg, #000 calc(100% - 64px), transparent calc(100% - 8px)); }
+.o-rows[data-more="up"] { -webkit-mask-image: linear-gradient(180deg, transparent, #000 34px); mask-image: linear-gradient(180deg, transparent, #000 34px); }
+.o-rows[data-more="up down"] {
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 34px, #000 calc(100% - 64px), transparent calc(100% - 8px));
+  mask-image: linear-gradient(180deg, transparent, #000 34px, #000 calc(100% - 64px), transparent calc(100% - 8px));
 }
 .o-li { list-style: none; }
 

@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar
 
 from .landmarks import HandFrame
-from .strokes import DIRS, SwipeJudge, SwipeParams, Verdict, margins_of
+from .strokes import DIRS, SwipeJudge, SwipeParams, Verdict, ema_weight, margins_of
 
 GESTURES = ("swipe_up", "swipe_down", "swipe_left", "swipe_right")
 
@@ -74,11 +74,11 @@ class DetectorConfig:
     stroke_speed: float = 1.4      # ……平均每秒至少幾個手掌（這一筆收尾時觸發）
     exit_ratio: float = 0.65       # 往畫面邊緣滑出去：走了 stroke_distance 的幾成就算
     up_scale: float = 0.85         # 往上滑的距離打幾折（前臂繞手肘轉，往上走在畫面上看起來比左右短）
-    smoothing: float = 0.6         # 判斷「停住」時手掌中心的指數平滑（新值的權重；1 = 不平滑）
+    smoothing: float = 0.6         # 判斷「停住」時手掌中心的指數平滑（30 fps 時新值的權重；1 = 不平滑；照時間換算，strokes.ema_weight）
     require_thumb: bool = True     # 張開手掌要不要連大拇指也打開
     pinch_on: float = 0.35         # 拇指尖到食指尖 < 手掌的幾倍＝捏住（手勢盒的「點」）
     pinch_off: float = 0.55        # > 幾倍＝放開（兩個門檻中間不變：不會抖）
-    pointer_smoothing: float = 0.45  # 手勢盒的指標（食指尖）平滑：新值的權重（1＝不平滑）
+    pointer_smoothing: float = 0.45  # 手勢盒的指標（食指尖）平滑：30 fps 時新值的權重（1＝不平滑；照時間換算）
     both_hold: float = 1.0         # 雙手張開要停住幾秒（雙手手勢）
 
     LIMITS: ClassVar[dict[str, tuple[float, float]]] = {
@@ -197,7 +197,7 @@ class GestureDetector:
         if self._smooth is None or gap > c.lost_grace or teleport:
             self._smooth = raw
         else:
-            a = c.smoothing
+            a = ema_weight(c.smoothing, gap)
             self._smooth = (a * raw[0] + (1 - a) * self._smooth[0], a * raw[1] + (1 - a) * self._smooth[1])
         self._last_seen = t
         self._missing_since = None

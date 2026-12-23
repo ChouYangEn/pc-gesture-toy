@@ -411,6 +411,18 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         await run_in_threadpool(rt.set_panel, panel)
         return {"panel": panel}
 
+    @app.get("/api/perf", dependencies=guarded)
+    async def perf() -> dict:
+        """效能的數字（設定的「效能」頁）與給人貼回來的純文字報告。只有數字、手勢 id、動作 id：沒有路徑、沒有個人資料。"""
+        snap = rt.perf.snapshot()
+        return {"perf": snap, "text": rt.perf.text(snap)}
+
+    @app.post("/api/perf/reset", dependencies=guarded)
+    async def perf_reset() -> dict:
+        """效能的數字從頭量（換了光線、換了解析度之後）。沒有參數、只清數字。"""
+        rt.perf.reset()
+        return {"ok": True}
+
     @app.get("/api/events", dependencies=guarded)
     async def events(request: Request) -> StreamingResponse:
         q = rt.hub.subscribe()

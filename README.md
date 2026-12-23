@@ -1,5 +1,10 @@
 # GestureToy ✦ 生活啟動器
 
+> **測試版（Beta）· v0.3.0**：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
+> 實驗室的空中滑鼠只用合成的手測過，還沒在真的 webcam 上試過**（門檻可能要依你的鏡頭與光線調：設定 → 手勢 → 滑動的靈敏度）。
+> 遇到問題請開 [issue](https://github.com/ChouYangEn/pc-gesture-toy/issues/new/choose)。 *Beta: works with mouse and keyboard;
+> webcam gestures are tested on synthetic hands only so far.*
+
 Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光的球**（側邊欄），叫出來的時候球會從下面彈上來；
 點一顆球，它的選項就往左展開成一疊膠囊。每一顆球、每一個選項都是你在設定檔裡綁好的東西——
 快捷鍵、CLI 工具、網址（影片連結、指定瀏覽器帳號、無痕視窗也可以）、資料夾、程式。
@@ -9,12 +14,14 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
   CLI、網址（哪個瀏覽器、哪個帳號、無痕／有痕）、檔案、快捷鍵、媒體鍵與你自己的音樂都有表單；可以匯入匯出、每次存檔自動備份。
 - **一直都在，但不擋路**（Windows）：原生視窗永遠在最上層，收起時縮成螢幕右邊的一條光，滑鼠碰右邊停一下就展開、離開就收回；
   也可以整個藏到系統匣。
-- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2 秒內往上滑叫出啟動器、左右快揮切換虛擬桌面；
+- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2.5 秒內往上滑叫出啟動器、左右揮切換虛擬桌面
+  （慢一點、短一點、滑出畫面上緣都算；靈敏度有「容易」（預設）、「一般」、「嚴格」）；
   **70 個內建手勢**（讚、比 V、OK、握拳、畫圈、推、拉、揮手、雙手拉開，加上**伸出任幾根手指往上／左／右滑**…）
   都能綁任何動作，**也可以自己錄**（比 5 次就學會）；
-  兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、捏一下就執行。
-- **用手操作工具列**（鏡頭開著時預設就能用）：捏住往上／往下＝一格一格選、放開＝進入、捏住往左右＝換頁，跟鍵盤的 ↑ ↓ ← → Enter 同一套。
-- **實驗室：空中滑鼠**（測試中、預設關）：食指尖移動電腦的游標，捏一下＝點。Esc、Ctrl+Alt+M、雙手張開停住都會馬上停。
+  兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、快速捏一下就執行。
+- **用手操作工具列**（鏡頭開著時預設就能用）：停一下再捏住，往上／往下＝一格一格選、快速捏一下＝進入、捏住往左右＝換頁，跟鍵盤的 ↑ ↓ ← → Enter 同一套；放開本身什麼都不做，捏住可以慢慢調。
+  選項很多時選到哪裡就捲到哪裡；往下拉到底是「收起」，快速捏一下就收起來。
+- **實驗室：空中滑鼠**（測試中、預設關）：食指尖移動電腦的游標，捏一下＝點。手離開鏡頭只是暫停，回來接著移；Esc、Ctrl+Alt+M、雙手張開停住才是停。
 - **一打開就能用**：啟動時側邊欄展開、狀態那一疊打開（鏡頭狀態、手勢），鏡頭套件與手部模型都在的話鏡頭直接打開（安裝版都包好了）。
 - **全部是資料**：動作、選單、手勢綁定都在你自己的 `actions.toml`（`%APPDATA%\GestureToy\`），設定畫面寫的就是它，
   記事本改了存檔幾秒內也會自動套用。
@@ -50,9 +57,13 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 |---|---|
 | ![手指組合](docs/screenshots/settings-fingers.jpg) | ![手指組合的小表](docs/screenshots/settings-fingers-matrix.jpg) |
 
-| 用手操作工具列：捏住往下三格、往左進到「工具」、再往下一格 | 設定 → 用手操作工具列 | 實驗室：空中滑鼠（開著，最下面那一條隨時可以停） |
-|---|---|---|
-| ![用手操作工具列](docs/screenshots/sidebar-nav.jpg) | ![手勢操作的設定](docs/screenshots/settings-nav.jpg) | ![空中滑鼠](docs/screenshots/settings-lab.jpg) |
+| 用手操作工具列：停住再捏，往下三格、往左進到「工具」、再往下一格 | 往下拉到底：最後一站是「收起」，快速捏一下就收起來 |
+|---|---|
+| ![用手操作工具列](docs/screenshots/sidebar-nav.jpg) | ![往下拉到底是收起](docs/screenshots/sidebar-hide.jpg) |
+
+| 設定 → 用手操作工具列 | 實驗室：空中滑鼠（開著，最下面那一條隨時可以停） |
+|---|---|
+| ![手勢操作的設定](docs/screenshots/settings-nav.jpg) | ![空中滑鼠](docs/screenshots/settings-lab.jpg) |
 
 收起來縮成右邊一條光、滑鼠碰右邊就展開（原生視窗；示意圖是把兩張截圖放進一個假的桌面）：
 
@@ -70,6 +81,12 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 
 ![練習手指組合](docs/screenshots/practice-fingers.jpg)
 
+練習場的上滑：沒滑成時量表停在那一次（走了幾公分、花了幾秒），提示說還差多少；狀態球點開，小地圖是整個鏡頭畫面、兩隻手各一個點：
+
+| 上滑沒滑成：差幾公分 | 整個畫面、兩隻手 |
+|---|---|
+| ![上滑沒滑成](docs/screenshots/practice-swipe-miss.jpg) | ![小地圖](docs/screenshots/sidebar-coverage.jpg) |
+
 舊的方塊格版面還在（`[app] layout = "grid"`）：
 
 ![方塊格](docs/screenshots/grid.jpg)
@@ -85,7 +102,8 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 兩條路，選一條：
 
 - **安裝程式（不用裝 Python，建議）**：**下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**。
-  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**，
+  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**
+  （**第一個公開的安裝程式是 v0.4.0**；在那之前請用下面的 start.bat），
   雙擊、照著精靈按下一步（不用系統管理員），裝完從 **開始** 功能表的 **GestureToy** 開。鏡頭套件與手部模型都包在裡面。
   細節在下面「[不想裝 Python：安裝程式](#不想裝-python安裝程式)」。
 - **start.bat（從原始碼跑、要改程式）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），
@@ -123,13 +141,13 @@ start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟�
   **滑鼠碰螢幕最右邊停 0.25 秒**也會展開，滑鼠離開 0.8 秒後自動收回。
 - 滑鼠：點球＝打開它的選項（一般動作的球＝直接執行）、點選項＝執行、點外面＝收回去。
 - 鍵盤：`↑ ↓` 在球之間移動、`←`／`Enter` 打開選項並走進去、`↑ ↓` 選、`Enter` 執行（選單就往下展開）、
-  `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起、`C` 開關鏡頭、`,` 設定。
+  `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起（或 `↓` 走到最下面那顆「收起」按 `Enter`）、`C` 開關鏡頭、`,` 設定。
 - 選單裡任何一列：滑鼠停著右上角會出現一支筆（或按右鍵）＝直接編輯它；網址會直接跳到網址那一格。
 - 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`；安裝版已經包好了）。
 
 ### 不想裝 Python：安裝程式
 
-1. GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → 下載 **GestureToy-Setup-X.Y.Z.exe**
+1. GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → 下載 **GestureToy-Setup-X.Y.Z.exe**
    （還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run（`main` 或某個 PR 的）→ **Artifacts**）。
 2. 雙擊它。第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
 3. 安裝精靈（繁體中文）→ 可以勾「建立桌面圖示」「登入 Windows 時自動啟動 GestureToy」→ 安裝。**不需要系統管理員權限**，
@@ -174,6 +192,7 @@ python -m gesture_toy --port 8800      # 換 port
 python -m gesture_toy --no-browser     # 不自動開視窗（網址會印在主控台，含這次的 token）
 python -m gesture_toy --dry-run        # 什麼都不真的做，只記錄（試設定用）
 python -m gesture_toy --fake-camera    # 用合成的手示範整條手勢管線（隱含 --dry-run）
+python -m gesture_toy --perf 20        # 覺得慢：開鏡頭 20 秒、印效能報告（動作不會真的執行；GestureToy 開著的話先結束它）
 python run.py                          # 等於 python -m gesture_toy
 ```
 
@@ -320,10 +339,14 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
   再更深的會整疊換頁（上面有「‹ 返回」）。
 - 其他動作的球：點了直接執行（例如範例的「Windows 設定」、「截圖」）。
 - 球太多會自動縮小，再多就可以捲動；**4～7 顆最好看**——把相關的東西收進 `menu`，像範例那樣分成桌面、媒體、工具、網路。
+  選項（或球）多過畫面時，鍵盤、用手捏著選到哪裡就捲到哪裡：選到的那一列一定整個看得到，上一列、下一列露出一截，
+  還有東西的那一邊淡出、旁邊的捲軸跟著動。
 - 球與選項的顏色是那個動作的 `color`，圖示是 `icon`。
 - 最上面那顆小球是**鏡頭／手勢的狀態**：顏色＝狀態（關閉、偵測中、停住…、已武裝、觸發！），開著的時候右上角有紅點、
   看得到手的時候裡面畫骨架。點開是鏡頭開關、每個手勢的「試試」、最近的動作。
-- 最下面：「收起」，以及指令輸出的抽屜關掉後叫回來的按鈕。
+- 球那一排的**最後一顆是小的「收起」**（內建、永遠在最後、不能刪、不佔 `1`–`9`）：用手捏著往下拉到底就停在它上面，
+  快速捏一下就收起來（鍵盤是 `↓` 到底再 `Enter`，或直接 `Esc`）。
+- 最下面：設定的齒輪，以及指令輸出的抽屜關掉後叫回來的按鈕。
 
 視窗與版面：
 
@@ -418,7 +441,7 @@ Windows 上啟動器住在一個**原生的無邊框視窗**（pywebview＋WebVi
 | 怎麼叫出來 | 怎麼收起來 |
 |---|---|
 | 滑鼠碰**主螢幕最右邊**停 `edge_dwell` 秒（不搶焦點，你原本的視窗還是在前面） | 滑鼠離開視窗 `collapse_delay` 秒（只有 `dock = "edge"`；開著設定、練習場時不收） |
-| 點右邊那一條光 | `Esc`、最下面的「收起」、再按一次快捷鍵 |
+| 點右邊那一條光 | `Esc`、球那一排最下面的「收起」（用手捏著往下拉到底、快速捏一下）、再按一次快捷鍵 |
 | `Ctrl+Alt+Space`、上滑手勢、系統匣「顯示」（會拿到焦點，鍵盤可以直接用） | |
 
 ```toml
@@ -454,12 +477,15 @@ mirror = true
 preview = true       # 狀態球裡畫手的骨架（只有 21 個點，沒有影像）
 
 [gestures]
+sensitivity = "easy" # 滑動的靈敏度：easy（預設）| normal | strict，決定下面這幾個滑動數字的起點
 arm_hold = 0.5       # 停幾秒武裝
-arm_window = 2.0     # 武裝後幾秒內有效
+arm_window = 2.5     # 武裝後幾秒內有效（easy 是 2.5；normal、strict 是 2）
 cooldown = 0.8
-swipe_distance = 1.6 # 滑動至少幾個「手掌」遠（人離鏡頭遠近都一樣）
+swipe_distance = 1.4 # 快的一下至少幾個「手掌」遠（人離鏡頭遠近都一樣；easy 1.4、normal／strict 1.6）
 swipe_time = 0.45    # 而且要在幾秒內滑完
 ```
+
+上面都是不寫時的預設（`sensitivity = "easy"`）：只寫你要改的那一行，其他照靈敏度。設定畫面的「手勢」頁顯示的是實際生效的數字。
 
 ---
 
@@ -474,6 +500,10 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   按鏡頭開關一鍵安裝（下面）。你的設定檔寫了 `enabled = false`（以前的版本預設是這樣）就照你的，不開。
 - **開關**：點右邊最上面的狀態球 → 「鏡頭」那一列、鍵盤 `C`、`start-camera.bat`（或 `--camera on|off`：這一次照這個，模型還沒下載就下載），
   或設定檔 `[camera] enabled`（grid 版面是右上角的 `CAM` 開關）。關掉＝釋放鏡頭裝置（鏡頭燈會熄）。
+- **視野：預設自動用最寬的**：`[camera] width`／`height` 不寫＝自動，從 1280×720 開始試 16:9（寬螢幕的鏡頭給 4:3 時常常是從中間切一塊、
+  左右少一截，手很快就出畫面）；舊版預設的 640×480 也當成自動。點開狀態球，小地圖下面寫著鏡頭真的給的大小與 fps。
+- **不會因為重開而當掉**：一次只有一個執行緒拿著鏡頭（重新載入設定時先等舊的放開）；只有鏡頭用得到的設定改了才重開；
+  鏡頭被別的程式佔用會自動重試，DirectShow 打不開就換 Media Foundation；真的不行時「鏡頭」那一列寫「出錯了 · 按 C 或這裡重試」。
 - **看得到它開著**：狀態球的顏色與下面的字（鏡頭關／偵測中／停住…／已武裝／觸發！）、右上角的紅點；
   時鐘下面那一列寫著現在的狀態；狀態球點開後有紅字「鏡頭開啟中 · 影像不存檔、不上傳」。
 - **影像不落地、不上網**：畫面只在記憶體裡交給 MediaPipe 算出 21 個點就丟掉，不存檔、不送到網路，
@@ -486,25 +516,29 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 
 | 手勢 | 怎麼比 | 預設做什麼 |
 |---|---|---|
-| ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2 秒內的滑動才算數 |
-| ↑ 上滑 | 武裝後，手**由下往上**快速滑一段（大約 1.5～2 個手掌的距離、半秒內） | 叫出選單（把視窗拉到最前面） |
-| ← → 左右揮 | 武裝後，手**快速往左／往右**揮 | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
+| ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2.5 秒內的滑動才算數 |
+| ↑ 上滑 | 武裝後，手**由下往上**滑一段（大約一個手掌、9～10 公分，1 秒內；不用很快，滑出畫面上緣也算，手指可以放鬆） | 叫出選單（把視窗拉到最前面） |
+| ← → 左右揮 | 武裝後，手**往左／往右**揮一段（一個多手掌） | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
 | ✌️↑ 比 V 往上滑 | **比 V（食指＋中指）停一下（0.2 秒）**，快速往上滑；不必先張開手掌 | 叫出選單（跟上滑一樣） |
 | ✋✋ 雙手張開停住 | **兩隻手都張開、停住 1 秒** | 手勢鎖：鎖著時任何手勢都不做事（隱私、不想被誤觸），再比一次解開；狀態球會變成一把鎖 |
-| 🤏 捏 | 拇指尖碰食指尖再放開 | 只在**手勢盒**裡用：食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行 |
+| 🤏 捏 | 拇指尖碰食指尖再放開 | 只在**手勢盒**裡用：食指尖是指標，停在哪一格就亮哪一格，快速捏一下＝執行（捏住不放、捏著拖都不算） |
 
 - **手指組合**：伸出食指、中指、無名指、小指的任一種組合（大拇指不管；15 種），**停住 0.2 秒當開關**，再快速往上、左、右滑——
   45 種，每一種都能綁不同的事、也能只綁左手或右手（`right.fingers.1000.swipe_right` ＝右手比食指往右滑）。
-  滑多遠、多快跟武裝後的滑動是同一組數字。四指全開就是原本的「武裝後滑動」、比 V 左右滑就是「V 手勢左右滑」（同一下只觸發一次）；
+  滑多遠、多快跟武裝後的滑動是同一組數字、同一個裁判（一樣好滑：慢一點、短一點、滑出畫面也算）。四指全開就是原本的「武裝後滑動」、比 V 左右滑就是「V 手勢左右滑」（同一下只觸發一次）；
   **往下滑不做**（跟比完手勢把手放下分不開）。無名指單獨伸直這類很難比的組合，設定畫面標「誤觸風險：高」＝很難比穩、時靈時不靈。
   設定畫面「手勢 → 手指組合」用四根手指的開關＋方向挑一個來綁，下面的小表看得到哪些綁了；細節在 [docs/gestures.md](docs/gestures.md)。
-- **兩隻手**：最多同時看兩隻手，各自解鎖、各自滑動，綁定可以分左右手（見上面「分左右手」）。左右照 MediaPipe 的判斷，
+- **滑動的靈敏度**（設定 → 手勢，最上面）：**容易**（預設：比較像真人的滑動約 9 成滑得成）、一般（約 7 成）、嚴格（舊版的規則，約 4 成，
+  最不會誤觸）。數字怎麼量的、為什麼往上滑以前特別難：[docs/gestures.md](docs/gestures.md)「滑動為什麼難」。
+- **兩隻手、整個畫面**：最多同時看兩隻手，整個鏡頭畫面都偵測（狀態球點開，下面的**小地圖**每隻手一個點），各自解鎖、各自滑動，
+  綁定可以分左右手（見上面「分左右手」）。左右照 MediaPipe 的判斷，
   `[camera] mirror = false` 時會自動換過來；兩隻手說成同一邊時照畫面上的位置分。
 - **練習場**（狀態球 →「練習場」，或綁 `ui.practice`）：畫出兩隻手的骨架（只有 21 個點，沒有影像）、每隻手現在的狀態
   （「張開手掌…穩住 0.3s」「已解鎖 1.8s：滑！」「看到：讚」「捏住」），觸發的那一下大字顯示。兩種練法：
-  「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，各做 3 次；沒滑成會告訴你為什麼：太慢、太短、斜掉了）、
+  「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，各做 3 次；滑動那幾步有示範動畫、**即時的量表**（這一筆走了幾公分、
+  花了幾秒），沒滑成會用白話告訴你為什麼：太慢、還差幾公分、斜掉、手太早出畫面、還沒解鎖、手掌合起來）、
   「任選一個手勢」（內建的、手指組合、你錄的，挑一個照著說明比，數成功幾次）。右下「手勢庫看到的」：每隻手現在的姿勢、
-  看到哪幾根手指（「看到：食指＋中指（1100）」）、五根手指伸直多少、停住到幾成、武裝、拖曳、雙手縮放。**練習場開著時所有手勢都會被偵測，但不會真的執行**；
+  看到哪幾根手指（「看到：食指＋中指（1100）」）、五根手指伸直多少、停住到幾成、武裝、拖曳、雙手縮放。**練習場開著時所有手勢都會被偵測，但不會真的執行**（設定畫面開著時也一樣只顯示、不執行；紀錄、log 會寫「上滑被略過：設定開著…」）；
   沒有鏡頭也能按「模擬一次」學流程。原生視窗裡會自動變寬。
 - **手勢盒**（狀態球 →「手勢盒」，或綁 `ui.box`）：一顆球的項目排成大格子（哪一顆球在盒子上方選，或 `[gesture_box] menu`）；
   畫面中間 70% 的範圍對到整個盒子，手不用伸到鏡頭邊上。滑鼠點也可以。
@@ -516,23 +550,31 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 | 手 | 等於 | 做什麼 |
 |---|---|---|
 | 捏住（大拇指碰食指）往上／往下 | `↑` `↓` | 一格一格選（一格大約 1/3 個手掌，有段落感；手動得快會一下走好幾格） |
-| 放開 | `Enter` | 進入：打開那顆球、執行那個選項 |
+| 快速捏一下（0.4 秒內放開、手沒動） | `Enter` | 進入：打開那顆球、執行那個選項 |
 | 捏住往左 | `←` | 往裡面一頁：打開選項、展開子選單（選項就在球的左邊，手跟著它走） |
 | 捏住往右 | `→` `Esc` | 退回上一頁 |
-| 捏一下就放開 | `Enter` | 點一下 |
-| 捏住不動 3 秒再放開 | — | 取消 |
+| 在球那一排捏住往下拉到底 | `↓` … `Enter` | 停在最下面那顆「收起」，快速捏一下＝收起來 |
+| 放開 | — | 什麼都不做：選好、換好頁、捏久了、捏著調了一下位置再放開，焦點都留在原地 |
 
 - 收成右邊一條的時候：**捏住不動一下**就展開（或照舊用上滑、快捷鍵）。
+- 選項很多、畫面放不下：選到哪裡就捲到哪裡（食指模式一下跳回最上面也一樣），手勢盒的指標指到上下緣也會往那邊捲。
 - 正在捏的那隻手不會觸發別的手勢；另一隻手照常。手勢鎖著、開著設定或練習場時不導覽。用手捏關不了鏡頭（按 `C`）。
-- 設定 →「用手操作工具列」：開關、哪隻手（任一／左／右）、加速（不加速／一點／很多）、一格多遠、**食指模式**（食指指著選、捏一下進入）。
+- 要**停著**捏住一下才算（約 0.15 秒）：滑動途中手指剛好靠在一起不算，上滑不會被它吃掉。手勢沒執行的時候紀錄會寫為什麼
+  （「這隻手正在操作工具列」「手勢鎖著」「設定開著」），選單已經開著又上滑，球會閃一下、紀錄寫「選單已經開著」。
+- 設定 →「用手操作工具列」：開關、哪隻手（任一／左／右）、加速（不加速／一點／很多）、一格多遠、快速捏一下要多快、手最多動多少、
+  **食指模式**（食指指著選、快速捏一下進入）。
   設定檔是 `[navigation]`；細節與為什麼這樣對應：[docs/gestures.md](docs/gestures.md)「用手操作工具列」。
 
 ### 實驗室：空中滑鼠（測試中、預設關）
 
 食指尖移動電腦的游標（鏡頭畫面中間那一塊對到整個主螢幕）：捏一下＝左鍵、捏住＝拖曳、大拇指碰中指＝右鍵。
 **它可以點到任何東西**，所以：設定 →「實驗室：空中滑鼠」先打開它，再按 **Ctrl+Alt+M**（或那一頁的「開始」）才開始；
-開著的時候最上面一條紅黃色的橫幅，**Esc**、Ctrl+Alt+M、**雙手張開停住**、手離開鏡頭 3 秒都會馬上停。
-手剛伸進來、在畫面邊上時不會點，點擊有頻率上限。只在 Windows 上真的動游標（其他系統只記錄；macOS 還沒做）。
+開著的時候最上面一條紅黃色的橫幅，**Esc**、Ctrl+Alt+M、**雙手張開停住**、橫幅的「停止」都會馬上停。
+**手離開鏡頭只是暫停**（橫幅變灰藍色「暫停中：手回到鏡頭前就繼續」）：按著的鍵馬上放開，手放下休息、換個位置都沒關係；
+手回來等一下下，就從游標現在的位置接著移（像滑鼠，不會跳到手指的地方；設定裡可以改成「指哪到哪」）。
+手指走到範圍的邊、游標還沒到螢幕邊時會提示「到邊了」：放下手、回到中間再來，像把滑鼠拿起來放回滑鼠墊中間。
+很快捏兩下＝連按兩下（送在同一個點）。手剛伸進來、在畫面邊上時不會點，點擊有頻率上限、點太快會先暫停一下。
+只在 Windows 上真的動游標（其他系統只記錄；macOS 還沒做）。
 設定檔是 `[air_mouse]`；安全的細節：[docs/security.md](docs/security.md)「實驗室：空中滑鼠」。
 
 為什麼要先武裝：抓頭、拿杯子、揮手打招呼都很像手勢（HCI 裡叫 Midas touch 問題）。
@@ -550,6 +592,8 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   手勢偵測是用合成的關鍵點序列測的。第一次在 Windows 上用，`[gestures]` 的數字可能要調。
 - **便宜的 webcam 揮太快會糊掉**，MediaPipe 會「看不到手」幾格。偵測器有容忍（掉幾格沒關係；
   手在高速中消失、已經走了六成距離也算），但光線暗的時候還是會漏。房間亮一點、鏡頭 30 fps 最好。
+- **覺得慢、要試好幾次**：設定 →「效能」看鏡頭真的給幾 fps（暗的時候常常只剩一半）、推論幾 ms、武裝被打斷幾次，
+  按「複製效能報告」貼給我們（只有數字，沒有影像、路徑、名字）。量法與開發機上的數字：[docs/research.md](docs/research.md)「效能」。
 - **把視窗叫到前面**：Windows 只讓「剛收到使用者輸入」的程式搶前景。用手勢叫的時候會先送一下 Alt 解鎖，
   大多數情況可以；不行的話視窗會在工作列閃，按一下就好。
 - **虛擬桌面**：啟動器視窗在哪個桌面，叫出時 Windows 可能會跳回那個桌面。想讓它在每個桌面都出現：
@@ -565,7 +609,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   只看**主螢幕**的右邊；主螢幕右邊還接著另一台螢幕的話，滑鼠會直接滑過去（停在邊上才會展開）。
 - 用瀏覽器視窗（`shell = "browser"` 或沒有 WebView2）時，側邊欄是一般視窗，不會永遠在最上層：被蓋住了就用快捷鍵或上滑手勢叫回來。
 - 兩隻手的左右判斷、捏、雙手張開都是用合成的手測的；真的鏡頭下門檻（`pinch_on`、`pinch_off`、`both_hold`）可能要調。
-- **用手操作工具列、空中滑鼠也只用合成的手測過**：段落（一格 0.35 個手掌）、加速、點一下、取消的門檻，
+- **用手操作工具列、空中滑鼠也只用合成的手測過**：段落（一格 0.35 個手掌）、加速、快速捏一下與「停一下再捏」的門檻，
   空中滑鼠的範圍、平滑、點擊與拖曳，都要在真的鏡頭前試過再調（`[navigation]`、`[air_mouse]`）；真的 `SendInput` 移動游標、
   125%／150% 縮放、多螢幕只能在 Windows 上看。
 - **70 個手勢庫的手勢與自己錄手勢，也只用合成的 3D 手測過**（規則、狀態機、從鏡頭那條路一路到執行動作）；
@@ -592,15 +636,19 @@ gesture_toy/
   platform/          Windows（SendInput、視窗、游標、工作區）、dry-run、瀏覽器、選檔視窗（dialogs.py）、滑鼠（mouse.py：空中滑鼠用）
   gestures/          library/（手勢庫：70 個內建手勢（含手指組合）＋自訂手勢，唯一會觸發的地方，docs/gestures.md）、link（鏡頭的手接到手勢庫）、
                      registry（能綁的名字、舊名字）、landmarks、detector（武裝動畫、沒滑成的原因）、strokes（滑動的裁判）、
-                     hands（兩隻手、捏、指標）、navigator（捏住上下選、放開進入：只送 nav 事件、不執行）、camera（鏡頭）、
-                     model（模型快取）、synthetic（合成的手）、swipelab（量滑動的成功率與誤觸）
+                     hands（兩隻手、捏、指標）、navigator（捏住上下選、快速捏一下進入：只送 nav 事件、不執行）、
+                     navgate（哪一次捏是故意的：滑動途中手指靠在一起的不算）、camera（鏡頭）、
+                     capture（鏡頭只讀、推論只拿最新的一格）、model（模型快取）、synthetic（合成的手）、
+                     swipelab（量滑動的成功率、誤觸、不同 fps 下要幾秒）
+  perf.py            效能的數字與報告（設定的「效能」頁、--perf）
   lab/               實驗室（測試中、預設關）：air_mouse.py（空中滑鼠；真的動游標的是 platform/mouse.py）
   web/               index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                      settings.js（設定）＋practice.js（練習場、手勢盒）＋fingers.js（手指組合的選擇器，兩邊共用）＋
-                     nav.js（用手操作的焦點圈、空中滑鼠的橫幅）＋lab.js（設定裡的「用手操作工具列」「實驗室」）、icons.js（原生，沒有 build）
+                     nav.js（用手操作的焦點圈、空中滑鼠的橫幅）＋lab.js（設定裡的「用手操作工具列」「實驗室」）＋
+                     perf.js（設定裡的「效能」）、icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）
 tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
-tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）
+tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）、perf_report.py（量哪裡花時間）
 start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
 packaging/           PyInstaller spec、瘦身規則、入口、圖示、授權清單；Inno Setup 安裝程式（gesture_toy.iss、build.ps1、smoke_test.ps1）（docs/build.md）
 .github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、包安裝程式並實際裝／升級／解除安裝、發 prerelease
@@ -640,8 +688,10 @@ docs/                research.md、security.md、trial-week.md、roadmap.md、bu
 **GestureToy** is a small "life launcher" for Windows: a column of glowing orbs docked to the right edge of the screen.
 Click an orb and its items fan out to the left: hotkeys, CLI tools, URLs (in a chosen browser profile, or private/incognito),
 folders and programs. Everything is data in your own `actions.toml`, editable from a built-in settings screen.
-Optionally, a webcam lets you trigger the same actions with hand gestures (30 built-in gestures, two hands, plus gestures
-you record yourself), with a practice area that shows what the camera sees. Mouse and keyboard work fully without a
+Optionally, a webcam lets you trigger the same actions with hand gestures (70 built-in gestures including finger-combination
+swipes, two hands with per-hand bindings, plus gestures you record yourself), pinch to move through the orbs, and a
+practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.3.0)**: mouse, keyboard and
+settings are well tested; the webcam features are tested on synthetic hands only so far. Mouse and keyboard work fully without a
 camera. It is an experiment: success means it is still running a week later.
 
 - **Screenshots**: see the top of this README and [docs/screenshots/](docs/screenshots/)
@@ -663,8 +713,8 @@ camera. It is an experiment: success means it is still running a week later.
 - **Develop**: `pip install -r requirements-dev.txt` and `python -m pytest` (seconds, no camera, no real key presses).
   See [CONTRIBUTING.md](CONTRIBUTING.md#english).
 - **Privacy**: camera frames **never leave your machine**: they stay in memory only, are never saved, encoded, uploaded
-  or sent to the page (the UI only receives 21 landmark points per hand). The camera is off by default and its state is
-  always visible. The local server listens on `127.0.0.1` only and requires a random per-launch token. The only outbound
+  or sent to the page (the UI only receives 21 landmark points per hand). The camera turns on at launch only when the camera packages and
+  the hand model are already on the machine (it never downloads anything at startup), and its state is always visible. The local server listens on `127.0.0.1` only and requires a random per-launch token. The only outbound
   connection is the one-time, SHA-256-pinned hand model download (the packaged app ships the model and never goes
   online). There is no telemetry. Details: [docs/security.md](docs/security.md); report vulnerabilities privately per
   [SECURITY.md](SECURITY.md).

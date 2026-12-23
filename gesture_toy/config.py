@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import codecs
 import difflib
+import logging
 import os
 import re
 import tomllib
@@ -22,10 +23,12 @@ from . import paths
 from .gestures import registry
 from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
 from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
-from .lab.air_mouse import AirMouseConfig
+from .lab.air_mouse import MAPPINGS, AirMouseConfig
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
+
+log = logging.getLogger(__name__)
 
 REPO_ROOT = paths.REPO_ROOT
 CONFIG_DIR = paths.bundle_root() / "config"  # 範例設定（種子）在這裡；你的設定在 paths.config_dir()
@@ -170,8 +173,8 @@ class CameraSettings:
     enabled: bool = True  # 啟動時開鏡頭——只在鏡頭套件與手部模型都已經在的時候（runtime.start）；寫 false 就不開
     device: int = 0
     mirror: bool = True
-    width: int = 640
-    height: int = 480
+    width: int = 0   # 0＝自動：用鏡頭最寬的視野（16:9 優先；gestures/camera.py 的 AUTO_MODES）。舊版預設的 640×480 也當自動
+    height: int = 0
     preview: bool = True
     model_path: str = ""
     min_detection_confidence: float = 0.6
@@ -194,7 +197,7 @@ class Config:
     source: Path | None = None
     gesture_box: GestureBoxSettings = GestureBoxSettings()
     gesture_params: dict[str, dict[str, float]] = field(default_factory=dict)  # [gestures.params]：逐個手勢的參數
-    navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、放開進入（gestures/navigator.py）
+    navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、快速捏一下進入（gestures/navigator.py）
     air_mouse: AirMouseConfig = AirMouseConfig()     # [air_mouse]：實驗室的空中滑鼠（lab/air_mouse.py），預設關
 
     def bound_gestures(self) -> set[str]:
@@ -261,6 +264,7 @@ class Config:
             "navigation": {"enabled": self.navigation.enabled, "hand": self.navigation.hand,
                            "pointer": self.navigation.pointer, "acceleration": self.navigation.acceleration},
             "air_mouse": {"enabled": self.air_mouse.enabled, "hand": self.air_mouse.hand,
+                          "mapping": self.air_mouse.mapping, "idle_off": self.air_mouse.idle_off,
                           "margin_x": self.air_mouse.margin_x, "margin_y": self.air_mouse.margin_y,
                           "right_click": self.air_mouse.right_click, "scroll": self.air_mouse.scroll,
                           "hotkey": [keymod.display(k) for k in self.air_mouse.hotkey]},
@@ -400,6 +404,17 @@ def _app(tbl: dict, p: _P) -> AppSettings:
     )
 
 
+def _size(tbl: dict, key: str, lo: int, hi: int, p: _P) -> int:
+    """[camera] width／height：0＝自動，不然要在範圍裡；兩個要一起寫（只寫一個的話不知道你要什麼比例）。"""
+    v = _get(tbl, key, int, 0, "[camera]", p, lo=0, hi=hi)
+    if 0 < v < lo:
+        p.add(f"[camera].{key}", f"0＝自動，不然要在 {lo}～{hi} 之間，現在是 {v!r}")
+        return 0
+    if v and not tbl.get("height" if key == "width" else "width"):
+        p.add("[camera]", f"width 和 height 要一起寫（或都不寫＝自動，用鏡頭最寬的視野），現在只有 {key} = {v}")
+    return v
+
+
 def _camera(tbl: dict, p: _P) -> CameraSettings:
     _unknown(tbl, [f.name for f in fields(CameraSettings)], "[camera]", p)
     w = "[camera]"
@@ -407,8 +422,8 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
         enabled=_get(tbl, "enabled", bool, True, w, p),
         device=_get(tbl, "device", int, 0, w, p, lo=0, hi=63),
         mirror=_get(tbl, "mirror", bool, True, w, p),
-        width=_get(tbl, "width", int, 640, w, p, lo=160, hi=3840),
-        height=_get(tbl, "height", int, 480, w, p, lo=120, hi=2160),
+        width=_size(tbl, "width", 160, 3840, p),
+        height=_size(tbl, "height", 120, 2160, p),
         preview=_get(tbl, "preview", bool, True, w, p),
         model_path=_get(tbl, "model_path", str, "", w, p),
         min_detection_confidence=_get(tbl, "min_detection_confidence", float, 0.6, w, p, lo=0.0, hi=1.0),
@@ -416,15 +431,31 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
     )
 
 
-# [navigation]／[air_mouse] 給人調的欄位（其他是程式裡的固定數字：tap、取消、點擊頻率…調錯了會變危險）
-NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "summon_hold")
-AIR_FIELDS = ("enabled", "hand", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration", "right_click",
-              "scroll", "lost_stop", "hotkey")
+# [navigation]／[air_mouse] 給人調的欄位（其他是程式裡的固定數字：剛進畫面、空中滑鼠的點擊頻率…調錯了會變危險）
+NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "summon_hold", "tap_max", "tap_move")
+# 不再有作用、但舊設定檔寫了也照樣讀得進來的欄位（讀了就丟掉，log 說一聲可以刪）
+NAV_RETIRED = {"cancel_hold": "捏住不動再放開本來就什麼都不做了（只有快速捏一下會進入），這一行可以刪掉"}
+AIR_FIELDS = ("enabled", "hand", "mapping", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration",
+              "right_click", "scroll", "idle_off", "hotkey")
+# 舊的欄位：還收（不報錯），但不用了。[air_mouse] lost_stop（手不見幾秒自動停）→ 現在手不見＝暫停。
+# 不換成 idle_off：以前的範例設定一律寫了 lost_stop = 3.0（第一次啟動就複製進你的設定），分不出是你寫的還是範例的；
+# 照搬就是「手放下 3 秒就關掉」——正是要改掉的行為。要很久沒手就關，寫 idle_off（分鐘）。設定畫面存檔時順手拿掉它。
+AIR_OBSOLETE = ("lost_stop",)
+_noted: set[str] = set()
+
+
+def _note_once(key: str, msg: str) -> None:
+    """讀檔、每次存檔都會驗證一次：同一句話一個行程只記一次。"""
+    if key not in _noted:
+        _noted.add(key)
+        log.info("%s", msg)
 
 
 def _navigation(tbl: dict, p: _P) -> NavConfig:
     w = "[navigation]"
-    _unknown(tbl, NAV_FIELDS, w, p)
+    _unknown(tbl, NAV_FIELDS + tuple(NAV_RETIRED), w, p)
+    for k in NAV_RETIRED.keys() & tbl.keys():
+        _note_once(w + "." + k, w + "." + k + " 已經沒有作用：" + NAV_RETIRED[k])
     d = NavConfig()
     hold = _get(tbl, "summon_hold", float, d.summon_hold, w, p, lo=0.0, hi=5.0)
     if 0 < hold < 0.3:
@@ -438,12 +469,17 @@ def _navigation(tbl: dict, p: _P) -> NavConfig:
         acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
         pointer=_get(tbl, "pointer", bool, d.pointer, w, p),
         summon_hold=hold,
+        tap_max=_get(tbl, "tap_max", float, d.tap_max, w, p, lo=0.15, hi=1.0),
+        tap_move=_get(tbl, "tap_move", float, d.tap_move, w, p, lo=0.05, hi=0.6),
     )
 
 
 def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     w = "[air_mouse]"
-    _unknown(tbl, AIR_FIELDS, w, p)
+    _unknown(tbl, AIR_FIELDS + AIR_OBSOLETE, w, p)
+    if "lost_stop" in tbl:
+        _note_once("air_mouse.lost_stop", "[air_mouse] lost_stop 已經不用了（忽略）：手不見＝暫停、手回來接著用；"
+                   "要很久沒看到手就關掉，改寫 idle_off（分鐘，0＝不關）")
     d = AirMouseConfig()
     hotkey = _str_list(tbl, "hotkey", w, p, d.hotkey)
     if hotkey:
@@ -451,6 +487,7 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     return AirMouseConfig(
         enabled=_get(tbl, "enabled", bool, d.enabled, w, p),
         hand=_get(tbl, "hand", str, d.hand, w, p, choices=HAND_CHOICES),
+        mapping=_get(tbl, "mapping", str, d.mapping, w, p, choices=MAPPINGS),
         margin_x=_get(tbl, "margin_x", float, d.margin_x, w, p, lo=0.0, hi=0.4),
         margin_y=_get(tbl, "margin_y", float, d.margin_y, w, p, lo=0.0, hi=0.4),
         min_cutoff=_get(tbl, "min_cutoff", float, d.min_cutoff, w, p, lo=0.05, hi=10.0),
@@ -458,7 +495,7 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
         acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
         right_click=_get(tbl, "right_click", bool, d.right_click, w, p),
         scroll=_get(tbl, "scroll", bool, d.scroll, w, p),
-        lost_stop=_get(tbl, "lost_stop", float, d.lost_stop, w, p, lo=0.5, hi=30.0),
+        idle_off=_get(tbl, "idle_off", float, d.idle_off, w, p, lo=0.0, hi=240.0),
         hotkey=hotkey,
     )
 

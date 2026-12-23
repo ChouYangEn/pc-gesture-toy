@@ -2,6 +2,7 @@
 //
 //   球＝[launcher] items：menu 的球點了往左展開一疊選項（膠囊列），選項裡的 menu 再往下展開一層；
 //   一般動作的球點了直接執行。最上面的小球是鏡頭／手勢的狀態，點開是鏡頭開關、手勢試試、最近的動作。
+//   最下面固定一顆小的「收起」（內建、不能刪、不佔 1～9）：用手捏著往下拉到底、快速捏一下（或 ↓ 到底再 Enter）就收起來。
 //
 // 跟 app.js 的約定（grid.js 也一樣）：window.GTLayouts.<名字> = function (core) { return layout }
 //   layout.mount() / unmount()       掛上／拿掉自己的事件
@@ -17,6 +18,7 @@
 //   layout.drawer(open)              輸出抽屜開關了
 //   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
 //   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
+//   layout.nudge()                   已經開著又被叫一次（上滑）：球依序閃一下，表示「收到了」（可以不實作）
 //
 // 動畫：CSS transform ＋ 這裡算出來的彈簧曲線（CSS linear()，沒有函式庫）；prefers-reduced-motion 一律不播。
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -42,9 +44,14 @@
     return { easing: 'linear(' + pts.join(', ') + ')', ms: Math.round(dur * 1000) };
   }
   const HAS_LINEAR = window.CSS && CSS.supports('animation-timing-function', 'linear(0, 0.5, 1)');
-  const RISE = HAS_LINEAR ? spring(0.62, 0.7, 64) : { easing: 'cubic-bezier(.2, 1.3, .3, 1)', ms: 900 };
-  const ROW = HAS_LINEAR ? spring(0.44, 0.74, 48) : { easing: 'cubic-bezier(.2, 1.2, .3, 1)', ms: 620 };
-  const SOFT = HAS_LINEAR ? spring(0.5, 0.86, 40) : { easing: 'cubic-bezier(.16, 1, .3, 1)', ms: 560 };
+  // 升起來：叫出來的那一刻就要看得到（擁有者：「慢悠悠打開」）。以前 0.62 秒的彈簧＋每顆晚 52 ms，最後一顆約 0.8 秒才到；
+  // 現在約 0.24 秒到位（還是稍微衝過頭一點點），每顆晚 16 ms、最多晚 110 ms：全部 0.35 秒內到。
+  const RISE = HAS_LINEAR ? spring(0.36, 0.8, 48) : { easing: 'cubic-bezier(.2, 1.25, .3, 1)', ms: 420 };
+  const RISE_STAGGER = 16;   // 每顆球晚幾 ms
+  const RISE_STAGGER_MAX = 110;
+  // 選項一排滑開、焦點移動（ROW）與打開一顆球的那一疊（SOFT）：同樣約 0.2 秒到位，彈的感覺不變
+  const ROW = HAS_LINEAR ? spring(0.36, 0.76, 48) : { easing: 'cubic-bezier(.2, 1.2, .3, 1)', ms: 460 };
+  const SOFT = HAS_LINEAR ? spring(0.4, 0.86, 40) : { easing: 'cubic-bezier(.16, 1, .3, 1)', ms: 440 };
   const root = document.documentElement.style;
   root.setProperty('--spring-row', ROW.easing);
   root.setProperty('--spring-row-ms', ROW.ms + 'ms');
@@ -60,7 +67,8 @@
 
     let orbs = [];          // [{a, slot, btn}]，順序＝[launcher] items
     let sig = '';           // 設定的指紋：沒變就不重畫（重畫會打斷升起來的動畫）
-    let focusOrb = 0;       // 鍵盤停在哪一顆；-1＝最上面的狀態球
+    let focusOrb = 0;       // 鍵盤停在哪一顆；-1＝最上面的狀態球；orbs.length＝最下面的「收起」
+    let hideOrb = null;     // 最下面那顆「收起」：{slot, btn}
     let open = null;        // {kind: 'menu'|'status', orb, page: [menu id…], expanded: id|null}
     let zone = 'rail';      // 'rail'＝在球上移動；'stack'＝在選項裡移動
     let rows = [];          // 看得到的選項（含展開的那一層），照畫面順序：{a, el, depth} 或狀態頁的 {el, action}
@@ -71,6 +79,14 @@
     let glyphName = '';
     let lockShown = false;  // 狀態那一疊畫的時候手勢鎖是什麼（變了就重畫）
     let airShown = false;   // 空中滑鼠是不是開著（一樣：變了就重畫）
+    let airWord = '';       // 那一列的小字（開著／暫停中／點太快了）：變了也重畫
+    // 空中滑鼠那一列的小字：跟 nav.js 的橫幅同一套說法（暫停＝手不見了或剛回來還沒穩住；burst＝點太快了）
+    function airSub(keys) {
+      const a = S.air || {};
+      if (!a.active) return '關著 · ' + (keys || '按這裡') + ' 開始';
+      if (a.paused) return (a.hint === 'burst' ? '點太快了，先暫停一下' : '暫停中：手回到鏡頭前就繼續') + ' · Esc 停';
+      return '開著：食指移動游標 · Esc 停';
+    }
     let kbd = false;        // 最近是用鍵盤（才畫焦點圈、移動時才跳名字）；一碰滑鼠就關掉
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
@@ -80,6 +96,12 @@
 
     const reduce = () => core.reduceMotion.matches;
     const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+    // 每一格（rAF）都會跑的地方只在值變了才寫 DOM：寫了一樣的值也會讓瀏覽器重算樣式
+    const setData = (node, key, v) => { if (node && node.dataset[key] !== v) node.dataset[key] = v; };
+    const setAttr = (node, key, v) => { if (node && node.getAttribute(key) !== v) node.setAttribute(key, v); };
+    let stateColor = '';
+    let stateColorOf = '';
+    const arcShown = new WeakMap(); // 進度圈上一次寫的值
     function setGlyph(name) {
       if (name === glyphName) return;
       glyphName = name;
@@ -109,19 +131,44 @@
         slot.append(btn);
         btn.addEventListener('click', () => { setOrbFocus(i, false); activateOrb(i, 'mouse'); });
         btn.addEventListener('contextmenu', (e) => { e.preventDefault(); editItem(a); });
-        btn.addEventListener('mouseenter', () => { setOrbFocus(i, false); showTip(i); });
+        onHover(btn, () => { setOrbFocus(i, false); showTip(i); });
         btn.addEventListener('mouseleave', () => showTip(zone === 'rail' && document.activeElement === btn ? i : null));
         box.append(slot);
         return { a, slot, btn };
       });
-      focusOrb = Math.min(focusOrb, orbs.length - 1);
+      hideOrb = buildHideOrb();
+      box.append(hideOrb.slot);
+      focusOrb = Math.min(focusOrb, orbs.length);
       fitRail();
     }
 
+    // 最下面那顆「收起」：內建、永遠在最後、不能刪，不算進 1～9。用手捏著往下拉，拉到底就是它（Esc 也是收起）
+    const HIDE_TIP = '收起（Esc）';
+    function buildHideOrb() {
+      const slot = el('div', 'o-slot o-slot-hide');
+      slot.dataset.type = 'hide';
+      const btn = el('button', 'o-orb o-orb-hide');
+      btn.type = 'button';
+      btn.id = 'o-hide-orb';
+      btn.setAttribute('aria-label', HIDE_TIP);
+      const icon = el('span', 'o-orb-icon');
+      icon.innerHTML = ICON('arrow-down');
+      btn.append(icon);
+      slot.append(btn);
+      btn.addEventListener('click', () => { setOrbFocus(orbs.length, false); activateOrb(orbs.length, 'mouse'); });
+      onHover(btn, () => { setOrbFocus(orbs.length, false); showTip(orbs.length); });
+      btn.addEventListener('mouseleave', () => showTip(zone === 'rail' && document.activeElement === btn ? orbs.length : null));
+      return { slot, btn };
+    }
+    const isHide = (i) => i === orbs.length;
+    function railBtn(i) { return i === -1 ? $('#o-status') : isHide(i) ? hideOrb && hideOrb.btn : orbs[i] && orbs[i].btn; }
+    function railSlot(i) { return isHide(i) ? hideOrb && hideOrb.slot : orbs[i] && orbs[i].slot; }
+
     // 球的大小跟著數量與視窗高度走：少的時候大顆、多的時候縮小，再多就捲動
+    const HIDE_SLOT = 0.72; // 「收起」那一格的高度（orbs.css 的 .o-slot-hide 用同一個比例）
     function fitRail() {
       const box = $('#o-orbs');
-      const n = Math.max(1, orbs.length);
+      const n = Math.max(1, orbs.length) + HIDE_SLOT; // 最下面那顆「收起」小一點
       const avail = box.clientHeight || window.innerHeight * 0.7;
       const slot = Math.max(58, Math.min(90, Math.floor(avail / n)));
       const orb = Math.max(44, Math.min(66, slot - 20));
@@ -129,29 +176,73 @@
       rail.style.setProperty('--slot', slot + 'px');
       rail.style.setProperty('--orb', orb + 'px');
       rail.classList.toggle('is-crowded', slot * n > avail + 1);
+      edges(box);
     }
 
-    // 只在垂直方向把 node 捲進 box 看得到的地方；不用 scrollIntoView（它也會橫著捲，
-    // 而且進場動畫時選項還在右邊 38px，會把整疊往左捲掉一截）
+    // 把 node 捲進 box 看得到的地方（只捲垂直）：球那一排、選項那一疊。用手捏著上下選、鍵盤、食指模式都走這裡，
+    // 所以焦點那一格一定整個看得到，旁邊的捲軸跟著動。
+    // - 位置沿著 offsetParent 一路加到 box（box 一定是 position: relative）：不受進場動畫的 transform 影響，也不怕中間
+    //   有 position: relative 的 <li>（以前直接拿 offsetTop 減 box.offsetTop：選項的 <li> 是 relative，算出來永遠是負的，
+    //   選單一長就一直捲回最上面，往下選的那一格跑到畫面外）。不用 scrollIntoView：它也會橫著捲，進場時選項還在右邊 38px
+    // - 上下各留大約半格，下一格、上一格會露出一截（知道還有）；跑出視窗的那一截不算看得到
+    // - 平滑地捲（prefers-reduced-motion 時直接跳）；連續好幾下時接著上一次的目標算，不被還在捲的位置騙
+    const scrollGoal = new WeakMap();
     function reveal(box, node) {
+      if (!box || !node) return;
       box.scrollLeft = 0;
-      const top = node.offsetTop - box.offsetTop;
-      const bottom = top + node.offsetHeight;
-      if (top < box.scrollTop) box.scrollTop = Math.max(0, top - 8);
-      else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
+      let top = 0;
+      let n = node;
+      while (n && n !== box) { top += n.offsetTop; n = n.offsetParent; }
+      if (n !== box) return; // 不在 box 裡、或還沒排版
+      const h = node.offsetHeight;
+      const r = box.getBoundingClientRect();
+      const clipTop = Math.max(0, -r.top);
+      const view = box.clientHeight - clipTop - Math.max(0, r.bottom - window.innerHeight);
+      const goal = scrollGoal.get(box);
+      const cur = goal && performance.now() - goal.at < 600 ? goal.top : box.scrollTop;
+      const pad = Math.max(0, Math.min(Math.round(h * 0.6), Math.floor((view - h) / 2)));
+      let to = cur;
+      if (top - pad < cur + clipTop) to = top - pad - clipTop;
+      else if (top + h + pad > cur + clipTop + view) to = top + h + pad - clipTop - view;
+      to = Math.max(0, Math.min(Math.round(to), box.scrollHeight - box.clientHeight));
+      if (Math.abs(to - box.scrollTop) < 1) { scrollGoal.delete(box); return; }
+      scrollGoal.set(box, { top: to, at: performance.now() });
+      if (reduce() || !box.scrollTo) { box.scrollTop = to; edges(box); } // 直接跳：不等下一格的 scroll 事件
+      else box.scrollTo({ top: to, behavior: 'smooth' });
     }
+    // 還有東西在上面／下面：那一邊淡出（orbs.css 的 [data-more]），跟捲軸一起告訴人「還有」
+    function edges(box) {
+      if (!box) return;
+      const more = (box.scrollTop > 2 ? 'up ' : '') + (box.scrollTop + box.clientHeight < box.scrollHeight - 2 ? 'down' : '');
+      if ((box.dataset.more || '') !== more.trim()) box.dataset.more = more.trim();
+    }
+    function onListScroll(e) { edges(e.currentTarget); }
 
     function setOrbFocus(i, domFocus) {
-      focusOrb = Math.max(-1, Math.min(i, orbs.length - 1));
+      focusOrb = Math.max(-1, Math.min(i, orbs.length));
       orbs.forEach((o, k) => o.slot.classList.toggle('is-focus', k === focusOrb && zone === 'rail'));
+      if (hideOrb) hideOrb.slot.classList.toggle('is-focus', isHide(focusOrb) && zone === 'rail');
       $('#o-status').classList.toggle('is-focus', focusOrb === -1 && zone === 'rail');
       if (domFocus !== false) {
-        const target = focusOrb === -1 ? $('#o-status') : orbs[focusOrb] && orbs[focusOrb].btn;
+        const target = railBtn(focusOrb);
         if (target) target.focus({ preventScroll: true });
-        if (focusOrb >= 0 && orbs[focusOrb]) reveal($('#o-orbs'), orbs[focusOrb].slot);
+        if (focusOrb >= 0) reveal($('#o-orbs'), railSlot(focusOrb));
         showTip(kbd && focusOrb >= 0 && !open ? focusOrb : null);
       }
     }
+    // 滑鼠「真的」移到上面才算選它。畫面在不動的游標底下變（球升起來、一疊展開、捏著換頁）時，Chromium 會補送
+    // 沒有位移的滑鼠事件（mouseenter／mousemove）：那不是人動了滑鼠，不能把鍵盤或捏選好的那一格搶走——
+    // 不然捏住選到「下一首」、放開卻執行了游標剛好停著的那一格（tests/e2e 抓到的）
+    function onHover(node, fn) {
+      let inside = false;
+      node.addEventListener('mouseleave', () => { inside = false; });
+      node.addEventListener('mousemove', (e) => {
+        if (inside || !(e.movementX || e.movementY)) return;
+        inside = true;
+        fn(e);
+      });
+    }
+
     function setKbd(v) {
       if (kbd === v) return;
       kbd = v;
@@ -162,7 +253,7 @@
     // 球的名字：浮在球的左邊。放在那一排外面，才不會被可以捲動的那一排裁掉
     function showTip(i) {
       const tip = $('#o-tip');
-      const o = i === null || i === undefined || open ? null : orbs[i];
+      const o = i === null || i === undefined || open ? null : isHide(i) ? hideOrb && { a: { label: HIDE_TIP }, ...hideOrb } : orbs[i];
       if (!o) { tip.classList.remove('is-on'); return; }
       const r = o.btn.getBoundingClientRect();
       tip.textContent = o.a.label;
@@ -173,6 +264,7 @@
     }
 
     function activateOrb(i, how) {
+      if (isHide(i)) { if (open) close(); showTip(null); core.hide(); return; }
       const o = orbs[i];
       if (!o) return;
       if (o.a.type === 'menu') {
@@ -225,7 +317,11 @@
       rows = [];
       if (open.kind === 'status') renderStatusPage(head, list);
       else renderMenuPage(head, list);
-      if (animate) { st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop'); }
+      if (animate) {
+        st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop');
+        list.scrollTop = 0; // 換了一頁（另一個選單、往下一層）：從最上面開始，不留上一頁捲到的位置
+        scrollGoal.delete(list);
+      }
       setSel(Math.min(sel, rows.length - 1), false);
     }
 
@@ -332,7 +428,7 @@
       const index = rows.length;
       rows.push(row);
       b.addEventListener('click', () => { zone = 'stack'; setSel(index, false); activateRow(row, 'mouse'); });
-      b.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+      onHover(b, () => { zone = 'stack'; setSel(index, false); });
       b.addEventListener('contextmenu', (e) => { e.preventDefault(); editItem(a); });
       return b;
     }
@@ -391,6 +487,7 @@
       sel = Math.max(0, Math.min(i, rows.length - 1));
       rows.forEach((r, k) => r.el.classList.toggle('is-sel', k === sel && zone === 'stack'));
       orbs.forEach((o) => o.slot.classList.remove('is-focus'));
+      if (hideOrb) hideOrb.slot.classList.remove('is-focus');
       $('#o-status').classList.remove('is-focus');
       if (zone === 'rail') setOrbFocus(focusOrb, false);
       if (domFocus !== false && zone === 'stack') {
@@ -455,6 +552,7 @@
       link.style.setProperty('--ly', Math.round(cy) + 'px');
       link.style.setProperty('--c', getComputedStyle(open.kind === 'status' ? $('#o-status') : orbs[open.orb].slot).getPropertyValue('--c'));
       if (first) { link.classList.remove('draw'); void link.offsetWidth; link.classList.add('draw'); }
+      edges($('#o-rows'));
     }
 
     // ---------------------------------------------------------------- 狀態球的那一疊
@@ -527,7 +625,7 @@
         const index = rows.length;
         rows.push(row);
         r.addEventListener('click', () => { zone = 'stack'; setSel(index, false); action(); });
-        r.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+        onHover(r, () => { zone = 'stack'; setSel(index, false); });
         return r;
       };
 
@@ -535,9 +633,11 @@
       sw.id = 'o-cam-switch';
       sw.setAttribute('aria-hidden', 'true');
       sw.dataset.on = st.on ? 'true' : 'false';
+      sw.dataset.err = String(S.camera.state === 'error');
       sw.append(el('span', 'o-switch-knob'));
       const inst = (S.state || {}).camera_install || {};
-      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
+      // 鏡頭出錯停下來（重試用完了）：這一列就是「重試」（開關本來就是：error 算關著，按下去＝再開一次）
+      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : S.camera.state === 'error' ? '出錯了 · 按 C 或這裡重試' : '關著 · 按 C 或這裡打開')
         : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
       const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
       camRow.dataset.navGuard = 'camera'; // 用手捏「進入」關不了鏡頭（關了就沒有手勢能把它開回來）
@@ -571,7 +671,7 @@
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');
       // 用手操作工具列（nav.js）：在這裡說一次怎麼用；空中滑鼠（實驗室）打開了才出現，開關就在這裡
       if ((S.config.navigation || {}).enabled !== false) {
-        add('pinch', '用手操作工具列', '捏住上下選・放開進入・左右換頁', null, () => { close(); core.openSettings({ view: 'navigation' }); }, '#22d3ee');
+        add('pinch', '用手操作工具列', '捏住上下選・快速捏一下進入・左右換頁', null, () => { close(); core.openSettings({ view: 'navigation' }); }, '#22d3ee');
       }
       airShown = !!(S.air && S.air.active);
       if ((S.config.air_mouse || {}).enabled) {
@@ -580,13 +680,14 @@
         am.dataset.on = airShown ? 'true' : 'false';
         am.append(el('span', 'o-switch-knob'));
         const keys = ((S.config.air_mouse || {}).hotkey || []).join('+');
-        const airRow = add('cursor', '空中滑鼠（實驗室）', airShown ? '開著：食指移動游標 · Esc 停' : '關著 · ' + (keys || '按這裡') + ' 開始',
+        airWord = airSub(keys);
+        const airRow = add('cursor', '空中滑鼠（實驗室）', airWord,
           am, () => core.api('/api/lab/air-mouse', { on: !(S.air && S.air.active) }).catch((e) => core.toast('err', e.message)), '#fbbf24');
         airRow.setAttribute('role', 'switch');
         airRow.setAttribute('aria-checked', airShown ? 'true' : 'false');
       }
       add('target', '練習場', '看得到偵測到什麼、一步一步練，不會真的執行', null, () => { close(); core.openPanel('practice'); }, '#a3e635');
-      add('box', '手勢盒', '用食指指、捏一下就執行（' + (((S.config.gesture_box || {}).menu && S.config.actions[S.config.gesture_box.menu]) ? S.config.actions[S.config.gesture_box.menu].label : '—') + '）',
+      add('box', '手勢盒', '用食指指、快速捏一下就執行（' + (((S.config.gesture_box || {}).menu && S.config.actions[S.config.gesture_box.menu]) ? S.config.actions[S.config.gesture_box.menu].label : '—') + '）',
         null, () => { close(); core.openPanel('box'); }, '#e879f9');
       if (S.lastOutput) {
         add('terminal', '上一次的指令輸出', S.lastOutput.title, null, () => core.reopenDrawer(), '#a3e635');
@@ -648,9 +749,14 @@
       const preview = ((S.config || {}).camera || {}).preview !== false;
       let count = '鏡頭關著';
       if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
-      const size = /(\d+×\d+)/.exec(S.camera.message || '');
+      // 鏡頭真的給的大小、寬高比、fps（camera.status_text：「整個畫面 1280×720（16:9，寬視野） · 30 fps · 提醒」）
+      const parts = String(S.camera.message || '').split(' · ');
+      const head = /(\d+×\d+)(?:（([^）]*)）)?/.exec(parts[0] || '');
+      const fps = parts.slice(1).find((x) => / fps$/.test(x));
+      const warn = parts.slice(1).filter((x) => !/ fps$/.test(x)).join('；');
+      const size = head ? '（' + [head[1], head[2], fps].filter(Boolean).join('，') + '）' : '';
       const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
-        : '偵測整個畫面、兩隻手' + (size ? '（' + size[1] + '）' : '') + '；上面的圓只是放大跟著手';
+        : '偵測整個畫面、兩隻手' + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
       setText($('#o-cover-count'), count);
       setText($('#o-cover-note'), note);
       map.parentNode.dataset.n = String(hands.length);
@@ -682,7 +788,7 @@
     }
 
     function riseTargets() {
-      return [$('#o-status'), ...orbs.map((o) => o.slot), $('#o-foot')].filter(Boolean);
+      return [$('#o-status'), ...orbs.map((o) => o.slot), hideOrb && hideOrb.slot, $('#o-foot')].filter(Boolean);
     }
 
     function rise() {
@@ -690,20 +796,24 @@
       rootEl().classList.remove('is-sunk');
       if (reduce() || !Element.prototype.animate) return;
       const vh = window.innerHeight;
+      // 一開始就看得到（不從全透明、不從畫面最底下飛上來）：距離短、起點半透明，一出現就能點、能用鍵盤
       riseTargets().forEach((t, i) => {
         const r = t.getBoundingClientRect();
-        const dy = Math.min(560, vh - r.top + 40);
+        const dy = Math.min(220, vh - r.top + 40);
         anims.push(t.animate([
-          { transform: 'translateY(' + dy + 'px) scale(.55)', opacity: 0 },
+          { transform: 'translateY(' + dy + 'px) scale(.7)', opacity: 0.25 },
           { transform: 'translateY(0) scale(1)', opacity: 1 },
-        ], { duration: RISE.ms, delay: 40 + i * 52, easing: RISE.easing, fill: 'backwards' }));
+        ], { duration: RISE.ms, delay: Math.min(RISE_STAGGER_MAX, i * RISE_STAGGER), easing: RISE.easing, fill: 'backwards' }));
       });
       anims.push($('#o-spine').animate([
         { transform: 'scaleY(0)', opacity: 0 }, { transform: 'scaleY(1)', opacity: 1 },
-      ], { duration: RISE.ms + 200, easing: SOFT.easing, fill: 'backwards' }));
+      ], { duration: RISE.ms, easing: SOFT.easing, fill: 'backwards' }));
       anims.push($('#o-hero').animate([
-        { transform: 'translateY(26px)', opacity: 0 }, { transform: 'none', opacity: 1 },
-      ], { duration: SOFT.ms, delay: 160, easing: SOFT.easing, fill: 'backwards' }));
+        { transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 },
+      ], { duration: SOFT.ms, delay: 60, easing: SOFT.easing, fill: 'backwards' }));
+      // 升起來的途中就打開了一疊（啟動時的狀態那一疊、剛叫出來就用手捏著選）：那時球還在半路上，
+      // 那一疊是對著半路的球擺的。球都到位了再擺一次（被 sink／cancel 打斷的就算了）
+      Promise.all(anims.map((a) => a.finished)).then(() => place(), () => {});
     }
 
     function sink() {
@@ -771,7 +881,6 @@
     function onVeil() { close(); }
     function onStatusClick() { openStatus('mouse'); }
     function onOut() { core.reopenDrawer(); }
-    function onHideBtn() { core.hide(); }
     function onGear() { close(); core.openSettings(); }
 
     function slotOf(id) { const o = orbs.find((x) => x.a.id === id); return o && o.slot; }
@@ -790,13 +899,14 @@
         window.addEventListener('resize', onResize);
         $('#o-veil').addEventListener('click', onVeil);
         $('#o-status').addEventListener('click', onStatusClick);
-        $('#o-status').addEventListener('mouseenter', () => setOrbFocus(-1, false));
+        onHover($('#o-status'), () => setOrbFocus(-1, false));
         $('#o-out').addEventListener('click', onOut);
-        $('#o-hide').addEventListener('click', onHideBtn);
         $('#o-gear').addEventListener('click', onGear);
         $('#o-rail').addEventListener('mousemove', onRailMove);
         $('#o-rail').addEventListener('mouseleave', onRailLeave);
-        if (window.ResizeObserver) { resizer = new ResizeObserver(() => { fitRail(); place(); }); resizer.observe($('#o-orbs')); }
+        if (window.ResizeObserver) { resizer = new ResizeObserver(() => { fitRail(); place(); edges($('#o-orbs')); }); resizer.observe($('#o-orbs')); }
+        $('#o-orbs').addEventListener('scroll', onListScroll, { passive: true });
+        $('#o-rows').addEventListener('scroll', onListScroll, { passive: true });
         rootEl().addEventListener('pointerdown', onPointer);
         rootEl().addEventListener('pointermove', onPointer);
       },
@@ -805,12 +915,13 @@
         $('#o-veil').removeEventListener('click', onVeil);
         $('#o-status').removeEventListener('click', onStatusClick);
         $('#o-out').removeEventListener('click', onOut);
-        $('#o-hide').removeEventListener('click', onHideBtn);
         $('#o-gear').removeEventListener('click', onGear);
         $('#o-rail').removeEventListener('mousemove', onRailMove);
         $('#o-rail').removeEventListener('mouseleave', onRailLeave);
         rootEl().removeEventListener('pointerdown', onPointer);
         rootEl().removeEventListener('pointermove', onPointer);
+        $('#o-orbs').removeEventListener('scroll', onListScroll);
+        $('#o-rows').removeEventListener('scroll', onListScroll);
         if (resizer) resizer.disconnect();
         cancelAnims();
       },
@@ -843,6 +954,10 @@
         close();
         showTip(null);
         sink();
+      },
+      nudge() {
+        if (reduce()) return;
+        orbs.forEach((o, i) => setTimeout(() => pulse(o.slot, true), i * 45));
       },
 
       onKey(e) {
@@ -879,13 +994,14 @@
           case 'ArrowDown':
           case 'ArrowUp': {
             e.preventDefault();
-            const next = k === 'ArrowDown' ? Math.min(orbs.length - 1, focusOrb + 1) : Math.max(-1, focusOrb - 1);
+            // 往下最後一站是「收起」（orbs.length）
+            const next = k === 'ArrowDown' ? Math.min(orbs.length, focusOrb + 1) : Math.max(-1, focusOrb - 1);
             const was = !!open;
             setOrbFocus(next, !was);
-            // 已經有一疊開著（像選單列）：移到別顆球就換成那顆的；不是選單的球就收起來
+            // 已經有一疊開著（像選單列）：移到別顆球就換成那顆的；不是選單的球（含「收起」）就把那一疊收起來
             if (was) {
               if (next === -1) openStatus('preview');
-              else if (orbs[next].a.type === 'menu') openStack({ kind: 'menu', orb: next, page: [orbs[next].a.id], expanded: null });
+              else if (orbs[next] && orbs[next].a.type === 'menu') openStack({ kind: 'menu', orb: next, page: [orbs[next].a.id], expanded: null });
               else { close(); }
               setOrbFocus(next);
             }
@@ -898,6 +1014,7 @@
           case ' ': {
             e.preventDefault();
             if (focusOrb === -1) { openStatus('key'); break; }
+            if (isHide(focusOrb)) { if (k !== 'ArrowLeft') activateOrb(focusOrb, 'key'); break; }
             const o = orbs[focusOrb];
             if (o && (k !== 'ArrowLeft' || o.a.type === 'menu')) activateOrb(focusOrb, 'key');
             break;
@@ -920,25 +1037,28 @@
 
       status(st) {
         const s = $('#o-status');
-        s.dataset.state = st.vs;
+        setData(s, 'state', st.vs);
         s.classList.toggle('has-hand', st.hand);
         s.classList.toggle('is-on', st.on);
         setText($('#o-status-label'), RAIL_LABEL[st.vs] || st.vs);
-        s.setAttribute('aria-label', '鏡頭與手勢：' + st.label);
+        setAttr(s, 'aria-label', '鏡頭與手勢：' + st.label);
         if (!s.classList.contains('flash')) setGlyph(st.vs === 'locked' ? 'lock' : st.on ? 'hand' : 'camera');
-        $('#o-hero-cam').dataset.state = st.vs;
+        setData($('#o-hero-cam'), 'state', st.vs);
         setText($('#o-hero-cam-label'), st.label);
         setText($('#o-hero-cam-sub'), st.sub);
         if (open && open.kind === 'status') {
           const lbl = $('#o-cam-label');
           if (lbl) {
-            $('#o-cam').dataset.state = st.vs;
+            setData($('#o-cam'), 'state', st.vs);
             $('#o-cam').classList.toggle('has-hand', st.hand);
             setText(lbl, st.label);
             setText($('#o-cam-sub'), st.sub);
-            $('#o-cam-privacy').hidden = !st.privacy;
+            const priv = $('#o-cam-privacy');
+            if (priv.hidden !== !st.privacy) priv.hidden = !st.privacy;
             const sw = $('#o-cam-switch');
-            if (sw.dataset.on !== String(st.on) || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
+            if (sw.dataset.on !== String(st.on) || sw.dataset.err !== String(S.camera.state === 'error')
+              || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)
+              || ((S.config.air_mouse || {}).enabled && airWord !== airSub(((S.config.air_mouse || {}).hotkey || []).join('+')))) renderStack(false);
           }
         }
       },
@@ -948,16 +1068,23 @@
         const off = String(RING_C * (1 - st.progress));
         const vis = st.progress > 0.002 ? '1' : '0';
         const railArc = $('#o-status-ring .o-arc');
-        railArc.style.strokeDashoffset = off;
-        railArc.style.opacity = vis;
-        const color = getComputedStyle($('#o-status')).getPropertyValue('--state').trim() || '#22d3ee';
+        if (arcShown.get(railArc) !== off + vis) { // 讀回來的字跟寫進去的不一樣（會加 px）：記住自己寫過什麼
+          arcShown.set(railArc, off + vis);
+          railArc.style.strokeDashoffset = off;
+          railArc.style.opacity = vis;
+        }
+        if (stateColorOf !== st.vs) { // getComputedStyle 會逼瀏覽器馬上重算樣式：只在狀態變了才讀
+          stateColorOf = st.vs;
+          stateColor = getComputedStyle($('#o-status')).getPropertyValue('--state').trim() || '#22d3ee';
+        }
+        const color = stateColor;
         if (st.on) core.drawHand($('#o-status-canvas'), 58, color, 2.6);
         const big = open && open.kind === 'status' && $('#o-cam-canvas');
         if (big) {
           core.drawHand(big, 112, color, 2.4);
           updateCoverage();
           const arc = $('#o-stack-head .o-cam-ring .o-arc');
-          if (arc) { arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
+          if (arc && arcShown.get(arc) !== off + vis) { arcShown.set(arc, off + vis); arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
         }
       },
 
@@ -1021,12 +1148,14 @@
             kind: r && r.a ? r.a.type : 'status' };
         }
         const o = orbs[focusOrb];
-        return { zone: 'rail', index: focusOrb + 1, count: orbs.length + 1,
-          label: focusOrb === -1 ? '鏡頭與手勢' : o ? o.a.label : '', kind: focusOrb === -1 ? 'status' : o ? o.a.type : '' };
+        // 0＝狀態球、1～n＝球、n+1＝最下面的「收起」
+        return { zone: 'rail', index: focusOrb + 1, count: orbs.length + 2, orbs: orbs.length,
+          label: focusOrb === -1 ? '鏡頭與手勢' : isHide(focusOrb) ? '收起' : o ? o.a.label : '',
+          kind: focusOrb === -1 ? 'status' : isHide(focusOrb) ? 'hide' : o ? o.a.type : '' };
       },
       navTarget() {
         if (zone === 'stack' && open && rows[sel]) return rows[sel].el;
-        return focusOrb === -1 ? $('#o-status-orb') : orbs[focusOrb] && orbs[focusOrb].btn;
+        return focusOrb === -1 ? $('#o-status-orb') : railBtn(focusOrb);
       },
     };
   };

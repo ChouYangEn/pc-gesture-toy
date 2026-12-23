@@ -13,7 +13,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 | 同一個網路的別台電腦 | 連你的 port | 只綁 `127.0.0.1` |
 | 有人改了 HTTP 請求的內容 | 叫 server 執行**任意**指令、網址、路徑 | API 只收「設定檔裡的 id」，沒有收指令的端點 |
 | 鏡頭 | 影像外流 | 影像不落地、不上網、不送給網頁 |
-| 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開／手不見都會停；不點剛進畫面、在畫面邊上的手；點擊有頻率上限（見下面「實驗室：空中滑鼠」） |
+| 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開都會停；手不見＝暫停（鍵馬上放開、不動、不點）；不點剛進畫面或剛回來、在畫面邊上的手；點擊有頻率上限、點太快自動暫停（見下面「實驗室：空中滑鼠」） |
 
 **不在範圍內**：已經能在你電腦上執行程式、或能改你的設定檔（`%APPDATA%\GestureToy\actions.toml`）的人——他本來就能做任何事。
 設定檔是可信的（它就是「你允許 GestureToy 做什麼」的清單）。
@@ -66,6 +66,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `GET /` 、`/static/*` | 頁面本身（沒有秘密；沒有 token 只會顯示「請從 GestureToy 開啟」） |
    | `GET /api/state` | 目前的設定（給 UI 用）、鏡頭狀態 |
    | `GET /api/events` | SSE：狀態、手勢、動作結果、骨架座標 |
+   | `GET /api/perf`、`POST /api/perf/reset` | 效能的數字（fps、每一段幾 ms、武裝的次數、最近幾次觸發）與純文字報告；reset 只把數字歸零。沒有參數；報告裡沒有路徑、使用者名稱、電腦名稱、影像（`gesture_toy/perf.py`） |
    | `POST /api/actions/{id}` | 執行設定檔裡的那一個動作 |
    | `POST /api/gestures/{name}/simulate` | 模擬一個**能綁的手勢名稱**（`gestures/registry.py`：目錄的 id、舊名字、格式正確的 `custom.<id>`，可以加 `left.`／`right.`），跟真的手勢走同一條綁定 |
    | `POST /api/camera` | `{"on": true｜false}` |
@@ -73,7 +74,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/camera/install` | 一鍵安裝鏡頭套件。**沒有參數**：argv 寫死成 `[這個 python, -m, pip, install, -r, <repo>/requirements-camera.txt]`（`camera_install.pip_argv`、`shell=False`），只在 `.venv` 裡、Python 3.11～3.15、不是 exe 時才提供；請求內容一律不看（`test_endpoint_takes_no_parameters`）。進度用 SSE 的 `camera_install` 事件推 |
    | `POST /api/ui/hide` | 收起（原生視窗：縮成右邊一條／藏到系統匣；瀏覽器視窗：縮小） |
    | `POST /api/ui/show` | 展開（點那一條光）。沒有參數 |
-   | `POST /api/ui/panel` | `{"panel": "none"｜"settings"｜"practice"｜"box"}`：網頁開了哪個大畫面（開著時不自動收起；練習場時手勢不執行） |
+   | `POST /api/ui/panel` | `{"panel": "none"｜"settings"｜"practice"｜"box"}`：網頁開了哪個大畫面（開著時不自動收起；練習場、設定開著而且看得到時手勢只顯示、不執行——設定自己的「試試」照舊） |
    | `GET /api/gestures` | 手勢目錄（內建＋自己錄的：名字、怎麼比、分類、誤觸風險、要不要武裝、參數範圍）、綁定、參數、錄製狀態 |
    | `POST /api/gestures/record/start` | `{"kind": "pose"｜"motion", "name", "samples": 3～8, "start": "still"｜"clutch"}`：開始錄自訂手勢。名字 1～24 字、不能跟現有的同名；多的欄位 422；**鏡頭沒開就 409**。錄的期間手勢不觸發任何動作 |
    | `POST /api/gestures/record/discard`、`/cancel`、`/finish` | 沒有參數：丟掉上一次、不錄了、做出定義並存檔（太像別的手勢＝409，`conflicts` 說跟誰） |
@@ -124,11 +125,17 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 
 ## 用手操作工具列（`gesture_toy/gestures/navigator.py`）
 
-- 捏住上下選、放開進入、左右換頁：**它不執行任何東西**，只送 `nav` 事件（SSE）給網頁，網頁照鍵盤那一套移動焦點；
+- 捏住上下選、快速捏一下進入、左右換頁：**它不執行任何東西**，只送 `nav` 事件（SSE）給網頁，網頁照鍵盤那一套移動焦點；
   「進入」跟按 Enter、用滑鼠點一樣，用 id 呼叫 `POST /api/actions/{id}`。沒有新的執行路徑、沒有新的端點。
 - 只在鏡頭開著、啟動器展開、沒有開設定／練習場／手勢盒、手勢沒鎖、沒在錄手勢時才導覽；`--fake-camera` 的合成手不導覽。
-- 手剛伸進畫面就捏的不算「點一下」；捏著時手離開畫面＝取消；捏住不動 3 秒再放開＝取消；用手捏關不了鏡頭（`orbs.js` 的 `navGuard`）。
-- 正在操作的那隻手不觸發手勢（一個動作不會同時是導覽又是手勢）；細節在 [gestures.md](gestures.md)「用手操作工具列」。
+- 只有「快速捏一下」（0.4 秒內放開、手幾乎沒動、這一次捏沒選過也沒換過頁）會進入；其他的放開（選好、換頁、捏住一陣子、捏著拖了）
+  什麼都不做，所以捏住調位置不會誤點。手剛伸進畫面就捏的不算；捏著時手離開畫面＝結束；用手捏關不了鏡頭（`orbs.js` 的 `navGuard`）。
+  手勢盒用同一條規則（`navigator.is_snap`）。
+- 只有停著、故意的捏才導覽（`gestures/navgate.py`：開始捏時手在動、剛滑完一筆的不算；頭 0.15 秒是試用期，事件先扣著）：
+  滑動途中手指靠在一起不會變成一次「選」或「進入」。
+- 球那一排最後一站是內建的「收起」：用手往下拉到底再快速捏一下只會收起啟動器（跟 `Esc` 一樣，`core.hide()`），不執行任何動作。
+- 正在操作的那隻手不觸發手勢（一個動作不會同時是導覽又是手勢）；手勢沒執行時紀錄與 log 寫原因（`runtime.SKIP_WHY`：
+  練習場／設定開著、手勢鎖、這隻手正在操作工具列、冷卻中）。細節在 [gestures.md](gestures.md)「用手操作工具列」。
 
 ## 實驗室：空中滑鼠（`gesture_toy/lab/air_mouse.py`、`gesture_toy/platform/mouse.py`）
 
@@ -136,18 +143,29 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 
 - **預設關**（`[air_mouse] enabled = false`）。打開之後還要再按一下才開始：全域快捷鍵（預設 Ctrl+Alt+M，只有打開了才註冊）、
   或設定「實驗室」那一頁的「開始」（`POST /api/lab/air-mouse`，只收 `{"on": bool}`）。手勢、HTTP 都不能指定游標去哪、點哪。
-- **一定看得到它開著**：開始時把啟動器叫出來，最上面一條紅黃色會閃的橫幅「空中滑鼠開啟中」＋停止鍵；收成右邊一條時那一條變紅黃色。
+- **一定看得到它開著**：開始時把啟動器叫出來，最上面一條橫幅＋停止鍵——在動＝紅黃色會閃的「空中滑鼠開啟中」，
+  暫停＝灰藍色的「暫停中：手回到鏡頭前就繼續」（還開著：停止鍵、Esc 照樣在）；收成右邊一條時那一條變色（在動紅黃、暫停黃灰）。
+- **手離開鏡頭＝暫停，不是停**（擁有者：手放下休息、換位置之後要能接著用）。暫停中不動、不點；不見的那一格**馬上放開按著的鍵**
+  （拖曳到一半＝放開）、取消還沒送出的點擊（`test_losing_the_hand_mid_drag_releases_the_button_immediately`、
+  `test_losing_the_hand_pauses_instead_of_turning_it_off`）。手回來先等 0.4 秒（不動、不點），然後從游標現在的位置接著走、不跳；
+  **回來的時候還捏著的那一次捏不算**，放開再捏才算（`test_a_pinch_held_when_the_hand_comes_back_does_not_count_until_pinched_again`、
+  `test_a_tracking_blip_ends_the_drag_and_the_held_pinch_does_not_resume_it`）。要「很久沒手就關掉」：`idle_off` 分鐘（預設 0＝不關）。
+  舊設定檔的 `lost_stop` 照收、不用（以前的範例設定都寫了 3 秒，照搬就是要改掉的行為）。
 - **停下來的方法很多，而且馬上停**：Esc（開著的時候註冊成全域快捷鍵，停了就放掉，Esc 回到原本的用途）、Ctrl+Alt+M、雙手張開停住
-  （那一下只停空中滑鼠，不會同時把手勢鎖上）、橫幅的「停止」、手勢鎖鎖上、手離開鏡頭 `lost_stop` 秒（預設 3）、設定裡關掉、
-  結束 GestureToy、滑鼠送不出去（例如前景是系統管理員的視窗）。**停的時候一定先放開按著的鍵**；拖曳中手不見了也馬上放開
-  （`test_losing_the_hand_mid_drag_releases_the_button_immediately`）。
-- **不會亂點**（數字寫死在程式裡，不給調）：手剛進畫面 0.4 秒內、指尖或手掌在畫面邊上 4% 以內（正在進來或離開）的捏不點；
-  點擊等 0.1 秒才送出，這段時間手不見了就取消；兩次點擊至少隔 0.35 秒（拖曳的按下也算一次）
-  （`test_no_click_right_after_the_hand_enters_the_frame`、`test_no_click_at_the_edge_of_the_frame`、
-  `test_click_is_cancelled_when_the_hand_leaves_right_after`、`test_clicks_are_rate_limited`）。
-- 控制游標的那隻手不觸發任何手勢；空中滑鼠開著時不導覽工具列；錄自訂手勢時自動停。
+  （那一下只停空中滑鼠，不會同時把手勢鎖上）、橫幅的「停止」、手勢鎖鎖上、設定裡關掉、錄自訂手勢、鏡頭關了或壞了、
+  結束 GestureToy、滑鼠送不出去（例如前景是系統管理員的視窗）、`idle_off`。**停的時候一定先放開按著的鍵**
+  （`test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button`：每一種都測）。
+- **不會亂點**（數字寫死在程式裡，不給調）：手剛進畫面或剛回來 0.4 秒內、指尖或手掌在畫面邊上 4% 以內（正在進來或離開，
+  橫幅同時提示「快出畫面了」）的捏不點；點擊等 0.1 秒才送出，這段時間手不見了就取消；**一組**點擊之間至少隔 0.35 秒（拖曳的按下也算一次）。
+  一組＝一下，或連按兩下：第二下在系統的連按兩下時間內（`GetDoubleClickTime`）、送在第一下的同一個點，第三下一定是新的一組
+  （`test_a_quick_double_pinch_is_a_double_click_at_the_same_point`、`test_a_third_rapid_pinch_starts_a_new_group_that_waits_for_the_gap`）。
+  3 秒內最多按下 6 次，第 7 次不送、自動暫停一下（`test_clicking_too_fast_pauses_for_a_moment`）。
+  其他：`test_no_click_right_after_the_hand_enters_the_frame`、`test_no_click_at_the_edge_of_the_frame_and_it_warns_first`、
+  `test_click_is_cancelled_when_the_hand_leaves_right_after`、`test_clicks_are_rate_limited`。
+- 控制游標的那隻手不觸發任何手勢；空中滑鼠開著（含暫停）時不導覽工具列；錄自訂手勢時自動停。
 - **平台層才動游標**：`platform/mouse.py`。Windows：`SendInput` 的 `MOUSEINPUT`（絕對座標、`MOUSEEVENTF_VIRTUALDESK`、
-  per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
+  per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；手回來時用 `GetCursorPos` **讀**游標在哪（只讀，從那裡接著走）；
+  其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
 - 影像的規矩照舊：空中滑鼠只用 21 個點裡的指尖、指根、手掌中心；設定頁的預覽一樣只畫點。
 
 ## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）

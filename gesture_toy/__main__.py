@@ -5,6 +5,7 @@
     python -m gesture_toy --camera on     # 這次開鏡頭（不改設定檔）
     python -m gesture_toy --dry-run       # 什麼都不真的做（Linux 上一律是這樣）
     python -m gesture_toy --fake-camera   # 合成的手（示範用，隱含 --dry-run）
+    python -m gesture_toy --perf 20       # 開鏡頭 20 秒、印效能報告（dry-run；跟設定「效能」頁同一份）
     GestureToy.exe --selftest out.txt     # 打包好的 exe 自己檢查一遍（CI 跑它；exe 沒有主控台，結果寫進檔案）
     GestureToy.exe --stop                 # 請同一個資料夾在跑的那一份結束（安裝程式升級、解除安裝前用；instance.py）
 """
@@ -82,6 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--fake-camera", action="store_true", help="用合成的手示範手勢（隱含 --dry-run）")
     p.add_argument("--no-browser", action="store_true", help="啟動時不開視窗")
     p.add_argument("--check", action="store_true", help="只檢查設定檔就結束")
+    p.add_argument("--perf", type=float, metavar="SECONDS",
+                   help="開鏡頭這麼多秒、印效能報告就結束（dry-run：動作不會真的執行；GestureToy 開著的話先結束它）")
     p.add_argument("--doctor", action="store_true",
                    help="檢查環境（Python、套件、設定檔、瀏覽器、port）就結束；start.bat 每次都先跑它")
     p.add_argument("--fix", action="store_true",
@@ -174,6 +177,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.camera:
         cfg = replace(cfg, camera=replace(cfg.camera, enabled=args.camera == "on"))
 
+    if args.perf is not None:
+        return _perf(args, cfg, home)
+
     from .platform import get_platform
     from .runtime import Runtime
     from .server import create_app
@@ -230,6 +236,26 @@ def main(argv: list[str] | None = None) -> int:
         return _serve(args, cfg, rt, server, platform, dry)
     finally:
         leave()
+
+
+def _perf(args, cfg, home: Path) -> int:
+    """``--perf N``：開鏡頭 N 秒、印效能報告（gesture_toy/perf.py）。一律 dry-run、不起 server、不開視窗。"""
+    from . import perf
+    from .gestures.camera import camera_support
+    from .platform import get_platform
+    from .runtime import Runtime
+
+    if not args.fake_camera:
+        ok, why = camera_support()
+        if not ok:
+            _say(why)
+            return 2
+    rt = Runtime(cfg, get_platform(dry_run=True), token=secrets.token_urlsafe(8), port=0, home=home,
+                 fake_camera=args.fake_camera)
+    try:
+        return perf.measure(rt, max(1.0, args.perf), _say)
+    finally:
+        rt.shutdown()
 
 
 def _serve(args, cfg, rt, server, platform, dry: bool) -> int:

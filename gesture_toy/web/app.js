@@ -6,6 +6,12 @@
 // 由設定檔 [app] layout 決定。這支只管：token、API、事件、鏡頭狀態、動態紀錄、toast、輸出抽屜、
 // 顯示／收起、鍵盤的共用鍵，然後把畫面的事交給 layout。
 'use strict';
+// 畫面上顯示的數字：最多兩位小數、去掉尾巴的 0（0.9774999999999999 → 0.98）。只管顯示，不改存的值。
+window.GTNum = function (v) {
+  if (v === undefined || v === null || v === '') return '';
+  const n = Number(v);
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : String(v);
+};
 (function () {
   const $ = (sel, el) => (el || document).querySelector(sel);
   const ICON = (name, cls) => window.GTIcons.svg(name, cls) || '';
@@ -216,11 +222,11 @@
     else if (vs === 'watching') sub = S.points ? (poseNow() ? '看到：' + poseNow() : '張開手掌停住') : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
-    else if (vs === 'locked') sub = '雙手張開停住 1 秒解開';
+    else if (vs === 'locked') sub = '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
     else if (vs === 'starting') sub = S.camera.message || '';
     else if (vs === 'error') sub = S.camera.message || '看訊息';
     if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
-    const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
+    const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
     const dt = (performance.now() - S.detAt) / 1000;
     let p = 0;
     if (vs === 'arming') p = Math.min(1, (S.det.progress || 0) + dt / g.arm_hold);
@@ -384,7 +390,9 @@
 
   // ---------------------------------------------------------------- toast／抽屜
   // 字一定完整顯示（會換行，不截斷）：指令、路徑被切掉就沒用了。字越多停越久，點一下就收掉。
-  function toast(kind, text) {
+  // opts.ms＝停多久；opts.closable＝有 ✕、點擊穿過提示本身（只有 ✕ 吃點擊，不擋底下的按鈕）
+  function toast(kind, text, opts) {
+    const o = opts || {};
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
     el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
@@ -395,9 +403,20 @@
     $('#toasts').append(el);
     while ($('#toasts').children.length > 3) $('#toasts').firstElementChild.remove();
     const leave = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 400); };
-    el.addEventListener('click', leave);
+    if (o.closable) {
+      el.classList.add('is-pass');
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'toast-x';
+      x.setAttribute('aria-label', '關掉這個提示');
+      x.textContent = '✕';
+      x.addEventListener('click', leave);
+      el.append(x);
+    } else {
+      el.addEventListener('click', leave);
+    }
     const base = kind === 'err' ? 4200 : 2200;
-    setTimeout(leave, Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
+    setTimeout(leave, o.ms || Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
   }
 
   // ---------------------------------------------------------------- 對話框
@@ -590,7 +609,7 @@
       m.setIcon('check', 'ok');
       install.bar.className = 'bar is-full';
       install.log.hidden = true;
-      m.body.append(para('張開手掌、對著鏡頭停住 0.5 秒試試看：狀態球的圈會跑滿、變綠。', 'modal-note'));
+      m.body.append(para('張開手掌、對著鏡頭停住 ' + window.GTNum(((S.config || {}).gestures || {}).arm_hold || 0.5) + ' 秒試試看：狀態球的圈會跑滿、變綠。', 'modal-note'));
       m.setActions([{ label: '好', primary: true }]);
     } else if (ev.phase === 'failed') {
       const order = INSTALL_STEPS.map((x) => x[0]);
@@ -647,6 +666,26 @@
     api('/api/gestures/' + gesture + '/simulate', {}).catch((e) => toast('err', e.message));
   }
 
+  // ---------------------------------------------------------------- 開著哪個大畫面（告訴 server）
+  // 設定、練習場、手勢盒開著（而且看得到）時 server 不讓手勢執行、外殼不自動收起。兩個畫面只透過這裡講：
+  // 一個接一個送（不會「關設定」「開練習場」兩個請求順序顛倒），送的是送出那一刻真的開著的那個；
+  // 重新連上時 server 記的跟這裡不一樣（頁面重新載入過）就更正，不然手勢會一直以為練習場開著。
+  let panelSent = null;
+  let panelChain = Promise.resolve();
+  function currentPanel() {
+    if (settings && settings.isOpen()) return 'settings';
+    if (practice && practice.isOpen()) return practice.mode ? practice.mode() : 'practice';
+    return 'none';
+  }
+  function syncPanel(force) {
+    panelChain = panelChain.then(() => {
+      const p = currentPanel();
+      if (!force && p === panelSent) return null;
+      return api('/api/ui/panel', { panel: p }).then(() => { panelSent = p; }, () => { panelSent = null; });
+    });
+    return panelChain;
+  }
+
   // ---------------------------------------------------------------- 顯示／收起
   // 視窗被縮小（或被別的視窗蓋住）時瀏覽器不畫畫面：等看得到了才播「升起來」，不然動畫在看不到的時候就播完了
   let pendingShow = null;
@@ -664,6 +703,14 @@
       pendingShow = null;
       layout.hide();
     }
+  }
+  // 收成一條的時候手勢觸發了：那一條馬上亮一下（看得到「認到了」，不用等視窗展開或動作做完）
+  function flashStrip() {
+    if (!document.body.classList.contains('is-strip')) return;
+    const st = $('#edge-strip');
+    st.classList.remove('is-fired');
+    void st.offsetWidth;
+    st.classList.add('is-fired');
   }
   // 原生視窗收成右邊的一條光（[app] dock = "edge"）：整頁只剩那一條，點它就展開
   function setStrip(on) {
@@ -692,12 +739,24 @@
     if (practice) practice.onEvent(ev);
     if (ev.practice) return; // 練習場：只是練習，不進紀錄
     if (ev.hand && !replaying()) meta.text = (ev.hand === 'left' ? '左手' : '右手') + meta.text;
-    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（手勢鎖著，沒有執行）'); return; }
+    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（手勢鎖著，沒有執行）'); flashStrip(ev.why); return; }
+    // 觸發了、綁的動作沒執行（設定開著、這隻手正在操作工具列）：紀錄寫原因（server 的 log 也有一行）
+    if (ev.suppressed && ev.action && !replaying()) {
+      pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || ev.action), '沒有執行：' + (ev.why || ev.suppressed));
+      flashStrip(ev.why);
+      // 設定畫面蓋住了紀錄：用一行提示說（幾秒一次就好）
+      if (ev.suppressed === 'settings' && performance.now() > (S.heldToastUntil || 0)) {
+        S.heldToastUntil = performance.now() + 4000;
+        toast('info', meta.text + '：' + (ev.why || '設定開著：手勢只顯示、不執行'));
+      }
+      return;
+    }
     if (replaying()) {
       if (!S.feed.length) pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'));
       return;
     }
     S.flashUntil = performance.now() + 1200;
+    flashStrip();
     const src = ev.source === 'simulate' ? '（模擬）' : ev.blur ? '（模糊補判）' : '';
     pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'), src,
       { pendingAction: ev.action || null });
@@ -705,8 +764,20 @@
     renderStatus();
   }
 
+  // 收成一條時看不到紀錄：手勢看到了、卻沒執行（手勢鎖著、這隻手正在操作工具列…），那一條閃黃光，滑鼠停上去看得到原因
+  function flashStrip(why) {
+    const s = $('#edge-strip');
+    if (!s || !document.body.classList.contains('is-strip')) return;
+    s.title = why ? 'GestureToy · ' + why : 'GestureToy';
+    s.classList.remove('is-refused');
+    void s.offsetWidth;
+    s.classList.add('is-refused');
+    setTimeout(() => s.classList.remove('is-refused'), 1300);
+  }
+
   function onAction(ev) {
-    if (ev.action_type === 'menu' || ev.action_type === 'ui') return; // 選單／顯示收起本身就看得到
+    // 選單／顯示收起本身就看得到；沒做成的（例如上一次還在執行）照樣要說
+    if ((ev.action_type === 'menu' || ev.action_type === 'ui') && ev.ok) return;
     const ok = !!ev.ok;
     if (replaying()) {
       if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');
@@ -746,11 +817,12 @@
     setCamera(st.camera);
     if (st.shell && st.shell.mode === 'strip') setStrip(true);
     S.locked = !!st.locked;
+    if (st.panel && st.panel !== currentPanel()) { panelSent = st.panel; syncPanel(); }
     if (nav) nav.applyState(st);
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
-      setTimeout(() => toast('info', st.notice), 900);
+      setTimeout(() => toast('info', st.notice, { closable: true, ms: 8000 }), 900);
     }
   }
 
@@ -785,7 +857,16 @@
         break;
       case 'camera_install': onCameraInstall(ev); break;
       case 'ui':
-        if (ev.op === 'show') { setStrip(false); setVisible(true, { menu: ev.menu }); }
+        if (ev.op === 'show') {
+          const was = S.visible;
+          setStrip(false);
+          setVisible(true, { menu: ev.menu });
+          // 已經開著又叫一次（例如上滑）：畫面本來不會變，球閃一下、紀錄說一聲，才知道有收到
+          if (ev.already && was && !ev.menu && !replaying()) {
+            if (layout && layout.nudge) layout.nudge();
+            pushFeed('info', 'spark', '選單已經開著', ev.source === 'gesture' ? '手勢' : '');
+          }
+        }
         else if (ev.op === 'hide') setVisible(false);
         else if (ev.op === 'strip') setStrip(true);
         else if (ev.op === 'settings') openSettings();
@@ -821,7 +902,13 @@
   function connect() {
     const es = new EventSource('/api/events?token=' + encodeURIComponent(token));
     es.onopen = () => setConn(true);
-    es.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+    es.onmessage = (m) => {
+      try {
+        const ev = JSON.parse(m.data);
+        if (window.GTPerf) window.GTPerf.event(ev); // 效能頁：事件延遲、叫出來到畫好（perf.js）
+        handle(ev);
+      } catch (e) { console.error(e); }
+    };
     es.onerror = () => {
       setConn(false);
       if (es.readyState === EventSource.CLOSED) {
@@ -902,10 +989,11 @@
   function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
 
   const core = {
+    num: window.GTNum,
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
-    openSettings, settingsSaved, iconImg, token, openPanel,
+    openSettings, settingsSaved, iconImg, token, openPanel, syncPanel,
     TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion,
     layout: () => layout,
   };

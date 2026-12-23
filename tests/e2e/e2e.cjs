@@ -37,6 +37,8 @@ function cleanup() {
   temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
 }
 process.on('exit', cleanup);
+// timeout／Ctrl+C 結束時也要把起來的 GestureToy 收掉（不然它佔著 port，下一次跑會起不來）
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
 
 // ---------------------------------------------------------------- 結果
 const failures = [];
@@ -83,8 +85,19 @@ function freshHome() {
   return { home, local };
 }
 
-function startApp(port, extra) {
+// 一個現在沒人用的 port（同一台機器上可能同時跑好幾份測試：寫死的 port 會撞在一起）
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = require('net').createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+  });
+}
+
+async function startApp(extra) {
   const { home, local } = freshHome();
+  const port = await freePort();
   return new Promise((resolve, reject) => {
     const child = spawn(PY, ['-m', 'gesture_toy', '--dry-run', '--no-browser', '--port', String(port), ...extra], {
       cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: 'utf-8', GESTURE_TOY_HOME: home, LOCALAPPDATA: local,
@@ -161,6 +174,8 @@ const onTop = (page, sel) => page.evaluate((sel) => {
   const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 20));
   return !!hit && (hit === n || n.contains(hit));
 }, sel);
+// 「最近」裡的項目（不含「剛剛」「5 秒前」這種會自己變的時間）
+const feedTexts = (page) => page.evaluate(() => [...document.querySelectorAll('#o-feed .o-feed-text')].map((t) => t.textContent).join(' | '));
 const clearToasts = (page) => page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
 const settled = (page, ms) => page.waitForTimeout(ms || 250);
 
@@ -197,7 +212,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ A. 預設的啟動狀態（不帶任何鏡頭參數）
   if (want('launch')) {
-    app = await startApp(8871, []);
+    app = await startApp([]);
     page = await open(browser, app.url, SIDEBAR);
     await step('default launch: expanded, status stack open, camera state honest', async () => {
       await page.waitForSelector('.o-slot');
@@ -207,7 +222,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(st.config.start_view === 'status', 'start_view is status');
       // 這台沒有手部模型（GESTURE_TOY_MODEL_CACHE 指到空資料夾）：預設開鏡頭，但不能在啟動時偷偷下載，所以是關的
       ok(st.camera.state === 'off', 'camera stays off when the model is not local (got ' + st.camera.state + ')');
-      ok((await page.$$('.o-slot')).length === st.config.launcher.length, 'one orb per launcher item');
+      ok((await page.$$('.o-slot:not(.o-slot-hide)')).length === st.config.launcher.length, 'one orb per launcher item');
+      ok(await page.evaluate(() => { const last = document.querySelector('#o-orbs').lastElementChild; return !!last && last.classList.contains('o-slot-hide') && !!last.querySelector('#o-hide-orb'); }),
+        'the built-in 收起 orb is the last one in the column');
       ok(/鏡頭/.test(await page.textContent('#o-cam')), 'status stack shows the camera row');
     });
     await page.context().close();
@@ -216,7 +233,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ B. 鏡頭關著：球、鍵盤、設定的每一條路
   if (want('ui')) {
-    app = await startApp(8872, ['--camera', 'off']);
+    app = await startApp(['--camera', 'off']);
     page = await open(browser, app.url, SIDEBAR);
     await page.waitForSelector('.o-slot');
     await settled(page, 600);
@@ -240,10 +257,19 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/dry-run|git/i.test(await page.textContent('#drawer-output')), 'drawer shows the (dry-run) output');
       await page.keyboard.press('Escape');
       ok(!(await page.$('#drawer.open')), 'Esc closes the drawer');
+      // 一下收起子選單、再一下收起那一疊；每一下都等畫面真的變了再按下一下（不靠固定的等待：機器忙的時候動畫會慢），
+      // 失敗時說得出是哪一下沒反應、那時候畫面是什麼樣子
+      const state = () => page.evaluate(() => JSON.stringify({ drawer: !!document.querySelector('#drawer.open'),
+        stack: document.querySelector('#orbs-root').classList.contains('has-stack'),
+        sub: !!document.querySelector('.o-row[data-id="repo-status"]'), focus: (document.activeElement || {}).id || '' }));
       await page.keyboard.press('Escape');
+      const folded = await page.waitForFunction(() => !document.querySelector('.o-row[data-id="repo-status"]'),
+        null, { timeout: 5000 }).then(() => true, () => false);
+      ok(folded, 'Esc folds the submenu (' + await state() + ')');
       await page.keyboard.press('Escape');
-      await settled(page, 400);
-      ok((await page.$$('.o-row')).length === 0 || !(await page.isVisible('.o-row')), 'Esc closes the stack');
+      const closed = await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'),
+        null, { timeout: 5000 }).then(() => true, () => false);
+      ok(closed, 'Esc closes the stack (' + await state() + ')');
     });
 
     await step('orbs: mouse opens a menu, a row runs, the veil closes it', async () => {
@@ -252,9 +278,11 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForSelector('.o-row[data-id="next-track"]');
       await page.click('.o-row[data-id="next-track"]');
       await waitToast(page, /下一首/);
-      await page.click('#o-veil', { position: { x: 10, y: 10 }, force: true });
-      await settled(page, 400);
-      ok(!(await page.isVisible('.o-row[data-id="next-track"]')), 'veil click closes the stack');
+      // 點那一疊旁邊的空白（上面那一條是提示，會蓋住遮罩的左上角）
+      await page.click('#o-veil', { position: { x: 20, y: 600 }, force: true });
+      const closed = await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'),
+        null, { timeout: 5000 }).then(() => true, () => false);
+      ok(closed, 'veil click closes the stack');
       const feed = await page.textContent('#o-feed');
       ok(/下一首/.test(feed), 'the action shows up in 最近');
     });
@@ -656,6 +684,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await api(page, '/api/actions/ui.practice', {});
       await page.waitForSelector('#practice:not([hidden])');
       ok(await page.isVisible('#practice >> text=鏡頭關著'), 'practice says the camera is off');
+      const armWindow = (await api(page, '/api/state')).config.gestures.arm_window;
+      ok(new RegExp('解鎖之後 ' + armWindow + ' 秒內').test(await page.textContent('.pr-card .pr-how')),
+        'the unlock step states the configured window (' + armWindow + ' s)');
       // 一步一步：解鎖模擬 3 次 → 到上滑
       for (let i = 0; i < 3; i++) { await page.click('.pr-acts >> text=模擬一次'); await settled(page, 150); }
       ok(/上滑/.test(await page.textContent('.pr-card-head b')), 'three simulated unlocks move on to swipe up');
@@ -725,12 +756,23 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(true, 'expanded');
     });
 
-    await step('pinch navigation (nav events): move, page in, activate, end', async () => {
+    await step('pinch navigation (nav events): move, page in, release does nothing, snap activates', async () => {
       await clearToasts(page);
+      // 滑鼠停在「媒體」那一疊最後一列（靜音）會出現的地方、不再動：捏著選的那一格不能被游標底下那一格搶走
+      await page.click('.o-slot >> nth=1');
+      await page.waitForSelector('.o-row[data-id="mute"]');
+      await settled(page, 500);
+      const muteBox = await (await page.$('.o-row[data-id="mute"]')).boundingBox();
       await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+      await page.mouse.move(muteBox.x + muteBox.width / 2, muteBox.y + muteBox.height / 2);
+      await settled(page, 300);
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowUp');  // 從狀態球開始（第 0 個）
       await settled(page, 300);
       await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
       await page.waitForSelector('#nav-hint:not([hidden])');
+      ok(/快速捏一下進入/.test(await page.textContent('.nav-hint-how')), 'the hint says a quick pinch enters');
       // 狀態球是第 0 個；往下 2 格＝第 2 顆球（媒體）
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
@@ -740,8 +782,20 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/選項 1／/.test(await page.textContent('#nav-hint')), 'page in opens the stack and focuses the first row');
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
       const label = await page.textContent('.nav-hint-label');
-      await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'release' });
-      await waitToast(page, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      // 選好之後放開：server 只送 end（放開本身什麼都不做），焦點留在那一列、什麼都沒執行
+      const feedBefore = await page.textContent('#o-feed');
+      await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'move' });
+      await settled(page, 300);
+      ok((await page.textContent('.o-row.is-sel b')) === label && (await page.textContent('#o-feed')) === feedBefore && !(await toastText(page)),
+        'releasing after a move keeps the highlight and runs nothing');
+      // 再快速捏一下：進入
+      await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+      await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
+      const ran = await page.waitForFunction((l) => [...document.querySelectorAll('.toast, #o-feed li')].some((t) => t.textContent.includes(l)),
+        label, { timeout: 10000 }).then(() => true, () => false);
+      ok(ran, 'activate runs the focused row (' + label + '); page: ' + (ran ? '' : await page.evaluate(() => JSON.stringify({
+        body: document.body.className, toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent),
+        feed: (document.querySelector('#o-feed') || {}).textContent, sel: (document.querySelector('.o-row.is-sel') || {}).textContent }))));
       await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
       await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
       await settled(page, 1100);
@@ -749,19 +803,100 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       // 設定、練習場開著（蓋住工具列）：晚到的 nav 事件不做任何事——不移焦點、不執行看不到的東西
       for (const sheet of ['settings', 'practice']) {
         await clearToasts(page);
-        const feedBefore = await page.textContent('#o-feed');
+        await settled(page, 600);  // 上一步的動作（toast、紀錄）都到了再開始比
+        await clearToasts(page);
+        const feedBefore = await feedTexts(page);
         if (sheet === 'settings') await openSettings(page); else await api(page, '/api/actions/ui.practice', {});
         await settled(page, 300);
         const before = await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)));
         await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
         await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
-        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'tap' });
+        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
         await settled(page, 500);
         ok(await page.isVisible(sheet === 'settings' ? '#settings' : '#practice'), sheet + ' stays open');
         ok((await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)))) === before,
           'focus unchanged under ' + sheet);
-        ok((await page.textContent('#o-feed')) === feedBefore && !(await toastText(page)), 'nothing ran under ' + sheet);
+        const feedAfter = await feedTexts(page);
+        const toastsAfter = await toastText(page);
+        ok(feedAfter === feedBefore && !toastsAfter, 'nothing ran under ' + sheet + (feedAfter === feedBefore ? '' : ' (feed: ' + feedAfter + ')')
+          + (toastsAfter ? ' (toast: ' + toastsAfter + ')' : ''));
         await page.keyboard.press('Escape');
+        await settled(page, 400);
+      }
+    });
+
+    await step('pinch navigation: a long list scrolls with the highlight; the last stop below the orbs hides', async () => {
+      await clearToasts(page);
+      // 矮的視窗＋很長的選單（「媒體」暫時放 16 項）：用手往下選，選到的那一列一定整個看得到，捲軸跟著走
+      await page.setViewportSize({ width: 440, height: 560 });
+      const st0 = await api(page, '/api/state');
+      const acts = st0.config.actions;
+      const media = acts.media.items.slice();
+      const extra = Object.keys(acts).filter((id) => !['menu', 'ui'].includes(acts[id].type) && !media.includes(id));
+      const long = media.concat(extra).slice(0, 16);
+      ok(long.length >= 12, 'enough items for a long list (' + long.length + ')');
+      const put = (items) => settingsOf(page).then((snap) => api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'set_items', id: 'media', items }] }));
+      try {
+        await put(long);
+        // 網頁拿到新設定了（球的名字帶項目數）；有開著的一疊才按 Esc（沒有的話 Esc 是收起）
+        await page.waitForFunction((n) => /（(\d+) 項）/.test((document.querySelector('.o-slot[data-id="media"] .o-orb') || {}).ariaLabel || '')
+          && document.querySelector('.o-slot[data-id="media"] .o-orb').ariaLabel.includes('（' + n + ' 項）'), long.length, { timeout: 5000 });
+        if (await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack'))) await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+        await page.keyboard.press('Home');  // 第 1 顆球
+        const at = st0.config.launcher.indexOf('media');
+        await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+        if (at > 0) await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: at });
+        await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'in' });
+        await page.waitForFunction((n) => document.querySelectorAll('#o-rows .o-row').length === n, long.length, { timeout: 5000 });
+        // 焦點那一列整個在 #o-rows 看得到的範圍裡（也在視窗裡）
+        const selInView = () => page.waitForFunction(() => {
+          const row = document.querySelector('#o-rows .o-row.is-sel');
+          const box = document.querySelector('#o-rows');
+          if (!row || !box) return false;
+          const a = row.getBoundingClientRect();
+          const b = box.getBoundingClientRect();
+          return a.top >= Math.max(b.top, 0) - 1 && a.bottom <= Math.min(b.bottom, window.innerHeight) + 1;
+        }, null, { timeout: 4000 }).then(() => true, () => false);
+        const last = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll('#o-rows .o-row')];
+          const r = rows[rows.length - 1].getBoundingClientRect();
+          return { below: r.top > Math.min(document.querySelector('#o-rows').getBoundingClientRect().bottom, window.innerHeight) };
+        });
+        ok(last.below, 'the last row starts below the fold');
+        for (let i = 1; i < long.length; i++) {
+          await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+          if (i === 7) ok(await selInView(), 'row 8 is fully visible while moving down');
+        }
+        ok(await selInView(), 'the last row is fully visible after moving down past the fold');
+        const more = await page.waitForFunction(() => { const b = document.querySelector('#o-rows'); return b.scrollTop > 0 && /up/.test(b.dataset.more || ''); },
+          null, { timeout: 3000 }).then(() => true, () => false);
+        ok(more, 'the list scrolled and shows there is more above (' + await page.evaluate(() => JSON.stringify({
+          top: document.querySelector('#o-rows').scrollTop, more: document.querySelector('#o-rows').dataset.more })) + ')');
+        ok(/選項 16／16/.test(await page.textContent('#nav-hint')), 'the hint counts the last row');
+        // 一下跳回第一列（食指模式指到最上面）：也要捲回去
+        await inject(page, { type: 'nav', op: 'point', hand: 'right', y: 0 });
+        ok(await selInView(), 'jumping back to the first row scrolls up again');
+        ok(await page.evaluate(() => document.querySelector('#o-rows').scrollTop) === 0, 'back at the top');
+        // 退出那一疊，往下拉到底：最後一站是「收起」，快速捏一下就收起來
+        await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
+        await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+        await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 20 });
+        ok(/最下面/.test(await page.textContent('#nav-hint')) && /收起/.test(await page.textContent('.nav-hint-label')),
+          'the last stop is 收起 (' + await page.textContent('#nav-hint') + ')');
+        ok(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'o-hide-orb', 'focus is on the 收起 orb');
+        // 網頁收起來之後自己會請 server 縮小視窗（POST /api/ui/hide）：等它回來，下面叫回來的那一下才不會跟它賽跑
+        const hideCall = page.waitForResponse((r) => r.url().includes('/api/ui/hide'), { timeout: 5000 }).then(() => true, () => false);
+        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
+        const hidden = await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 }).then(() => true, () => false);
+        ok(hidden && await hideCall, 'a snap on the last stop hides the launcher (and asks the server to hide the window)');
+        await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
+      } finally {
+        await api(page, '/api/ui/show', {});
+        ok(await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 }).then(() => true, () => false),
+          'shown again');
+        await put(media);
+        await page.setViewportSize(SIDEBAR);
         await settled(page, 400);
       }
     });
@@ -776,6 +911,13 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok((await settingsOf(page)).sections.navigation.acceleration === 'high', 'acceleration saved');
       await page.click('.set-seg-btn >> text=一點');
       await settled(page, 400);
+      // 快速捏一下的兩個數字：設定畫面寫得進設定檔（同一個驗證器）
+      await page.fill('label:has-text("幾秒內放開才算") + input', '0.45');
+      await page.fill('label:has-text("手最多動幾個手掌") + input', '0.3');
+      await page.click('.btn-primary >> text=儲存');
+      await settled(page, 500);
+      const navSec = (await settingsOf(page)).sections.navigation;
+      ok(navSec.tap_max === 0.45 && navSec.tap_move === 0.3, 'snap thresholds saved (' + JSON.stringify(navSec) + ')');
       await page.click('#set-back');
       await link(page, '實驗室：空中滑鼠');
       await page.waitForSelector('#lab-preview');
@@ -799,6 +941,29 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.click('text=打開空中滑鼠（實驗室）');
       await settled(page, 500);
       await page.click('#set-close');
+    });
+
+    await step('air-mouse banner: paused, moving, hints, stop (injected events)', async () => {
+      const text = () => page.textContent('#air-banner');
+      await inject(page, { type: 'air_mouse', op: 'start', active: true, source: 'e2e',
+        state: { active: true, paused: true, status: 'paused', hint: '', hotkey: 'ctrl + alt + m', dry_run: true } });
+      await page.waitForSelector('#air-banner.is-paused');
+      ok(/暫停中：手回到鏡頭前就繼續/.test(await text()), 'paused banner says how to continue');
+      await inject(page, { type: 'air_mouse', op: 'resume', active: true, paused: false, hint: '' });
+      ok(!(await page.$('#air-banner.is-paused')) && /空中滑鼠開啟中/.test(await text()), 'moving banner');
+      await inject(page, { type: 'air_mouse', op: 'hint', hint: 'region', active: true, paused: false });
+      ok(/到邊了：放下手再回來可以接著移/.test(await text()), 'region-edge hint');
+      await inject(page, { type: 'air_mouse', op: 'hint', hint: 'frame', active: true, paused: false });
+      ok(/快出畫面了/.test(await text()), 'frame-edge hint');
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'burst', active: true, paused: true, hint: 'burst' });
+      ok(/點太快了，先暫停一下/.test(await text()), 'clicking too fast pauses for a moment');
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'lost', active: true, paused: true, hint: '' });
+      ok(await page.isVisible('#air-banner.is-paused') && /Esc/.test(await text()), 'losing the hand pauses (still on, stop keys listed)');
+      await inject(page, { type: 'air_mouse', op: 'stop', active: false, reason: 'idle',
+        state: { active: false, paused: false, status: 'off', hint: '' } });
+      await page.waitForSelector('#air-banner', { state: 'hidden' });
+      ok(/很久沒看到手/.test(await toastText(page)), 'idle stop says why');
+      await clearToasts(page);
     });
 
     await step('camera install dialog (simulated: no camera packages)', async () => {
@@ -844,7 +1009,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ C. 模擬鏡頭：練習場、手勢盒、小地圖、錄自訂手勢（含太像）
   if (want('camera')) {
-    app = await startApp(8873, ['--fake-camera']);
+    app = await startApp(['--fake-camera']);
     page = await open(browser, app.url, SIDEBAR);
     await page.waitForSelector('.o-slot');
     await settled(page, 800);
@@ -869,6 +1034,25 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(true, 'cursor follows the synthetic hand and pinches');
       await page.keyboard.press('Escape');
       await settled(page, 300);
+    });
+
+    await step('settings: 效能 shows the synthetic camera, resets and copies a plain-text report', async () => {
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '效能');
+      await page.waitForFunction(() => /效能報告/.test((document.querySelector('.perf-text') || {}).textContent || ''),
+        null, { timeout: 10000 });
+      const text = await page.textContent('.perf-text');
+      ok(/處理 \d+(\.\d)? fps/.test(text) && /武裝：開始/.test(text) && /網頁：事件延遲/.test(text), 'report has camera, gesture and page lines');
+      ok(!/[A-Za-z]:\\|\/home\/|\/Users\//.test(text), 'report has no paths');
+      ok((await page.$$('.perf-tile')).length === 6, 'six tiles');
+      await page.click('.perf-actions >> text=重新量');
+      await settled(page, 300);
+      ok((await api(page, '/api/perf')).perf.frames.processed < 30, 'reset starts counting again');
+      await page.click('.perf-actions >> text=複製效能報告');
+      await waitToast(page, /複製/);
+      ok(true, 'copy says what happened');
+      await page.click('#set-close');
     });
 
     await step('custom recorder: record a pose, finish, refused as too similar to a built-in', async () => {
