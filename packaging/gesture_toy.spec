@@ -18,8 +18,12 @@
 - pywebview、pystray：**有裝才帶**（懸浮視窗與系統匣是選配；沒裝照樣建得起來）。
 
 - THIRD-PARTY-LICENSES.txt（被打包進去的每個套件與 Python 本身的授權全文，packaging/notices.py）與本專案的 LICENSE.txt。
+  安裝程式（packaging/gesture_toy.iss）另外把這兩個檔放在安裝資料夾的最上層，打開資料夾就看得到。
 
-不帶：測試、tkinter、UPX 壓縮（UPX 壓過的 exe 比較容易被防毒誤判）。
+不帶：測試、tkinter、sounddevice（MediaPipe 的錄音，import 失敗它自己會接住）、UPX 壓縮（UPX 壓過的 exe 比較容易被防毒誤判）。
+瘦身：PyInstaller 收進來、但 GestureToy 永遠不會載入的檔（OpenCV 的 FFmpeg 外掛、MediaPipe 的 GPU 著色器編譯器、
+Windows 10 內建的 UCRT、時區資料庫、matplotlib 的範例與多餘字型……）在 COLLECT 之前拿掉，每一條規則與理由在
+packaging/prune.py；拿掉了什麼寫在 build/pruned.txt。v0.2.0 的 356 MB／1018 個檔，照這些規則是 277 MB／185 個檔。
 """
 
 import importlib.util
@@ -100,15 +104,24 @@ a = Analysis(  # noqa: F821
     hookspath=[],
     hooksconfig={"matplotlib": {"backends": ["Agg"]}},
     runtime_hooks=[],
-    excludes=["tkinter", "_tkinter", "pytest", "_pytest", "IPython", "PyQt5", "PyQt6", "PySide2", "PySide6"],
+    excludes=["tkinter", "_tkinter", "pytest", "_pytest", "IPython", "PyQt5", "PyQt6", "PySide2", "PySide6",
+              "sounddevice"],
     noarchive=False,
     optimize=0,
 )
 pyz = PYZ(a.pure)  # noqa: F821
 
-# ---------------------------------------------------------------- 授權：打包＝散布別人的套件，授權全文要一起帶（packaging/notices.py）
+# ---------------------------------------------------------------- 瘦身：拿掉永遠不會載入的檔（packaging/prune.py：規則＋理由）
 sys.path.insert(0, str(ROOT / "packaging"))
 import notices  # noqa: E402
+import prune  # noqa: E402
+
+a.binaries, _pruned_bin = prune.split(a.binaries)
+a.datas, _pruned_dat = prune.split(a.datas)
+print("[gesture_toy.spec] " + prune.report(_pruned_bin + _pruned_dat, ROOT / "build" / "pruned.txt")
+      + " - see build/pruned.txt")
+
+# ---------------------------------------------------------------- 授權：打包＝散布別人的套件，授權全文要一起帶（packaging/notices.py）
 
 notice_file = ROOT / "build" / "THIRD-PARTY-LICENSES.txt"
 listed = notices.write(notice_file, [t[0] for t in a.pure + a.binaries + a.datas],

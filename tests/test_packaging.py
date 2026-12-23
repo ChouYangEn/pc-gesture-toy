@@ -388,6 +388,83 @@ def test_verdict_is_green_only_when_every_area_succeeded(ci, capsys):
     assert "::error title=verdict::pytest on Windows: failure - 3 failed" in out
 
 
+# ---------------------------------------------------------------- packaging/prune.py：拿掉永遠不會載入的檔
+
+@pytest.fixture
+def prune():
+    return _load(PACKAGING / "prune.py", "gt_prune")
+
+
+# v0.2.0 的 Windows 版 zip 裡真的有的檔名（PyInstaller 在 Windows 上給反斜線、大小寫照原樣）
+WIN_DROPPED = (
+    "cv2\\opencv_videoio_ffmpeg510_64.dll", "mediapipe\\tasks\\c\\dxcompiler.dll", "PIL\\_avif.cp312-win_amd64.pyd",
+    "PIL\\_webp.cp312-win_amd64.pyd", "api-ms-win-crt-heap-l1-1-0.dll", "api-ms-win-core-file-l1-1-0.dll",
+    "ucrtbase.dll", "tzdata\\zoneinfo\\Asia\\Taipei", "_sounddevice_data\\portaudio-binaries\\libportaudio64bit.dll",
+    "matplotlib\\mpl-data\\fonts\\ttf\\STIXGeneral.ttf", "matplotlib\\mpl-data\\sample_data\\goog.npz",
+    "matplotlib\\mpl-data\\images\\home.png", "webview\\lib\\runtimes\\win-arm64\\native\\WebView2Loader.dll",
+    "webview\\lib\\runtimes\\win-x86\\native\\WebView2Loader.dll", "clr_loader\\ffi\\dlls\\x86\\ClrLoader.dll",
+)
+WIN_KEPT = (
+    "cv2\\cv2.pyd", "mediapipe\\tasks\\c\\libmediapipe.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll", "python312.dll",
+    "PIL\\_imaging.cp312-win_amd64.pyd", "PIL\\_imagingft.cp312-win_amd64.pyd",
+    "matplotlib\\mpl-data\\matplotlibrc", "matplotlib\\mpl-data\\stylelib\\classic.mplstyle",
+    "matplotlib\\mpl-data\\fonts\\ttf\\DejaVuSans.ttf", "matplotlib\\mpl-data\\fonts\\ttf\\LICENSE_STIX",
+    "webview\\lib\\runtimes\\win-x64\\native\\WebView2Loader.dll", "webview\\lib\\Microsoft.Web.WebView2.Core.dll",
+    "webview\\js\\api.js", "clr_loader\\ffi\\dlls\\amd64\\ClrLoader.dll", "pythonnet\\runtime\\Python.Runtime.dll",
+    "numpy.libs\\msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll", "numpy-2.5.5.dist-info\\LICENSE.txt",
+    # 這些永遠不准拿掉：GestureToy 自己、手部模型、範例設定、授權
+    "gesture_toy\\web\\index.html", "models\\hand_landmarker.task", "config\\actions.example.toml",
+    "THIRD-PARTY-LICENSES.txt", "LICENSE.txt",
+)
+
+
+def test_prune_leaves_out_what_gesturetoy_never_loads(prune):
+    for name in WIN_DROPPED:
+        assert prune.rule_for(name), name
+        assert prune.rule_for(name.replace("\\", "/")), name  # Linux／macOS 的 PyInstaller 給 /
+    for name in WIN_KEPT:
+        assert prune.rule_for(name) is None, name
+    assert all(why.strip() for _p, why in prune.RULES)  # 每一條都要寫理由
+
+
+def test_prune_never_touches_gesturetoy_the_model_or_licenses(prune):
+    for name in ("gesture_toy/web/tests/x.js", "models/__pycache__/x", "config/tests/x.toml",
+                 "matplotlib/tests/LICENSE", "foo/testdata/NOTICE.txt"):
+        assert prune.rule_for(name) is None, name
+
+
+def test_prune_splits_a_pyinstaller_toc_and_reports_why(prune, tmp_path):
+    dll = tmp_path / "ffmpeg.dll"
+    dll.write_bytes(b"\0" * 2_000_000)
+    toc = [("cv2\\opencv_videoio_ffmpeg510_64.dll", str(dll), "BINARY"), ("cv2\\cv2.pyd", str(dll), "EXTENSION")]
+    kept, dropped = prune.split(toc)
+    assert [e[0] for e in kept] == ["cv2\\cv2.pyd"] and len(dropped) == 1
+    line = prune.report(dropped, tmp_path / "pruned.txt")
+    assert line == "pruned 1 files (2.0 MB) by 1 rules"
+    text = (tmp_path / "pruned.txt").read_text(encoding="utf-8")
+    assert "FFmpeg" in text and "cv2/opencv_videoio_ffmpeg510_64.dll" in text
+
+
+def test_prune_measures_a_built_folder_or_zip(prune, tmp_path):
+    folder = tmp_path / "GestureToy"
+    (folder / "_internal" / "cv2").mkdir(parents=True)
+    (folder / "GestureToy.exe").write_bytes(b"MZ" * 10)
+    (folder / "_internal" / "cv2" / "cv2.pyd").write_bytes(b"x" * 30)
+    (folder / "_internal" / "ucrtbase.dll").write_bytes(b"x" * 50)
+    assert prune.measure(folder, say=lambda s: None) == (3, 100, 2, 50)
+    zpath = tmp_path / "GestureToy-windows-x64.zip"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr("GestureToy/GestureToy.exe", b"MZ" * 10)
+        z.writestr("GestureToy/_internal/api-ms-win-crt-heap-l1-1-0.dll", b"x" * 40)
+    assert prune.measure(zpath, say=lambda s: None) == (2, 60, 1, 20)
+
+
+def test_spec_prunes_before_it_lists_licenses():
+    text = SPEC.read_text(encoding="utf-8")
+    assert text.index("prune.split(a.binaries)") < text.index("notices.write(")  # 授權清單只列真的帶了的
+    assert "prune.split(a.datas)" in text and '"sounddevice"' in text and 'build" / "pruned.txt"' in text
+
+
 # ---------------------------------------------------------------- packaging/notices.py：exe 帶了誰的程式、授權全文
 
 def test_module_roots_from_pyinstaller_names():
