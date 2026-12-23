@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 回報安全問題（不要開公開 issue） / Report a security vulnerability privately
+    url: https://github.com/ChouYangEn/pc-gesture-toy/security/advisories/new
+    about: 照 SECURITY.md，用 GitHub 的私下漏洞回報。 / Use GitHub private vulnerability reporting, see SECURITY.md.

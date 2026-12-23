@@ -1,0 +1,87 @@
+name: 回報問題（Bug report）
+description: 哪裡壞了、跟你想的不一樣。安全問題請不要用這個，見 SECURITY.md。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        謝謝回報！貼 log 或截圖之前，請先**拿掉你自己的資料**：使用者資料夾的名字、信箱、瀏覽器帳號名稱、網址、指令。
+        Please remove personal data (user folder names, emails, browser profile names, URLs, commands) from logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: 發生什麼事 / What happened
+      description: 你做了什麼、看到什麼、原本以為會怎樣。
+      placeholder: 例：按 Ctrl+Alt+Space 之後側邊欄出現在螢幕中間，不是貼在右邊。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎麼重現 / Steps to reproduce
+      placeholder: |
+        1. 雙擊 GestureToy
+        2. 打開設定 → …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: GestureToy 版本 / Version
+      description: Release 的版本號，或從原始碼跑的 commit（`python -m gesture_toy --version`）。
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: 怎麼裝的 / How you run it
+      options:
+        - 安裝程式或下載的 GestureToy.exe（Release）
+        - 原始碼：start.bat
+        - 原始碼：python -m gesture_toy
+        - 其他（寫在下面）
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 作業系統 / OS
+      description: 「設定 → 系統 → 關於」裡的版本，例如 Windows 11 23H2（組建 22631）。
+      placeholder: Windows 11 23H2
+    validations:
+      required: true
+  - type: dropdown
+    id: scaling
+    attributes:
+      label: Windows 顯示縮放 / Display scaling
+      description: 「設定 → 系統 → 顯示器 → 縮放」。側邊欄的位置、貼齊右邊的問題常跟它有關。
+      options: ["100%", "125%", "150%", "175%", "200% 以上", "不知道 / not sure"]
+    validations:
+      required: true
+  - type: input
+    id: monitors
+    attributes:
+      label: 螢幕 / Monitors
+      description: 幾台螢幕、解析度；GestureToy 開在哪一台。
+      placeholder: 一台 2560×1440；或 兩台，主螢幕在左
+  - type: input
+    id: camera
+    attributes:
+      label: 鏡頭 / Camera
+      description: 用了鏡頭手勢的話：哪一個鏡頭（筆電內建、USB 型號）、光線怎樣。沒用鏡頭就寫「沒用」。
+      placeholder: 筆電內建 720p，室內白天
+  - type: input
+    id: python
+    attributes:
+      label: Python 版本（從原始碼跑才需要） / Python version (source only)
+      placeholder: "3.12.10"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log（選填） / Log (optional)
+      description: |
+        exe：`%LOCALAPPDATA%\GestureToy\logs\gesture-toy.log`；原始碼：repo 裡的 `var\logs\gesture-toy.log`。
+        貼出錯前後幾十行就好，**先拿掉個人資料**。
+      render: text
