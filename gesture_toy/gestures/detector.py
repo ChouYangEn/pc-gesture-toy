@@ -2,6 +2,9 @@
 
 不 import mediapipe／OpenCV，所以可以用合成的關鍵點序列做單元測試（tests/test_detector.py）。
 
+**現在只給畫面用**：狀態球的武裝動畫、練習場「沒滑成的原因」。會執行動作的滑動來自手勢庫
+（``gestures/library``，正式名稱 ``motion.swipe_*``；同一組數字，見 ``gestures/link.py``），這裡的 ``gesture`` 事件不執行任何東西。
+
 狀態::
 
     idle ──張開手掌──▶ arming ──停住 arm_hold 秒──▶ armed ──快速滑動──▶ cooldown ──▶ idle
