@@ -37,6 +37,8 @@ function cleanup() {
   temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
 }
 process.on('exit', cleanup);
+// timeout／Ctrl+C 結束時也要把起來的 GestureToy 收掉（不然它佔著 port，下一次跑會起不來）
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(1); });
 
 // ---------------------------------------------------------------- 結果
 const failures = [];
@@ -240,10 +242,12 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/dry-run|git/i.test(await page.textContent('#drawer-output')), 'drawer shows the (dry-run) output');
       await page.keyboard.press('Escape');
       ok(!(await page.$('#drawer.open')), 'Esc closes the drawer');
+      // 一下收起子選單、再一下收起那一疊（不靠固定的等待：機器忙的時候動畫會慢）
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
-      await settled(page, 400);
-      ok((await page.$$('.o-row')).length === 0 || !(await page.isVisible('.o-row')), 'Esc closes the stack');
+      const closed = await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'),
+        null, { timeout: 5000 }).then(() => true, () => false);
+      ok(closed, 'Esc closes the stack');
     });
 
     await step('orbs: mouse opens a menu, a row runs, the veil closes it', async () => {
@@ -252,9 +256,11 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForSelector('.o-row[data-id="next-track"]');
       await page.click('.o-row[data-id="next-track"]');
       await waitToast(page, /下一首/);
-      await page.click('#o-veil', { position: { x: 10, y: 10 }, force: true });
-      await settled(page, 400);
-      ok(!(await page.isVisible('.o-row[data-id="next-track"]')), 'veil click closes the stack');
+      // 點那一疊旁邊的空白（上面那一條是提示，會蓋住遮罩的左上角）
+      await page.click('#o-veil', { position: { x: 20, y: 600 }, force: true });
+      const closed = await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'),
+        null, { timeout: 5000 }).then(() => true, () => false);
+      ok(closed, 'veil click closes the stack');
       const feed = await page.textContent('#o-feed');
       ok(/下一首/.test(feed), 'the action shows up in 最近');
     });
@@ -730,7 +736,17 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
     await step('pinch navigation (nav events): move, page in, activate, end', async () => {
       await clearToasts(page);
+      // 滑鼠停在「媒體」那一疊最後一列（靜音）會出現的地方、不再動：捏著選的那一格不能被游標底下那一格搶走
+      await page.click('.o-slot >> nth=1');
+      await page.waitForSelector('.o-row[data-id="mute"]');
+      await settled(page, 500);
+      const muteBox = await (await page.$('.o-row[data-id="mute"]')).boundingBox();
       await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+      await page.mouse.move(muteBox.x + muteBox.width / 2, muteBox.y + muteBox.height / 2);
+      await settled(page, 300);
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowUp');  // 從狀態球開始（第 0 個）
       await settled(page, 300);
       await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
       await page.waitForSelector('#nav-hint:not([hidden])');
@@ -744,7 +760,11 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
       const label = await page.textContent('.nav-hint-label');
       await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'release' });
-      await waitToast(page, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      const ran = await page.waitForFunction((l) => [...document.querySelectorAll('.toast, #o-feed li')].some((t) => t.textContent.includes(l)),
+        label, { timeout: 10000 }).then(() => true, () => false);
+      ok(ran, 'activate runs the focused row (' + label + '); page: ' + (ran ? '' : await page.evaluate(() => JSON.stringify({
+        body: document.body.className, toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent),
+        feed: (document.querySelector('#o-feed') || {}).textContent, sel: (document.querySelector('.o-row.is-sel') || {}).textContent }))));
       await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
       await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
       await settled(page, 1100);
