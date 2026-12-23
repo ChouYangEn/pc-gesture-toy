@@ -79,6 +79,9 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   **用手操作工具列**（捏住上下選、放開進入、左右換頁）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
   網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
+  **媒體控制**只在 `media/`（控制哪一個、Windows 的媒體控制 → 退回快捷鍵 → 媒體鍵）＋`platform/media_smtc.py`（WinRT，PyWinRT 4.x）
+  ＋`platform/appwindows.py`（找別的程式的視窗、切焦點、送鍵）；按什麼鍵寫死在 `media/apps.py`；縮圖只在記憶體；**不做跳過或擋廣告**
+  （docs/media.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
@@ -107,14 +110,18 @@ gesture_toy/
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
   events.py     執行緒 → asyncio → SSE
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
-  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）
+  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
+                media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
                 navigator（用手操作工具列：只送 nav 事件）、camera（選配）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
+  media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
+                runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
-                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js、icons.js、favicon.svg
+                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋media.js（＋media.css：
+                媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
@@ -123,7 +130,7 @@ packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.p
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
 .github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
-docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、screenshots/
+docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
 

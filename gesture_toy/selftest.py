@@ -357,6 +357,28 @@ def check_optional(r: Report) -> None:
             check_webview_runtime(r, mod)
 
 
+def check_media(r: Report, *, system: str = os.name) -> None:
+    """媒體控制（PyWinRT，Windows 才有）：只 import（載入 projection 的表格），不連系統的媒體服務。
+    exe 裡載不起來＝打包漏了表格（packaging/gesture_toy.spec、docs/media.md「打包」）。"""
+    from .platform.media_smtc import PACKAGE, import_problem
+
+    if system != "nt":
+        r.add(INFO, f"Media control ({PACKAGE}) is Windows-only; here the media keys are the only way.")
+        return
+    problem = import_problem()
+    if not problem:
+        try:
+            version = metadata.version(PACKAGE)
+        except metadata.PackageNotFoundError:
+            version = "?"
+        r.add(OK, f"Media control: {PACKAGE} {version} loads its projection tables")
+    elif paths.frozen():
+        r.add(FAIL, f"Media control does not load in the app: {problem}",
+              "The build must install requirements.txt (winrt-Windows.Media.Control) before running PyInstaller.")
+    else:
+        r.add(WARN, f"Media control is not available: {problem}", "The media keys still work.")
+
+
 def check_webview_runtime(r: Report, webview) -> None:
     """pywebview 在 Windows 上靠 pythonnet（.NET）＋ WebView2 的組件開視窗：打包最容易漏的就是這兩樣。
 
@@ -450,6 +472,7 @@ def run(*, report: Path | None = None, say: Callable[[str], None] = print, home:
             guarded("server", check_server, cfg)
         guarded("camera", check_camera, home)
         guarded("optional", check_optional)
+        guarded("media", check_media)
         out("")
         took = time.monotonic() - t0
         if r.failed:

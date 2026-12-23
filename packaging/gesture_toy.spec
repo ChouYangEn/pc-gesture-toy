@@ -16,6 +16,7 @@
 - MediaPipe 的資料檔與原生程式庫（libmediapipe.dll 是用 ctypes 載入的，PyInstaller 自己看不到）、OpenCV、numpy、
   matplotlib（mediapipe 一 import 就會載它，只帶 Agg backend）。
 - pywebview、pystray：**有裝才帶**（懸浮視窗與系統匣是選配；沒裝照樣建得起來）。
+- PyWinRT（媒體控制，winrt-Windows.Media.Control）：**有裝才帶**；winrt-runtime 自己的 hook 收表格，這裡再明寫一次。
 
 - THIRD-PARTY-LICENSES.txt（被打包進去的每個套件與 Python 本身的授權全文、手部模型的來源與授權、pywebview 帶的
   WebView2 SDK 的授權，packaging/notices.py）與本專案的 LICENSE.txt。pystray（LGPL）收成一般的 .py 檔，換得掉。
@@ -95,6 +96,24 @@ if _have("webview"):
     if sys.platform == "win32":
         datas += collect_data_files("webview", subdir="lib")
         binaries += collect_dynamic_libs("webview")
+
+# ---------------------------------------------------------------- 媒體控制（Windows 的 SMTC，PyWinRT 4.x）：有裝才帶
+# winrt-runtime 4.x 自己帶 PyInstaller hook（pyinstaller40 entry point）：收每個裝了的 projection 的 _table.pywinrt
+# 並當成 hidden import——不用另外設定。這裡明寫一次我們用到的四個，hook 換版本沒跟上也不會少；
+# --selftest 會真的 import winrt.windows.media.control，表格沒帶到就失敗（docs/media.md「打包」）。
+WINRT = ["winrt.windows.media.control", "winrt.windows.foundation", "winrt.windows.foundation.collections",
+         "winrt.windows.storage.streams"]
+try:
+    _winrt = _have("winrt") and _have(WINRT[0])
+except ImportError:
+    _winrt = False
+if _winrt:
+    hiddenimports += ["winrt.runtime", "winrt.system"] + WINRT
+    for _pkg in WINRT:
+        datas += collect_data_files(_pkg, includes=["_table.pywinrt"])
+    print("[gesture_toy.spec] optional: bundling winrt (media control)")
+else:
+    print("[gesture_toy.spec] optional: winrt not installed, skipped (media control falls back to media keys)")
 
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "launcher.py")],

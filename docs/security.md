@@ -14,6 +14,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 | 有人改了 HTTP 請求的內容 | 叫 server 執行**任意**指令、網址、路徑 | API 只收「設定檔裡的 id」，沒有收指令的端點 |
 | 鏡頭 | 影像外流 | 影像不落地、不上網、不送給網頁 |
 | 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開／手不見都會停；不點剛進畫面、在畫面邊上的手；點擊有頻率上限（見下面「實驗室：空中滑鼠」） |
+| 媒體控制的「退回快捷鍵」（預設關） | 切到別的程式、按鍵：按錯地方會打字進別的程式 | 要在設定檔打開；按什麼鍵、找哪個程式寫死在程式裡；搶不到前景就不按、焦點被搶走就停（見下面「媒體控制」） |
 
 **不在範圍內**：已經能在你電腦上執行程式、或能改你的設定檔（`%APPDATA%\GestureToy\actions.toml`）的人——他本來就能做任何事。
 設定檔是可信的（它就是「你允許 GestureToy 做什麼」的清單）。
@@ -88,6 +89,10 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/settings/import/preview`、`/import/apply` | 匯入 TOML／JSON：先算差異與驗證結果，套用時一樣過驗證器、要版本、先備份 |
    | `POST /api/settings/backups/restore` | `{"name", "rev"}`：名字要符合 `actions-<時間>.toml`，只在 `backups/` 裡找 |
    | `POST /api/settings/browse` | `{"kind": "file"｜"folder"｜"program"｜"audio"}`：開原生的選檔視窗，回傳**人選的**路徑；不讀、不開、不執行它 |
+   | `GET /api/media` | 媒體控制的狀態：控制誰、正在播什麼（標題、歌手、時間、速度）、哪些播放器、每個動作做不做得到（下面「媒體控制」） |
+   | `POST /api/media/command` | `{"op": <固定的幾個>}` 或 `{"op": "seek_to"｜"rate", "value": 數字}`（`media.VALUE_OPS` 的範圍；`NaN`、布林、字串、多的欄位：422）。**不收按鍵、程式、視窗** |
+   | `POST /api/media/target` | `{"target": "auto"｜清單上的播放器｜media/apps.py 認得的名字}`：換控制的播放器（這次啟動有效）。不在清單上：422 |
+   | `GET /api/media/thumbnail` | 現在控制的那個播放器的縮圖：**只從記憶體送、不寫檔**；種類看檔頭決定（PNG／JPEG／GIF／BMP／WebP，不是圖就 404）；帶 `sandbox` CSP |
 
 9. **回應 header**：嚴格的 CSP（`default-src 'self'`、不准 inline script／style、`frame-ancestors 'none'`）、
    `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
@@ -149,6 +154,18 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - **平台層才動游標**：`platform/mouse.py`。Windows：`SendInput` 的 `MOUSEINPUT`（絕對座標、`MOUSEEVENTF_VIRTUALDESK`、
   per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
 - 影像的規矩照舊：空中滑鼠只用 21 個點裡的指尖、指根、手掌中心；設定頁的預覽一樣只畫點。
+
+## 媒體控制（`gesture_toy/media/`、`platform/media_smtc.py`、`platform/appwindows.py`）
+
+- 先用 Windows 的媒體控制（WinRT 的 SMTC：播放器自己註冊的那些，工作列音量旁那張卡片）。它只能「請播放器做它說它能做的事」
+  （播放、暫停、上下一首、跳到某個位置、改速度），不碰任何視窗、不送任何鍵。
+- **退回快捷鍵**（`[media] fallback_keys`，預設關、可以只開某幾個動作）：找那個程式的視窗（看**執行檔名**，瀏覽器另外要求
+  目前的分頁標題有 YouTube）、叫到前景、按**寫死在 `media/apps.py` 的**快捷鍵、叫回原本的視窗。
+  **一定要真的搶到前景才按**（搶不到就不按、回訊息）；按的途中焦點被別的程式搶走就停；同一時間只有一組。
+  網頁、HTTP 請求、設定檔都**不能指定**按什麼鍵、找哪個程式：設定檔只能選「哪幾個動作可以退」。
+- 系統的媒體鍵（播放／暫停、上下一首）是最後一招，只在「自動」時用（固定控制某一個時，媒體鍵可能停到別的播放器）。
+- 縮圖只在記憶體裡（最多 2 MB）：不寫檔、種類看檔頭（`tests/test_media.py` 守著）。標題、歌手只給自己的網頁，用 `textContent` 顯示。
+- **不做跳過或擋廣告**（docs/media.md）：沒有任何點「略過廣告」、碰播放器廣告元素的程式（`tests/test_media_web.py` 掃）。
 
 ## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）
 

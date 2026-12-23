@@ -81,6 +81,13 @@ class Runtime:
         self.hub = EventHub()
         self.dispatcher = Dispatcher(platform, self, lambda: self.config)
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="action")
+        # 媒體控制（gesture_toy/media）：第一次用到才連 Windows 的媒體控制；有變化（換歌、暫停）推 media 事件
+        from . import media as mediamod
+
+        self.media = mediamod.make(platform, cfg.media, publish=self.hub.publish,
+                                   listening=lambda: self.hub.client_count > 0,
+                                   media_menus=lambda: mediamod.media_orbs(self.config))
+        self.dispatcher.media = self.media
 
         self._cam_lock = threading.Lock()
         self._camera: CameraWorker | FakeCameraWorker | None = None
@@ -191,6 +198,7 @@ class Runtime:
 
     def shutdown(self) -> None:
         self.air_mouse_stop("shutdown")
+        self.media.close()
         self.camera_off()
         if self._hotkey_stop:
             self._hotkey_stop()
@@ -607,6 +615,7 @@ class Runtime:
         with self._det_lock:
             self.navigator.set_config(new.navigation)
         self.air.set_config(new.air_mouse)
+        self.media.set_config(new.media)
         if new.air_mouse != old.air_mouse:
             if not new.air_mouse.enabled:
                 self.air_mouse_stop("disabled")

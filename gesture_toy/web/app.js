@@ -19,7 +19,7 @@
   }
   const token = sessionStorage.getItem(TOKEN_KEY) || '';
 
-  const TYPE_LABEL = { hotkey: '快捷鍵', command: '指令', url: '網址', open: '開啟', menu: '選單', ui: 'GestureToy' };
+  const TYPE_LABEL = { hotkey: '快捷鍵', command: '指令', url: '網址', open: '開啟', menu: '選單', ui: 'GestureToy', media: '媒體' };
   // 手勢的名字與圖示：正式名稱＝手勢庫目錄的 id（motion.swipe_up、pose.thumbs_up、custom.<id>），
   // 名字從 server 來（/api/state 的 gesture_meta）；這裡只是還沒連上時的備用
   const GESTURE_META = {
@@ -747,6 +747,7 @@
     if (st.shell && st.shell.mode === 'strip') setStrip(true);
     S.locked = !!st.locked;
     if (nav) nav.applyState(st);
+    if (window.GTMedia) window.GTMedia.start(core); // 媒體球的「正在播放」：拿一次，之後跟著 media 事件
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
@@ -784,6 +785,7 @@
         if (settings && settings.onEvent) settings.onEvent(ev);
         break;
       case 'camera_install': onCameraInstall(ev); break;
+      case 'media': if (window.GTMedia) window.GTMedia.onEvent(ev, core); break; // 媒體控制（media.js）
       case 'ui':
         if (ev.op === 'show') { setStrip(false); setVisible(true, { menu: ev.menu }); }
         else if (ev.op === 'hide') setVisible(false);

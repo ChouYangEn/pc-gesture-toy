@@ -259,6 +259,30 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/下一首/.test(feed), 'the action shows up in 最近');
     });
 
+    await step('media: the orb shows playing, the now-playing card controls the demo player, the target switches', async () => {
+      await clearToasts(page);
+      // dry-run 的示範播放器：Chrome（YouTube）在播、Spotify 暫停（gesture_toy/media/fake.py）
+      await page.waitForSelector('.o-slot[data-id="media"].m-playing .m-eq', { timeout: 5000 });
+      ok(await page.evaluate(() => document.body.dataset.media === 'playing'), 'body knows something plays (edge strip dot)');
+      await page.click('.o-slot[data-id="media"] .o-orb');
+      await page.waitForSelector('.m-card');
+      ok(/示範/.test(await page.textContent('.m-card .m-title')), 'the card shows the demo title');
+      await page.waitForSelector('.m-card .m-img:not([hidden])', { timeout: 5000 });
+      ok(await page.isDisabled('.m-card .m-speed .m-btn >> nth=2'), 'faster is greyed out: the demo Chrome takes no rate changes');
+      await page.click('.m-card .m-btn.is-main');
+      await page.waitForSelector('.o-slot[data-id="media"].m-paused', { timeout: 5000 });
+      ok(await page.evaluate(() => document.querySelector('.m-card').dataset.state === 'paused'), 'the card shows paused');
+      ok(await page.evaluate(() => document.body.dataset.media === 'paused'), 'body knows nothing plays');
+      await page.selectOption('.m-card .m-select', 'Spotify.exe');
+      await page.waitForFunction(() => /Spotify/.test(document.querySelector('.m-card .m-sub').textContent));
+      await page.click('.m-card .m-btn[aria-label="快轉"]');
+      await page.waitForFunction(() => /Spotify：快轉/.test(document.querySelector('.m-card .m-note').textContent));
+      await page.selectOption('.m-card .m-select', 'auto');
+      await page.click('#o-veil', { position: { x: 10, y: 10 }, force: true });
+      await settled(page, 400);
+      ok(!(await page.isVisible('.m-card')), 'the card goes away with the stack');
+    });
+
     await step('orbs: arrow keys move focus between orbs and the status orb', async () => {
       await page.keyboard.press('Home');
       await page.keyboard.press('ArrowUp');

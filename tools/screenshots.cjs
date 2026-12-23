@@ -603,5 +603,33 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
+  // 12) 媒體控制（dry-run 的示範播放器：在播的 Chrome（YouTube）、暫停的 Spotify）：媒體球在播＝小等化器＋一圈淡光、
+  //    打開是「正在播放」卡片；按暫停之後＝暫停記號
+  if (anyOf('media-playing.jpg', 'media-card.jpg', 'media-paused.jpg')) {
+  app = await startApp(8852, ['--camera', 'off']);
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.o-slot.m-playing');
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
+  await page.mouse.move(60, 820);
+  await page.waitForTimeout(1300);
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await shot(page, 'media-playing.jpg');
+  await page.click('.o-slot[data-id="media"] .o-orb');
+  await page.waitForSelector('.m-card .m-img:not([hidden])');
+  await page.mouse.move(60, 820);
+  await page.waitForTimeout(1300);
+  await shot(page, 'media-card.jpg');
+  await page.click('.m-card .m-btn.is-main');
+  await page.waitForSelector('.o-slot.m-paused');
+  await page.keyboard.press('Escape');
+  await page.mouse.move(60, 820);
+  await page.waitForTimeout(1300);
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await shot(page, 'media-paused.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
+
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
