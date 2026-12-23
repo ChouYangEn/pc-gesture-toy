@@ -139,6 +139,7 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/camera"),
         (("POST",), "/api/camera/install"),
         (("POST",), "/api/ui/hide"),
+        (("POST",), "/api/ui/panel"),
         (("GET",), "/api/events"),
         (("GET",), "/api/gestures"),
         # 設定畫面：只寫設定檔（同一個驗證器）、不執行任何東西（→ docs/security.md「設定畫面」）

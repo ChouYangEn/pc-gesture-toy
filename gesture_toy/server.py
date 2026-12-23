@@ -35,6 +35,7 @@ log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 TOKEN_HEADER = "x-gesturetoy-token"
+PANELS = ("none", "settings", "practice", "box")
 MAX_BODY = 1024 * 1024  # 請求內容最大 1 MB（匯入的包最多 512 KB、圖示 256 KB）
 # 自己上傳的圖示：就算被直接打開，也不能跑腳本、不能載入任何東西（sandbox＝沒有來源、沒有腳本）
 ICON_CSP = b"default-src 'none'; style-src 'unsafe-inline'; sandbox"
@@ -332,6 +333,16 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
     async def ui_hide() -> dict:
         await run_in_threadpool(rt.ui_hide, "ui")
         return {"ok": True}
+
+    @app.post("/api/ui/panel", dependencies=guarded)
+    async def ui_panel(request: Request) -> dict:
+        """網頁開了哪個大畫面（固定的幾種）。開著設定、練習場時外殼不自動收起；練習場時手勢不執行動作。"""
+        body = await _json(request)
+        panel = body.get("panel")
+        if panel not in PANELS:
+            raise HTTPException(status_code=422, detail=f"panel must be one of {PANELS}")
+        await run_in_threadpool(rt.set_panel, panel)
+        return {"panel": panel}
 
     @app.get("/api/events", dependencies=guarded)
     async def events(request: Request) -> StreamingResponse:

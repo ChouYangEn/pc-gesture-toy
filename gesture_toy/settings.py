@@ -322,7 +322,7 @@ def _merge_pack(doc, pack: dict) -> dict:
                 continue
             report["replaced"].append({**entry, "changes": changed})
         else:
-            report["added"].append(entry)
+            report["added"].append({**entry, "icon": a.get("icon", ""), "color": a.get("color", "")})
         if isinstance(a.get("icon"), str) and a["icon"].startswith("img:"):
             report["missing_icons"].append(a["icon"])
         _put_action(doc, a)

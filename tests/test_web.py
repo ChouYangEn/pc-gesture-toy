@@ -22,9 +22,9 @@ HTML = (WEB / "index.html").read_text(encoding="utf-8")
 def test_index_has_both_layouts_and_loads_layouts_before_the_core():
     assert 'id="orbs-root"' in HTML and 'id="grid-root"' in HTML
     scripts = re.findall(r'<script src="/static/([\w.]+)"', HTML)
-    assert scripts == ["icons.js", "grid.js", "orbs.js", "app.js"]  # defer 照順序：layout 先登記
+    assert scripts == ["icons.js", "grid.js", "orbs.js", "settings.js", "app.js"]  # defer 照順序：layout 先登記
     assert all(re.search(r"<script [^>]*\bdefer\b", tag) for tag in re.findall(r"<script [^>]*>", HTML))
-    assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css"]
+    assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css"]
 
 
 def test_every_static_file_is_served(client):
@@ -61,9 +61,10 @@ def test_every_id_the_scripts_use_exists():
 
 
 def test_no_external_assets_or_libraries_in_scripts_and_styles():
-    for f in [*JS, WEB / "app.css", WEB / "orbs.css"]:
+    for f in [*JS, *sorted(WEB.glob("*.css"))]:
         text = f.read_text(encoding="utf-8")
-        assert not re.search(r"https?://(?!www\.w3\.org/2000/svg)", text), f.name  # SVG 的 namespace 不是連線
+        # 有主機名稱的網址才算連線（'https://' 這種輸入框的提示字不算）；SVG 的 namespace 也不是連線
+        assert not re.search(r"https?://(?!www\.w3\.org/2000/svg)[\w-]+\.[\w.-]+", text), f.name
         assert "@import" not in text and "import(" not in text, f.name
 
 

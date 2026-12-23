@@ -9,10 +9,12 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/orbs.css">
+  <link rel="stylesheet" href="/static/settings.css">
   <!-- 順序有意義：layout 先登記，app.js 最後跑（defer 會照順序） -->
   <script src="/static/icons.js" defer></script>
   <script src="/static/grid.js" defer></script>
   <script src="/static/orbs.js" defer></script>
+  <script src="/static/settings.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body class="is-shown is-booting" data-layout="orbs">
@@ -77,6 +79,9 @@
         <button class="o-mini" id="o-out" type="button" hidden title="上一次的指令輸出" aria-label="上一次的指令輸出">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>
         </button>
+        <button class="o-mini" id="o-gear" type="button" title="設定（,）" aria-label="設定">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+        </button>
         <button class="o-mini" id="o-hide" type="button" title="收起（Esc）" aria-label="收起">
           <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
@@ -105,6 +110,7 @@
           <span class="cam-dot" aria-hidden="true"></span>
           <span class="cam-label" id="cam-label">鏡頭關閉</span>
         </div>
+        <button class="icon-btn grid-gear" id="grid-gear" type="button" title="設定（,）" aria-label="設定">⚙</button>
         <button class="switch" id="cam-toggle" type="button" role="switch" aria-checked="false" title="開／關鏡頭（C）">
           <span class="switch-track"><span class="switch-knob"></span></span>
           <span class="switch-text">CAM</span>
@@ -173,6 +179,21 @@
     </div>
     <pre class="drawer-output" id="drawer-output"></pre>
   </aside>
+
+  <!-- ============================================================ 設定（settings.js） -->
+  <section class="set" id="settings" hidden aria-label="設定" role="dialog" aria-modal="true" aria-labelledby="set-title">
+    <header class="set-head">
+      <button class="set-icon-btn" id="set-back" type="button" aria-label="上一頁" title="上一頁（Esc）" hidden>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+      <h2 class="set-title" id="set-title">設定</h2>
+      <button class="set-icon-btn" id="set-close" type="button" aria-label="關閉設定" title="關閉">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <div class="set-body" id="set-body"></div>
+    <footer class="set-foot" id="set-foot" hidden></footer>
+  </section>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 

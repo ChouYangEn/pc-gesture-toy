@@ -104,6 +104,7 @@
         if (a.type === 'menu') btn.append(el('span', 'o-orb-more'));
         slot.append(btn);
         btn.addEventListener('click', () => { setOrbFocus(i, false); activateOrb(i, 'mouse'); });
+        btn.addEventListener('contextmenu', (e) => { e.preventDefault(); editItem(a); });
         btn.addEventListener('mouseenter', () => { setOrbFocus(i, false); showTip(i); });
         btn.addEventListener('mouseleave', () => showTip(zone === 'rail' && document.activeElement === btn ? i : null));
         box.append(slot);
@@ -250,6 +251,7 @@
         if (!a) return;
         const li = el('li', 'o-li');
         li.append(makeRow(a, 0, n, n < 9 ? String(n + 1) : ''));
+        penFor(li, a);
         n += 1;
         if (a.type === 'menu' && open.expanded === a.id) {
           const sublist = el('ol', 'o-sub');
@@ -258,6 +260,7 @@
             if (!c) return;
             const sli = el('li', 'o-li');
             sli.append(makeRow(c, 1, k, '', a.id));
+            penFor(sli, c);
             sublist.append(sli);
           });
           li.append(sublist);
@@ -319,14 +322,32 @@
           meta.append(tag);
         }
       }
-      b.title = a.label + (a.detail ? '\n' + a.detail : '');
+      b.title = a.label + (a.detail ? '\n' + a.detail : '') + '\n右鍵或旁邊的筆：編輯';
       b.append(orb, text, meta);
       const row = { a, el: b, depth, parent: parentId || null };
       const index = rows.length;
       rows.push(row);
       b.addEventListener('click', () => { zone = 'stack'; setSel(index, false); activateRow(row, 'mouse'); });
       b.addEventListener('mouseenter', () => { zone = 'stack'; setSel(index, false); });
+      b.addEventListener('contextmenu', (e) => { e.preventDefault(); editItem(a); });
       return b;
+    }
+
+    // 筆：放在 <li> 裡、膠囊的右上角（不能放進 <button> 裡面）。網址的話直接跳到網址那一格
+    function editItem(a) {
+      if (!a || a.type === 'ui') return;
+      close();
+      core.openSettings({ edit: a.id, focus: { url: 'url', command: 'program', open: 'path', hotkey: 'keys' }[a.type] || null });
+    }
+    function penFor(li, a) {
+      const pen = el('button', 'o-pen');
+      pen.type = 'button';
+      pen.tabIndex = -1;
+      pen.innerHTML = ICON('pencil');
+      pen.setAttribute('aria-label', '編輯「' + a.label + '」');
+      pen.title = '編輯';
+      pen.addEventListener('click', (e) => { e.stopPropagation(); editItem(a); });
+      li.append(pen);
     }
 
     function activateRow(row, how) {
@@ -533,6 +554,7 @@
       if (S.lastOutput) {
         add('terminal', '上一次的指令輸出', S.lastOutput.title, null, () => core.reopenDrawer(), '#a3e635');
       }
+      add('gear', '設定', '球、選項、圖示、手勢綁定、匯入匯出', core.keycaps([','], 'o-keys'), () => { close(); core.openSettings(); }, '#8b5cf6');
       add('arrow-down', '收起', '收到背景；' + (S.config.summon_hotkey || []).join('+') + ' 或上滑叫回來',
         core.keycaps(['Esc'], 'o-keys'), () => core.hide(), '#94a3b8');
 
@@ -663,6 +685,7 @@
     function onStatusClick() { openStatus('mouse'); }
     function onOut() { core.reopenDrawer(); }
     function onHideBtn() { core.hide(); }
+    function onGear() { close(); core.openSettings(); }
 
     function slotOf(id) { const o = orbs.find((x) => x.a.id === id); return o && o.slot; }
     function rowOf(id) { const r = rows.find((x) => x.a && x.a.id === id); return r && r.el; }
@@ -683,6 +706,7 @@
         $('#o-status').addEventListener('mouseenter', () => setOrbFocus(-1, false));
         $('#o-out').addEventListener('click', onOut);
         $('#o-hide').addEventListener('click', onHideBtn);
+        $('#o-gear').addEventListener('click', onGear);
         $('#o-rail').addEventListener('mousemove', onRailMove);
         $('#o-rail').addEventListener('mouseleave', onRailLeave);
         if (window.ResizeObserver) { resizer = new ResizeObserver(() => { fitRail(); place(); }); resizer.observe($('#o-orbs')); }
@@ -695,6 +719,7 @@
         $('#o-status').removeEventListener('click', onStatusClick);
         $('#o-out').removeEventListener('click', onOut);
         $('#o-hide').removeEventListener('click', onHideBtn);
+        $('#o-gear').removeEventListener('click', onGear);
         $('#o-rail').removeEventListener('mousemove', onRailMove);
         $('#o-rail').removeEventListener('mouseleave', onRailLeave);
         rootEl().removeEventListener('pointerdown', onPointer);

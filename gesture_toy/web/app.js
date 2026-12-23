@@ -74,11 +74,34 @@
   }
 
   // ---------------------------------------------------------------- 共用的小零件
+  // 自己上傳的圖示（img:<雜湊>.png）：帶 token 去拿，變成 blob: 網址給 <img>。
+  // 不用 <img src="/api/icons/…">：那樣 token 得放進網址；而且直接打開那個網址的話，沒有 token 一律 403。
+  const imgCache = new Map(); // 名字 → Promise<blob 網址>
+  function iconUrl(icon) {
+    const name = icon.slice(4);
+    if (!imgCache.has(name)) {
+      imgCache.set(name, fetch('/api/icons/' + encodeURIComponent(name), { headers: { 'X-GestureToy-Token': token } })
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
+        .then((b) => URL.createObjectURL(b))
+        .catch((e) => { imgCache.delete(name); throw e; }));
+    }
+    return imgCache.get(name);
+  }
+  function iconImg(icon, cls) {
+    const img = document.createElement('img');
+    img.className = cls || 'icon-img';
+    img.alt = '';
+    img.decoding = 'async';
+    iconUrl(icon).then((u) => { img.src = u; }).catch(() => { img.replaceWith(Object.assign(document.createElement('span'), { innerHTML: ICON('bolt') })); });
+    return img;
+  }
+
   function iconNode(a, cls) {
     const span = document.createElement('span');
     span.className = cls;
     const name = a.icon || (a.type === 'menu' ? 'stack' : 'bolt');
-    if (window.GTIcons.has(name)) span.innerHTML = ICON(name);
+    if (name.startsWith('img:')) { span.append(iconImg(name)); span.classList.add('is-img'); }
+    else if (window.GTIcons.has(name)) span.innerHTML = ICON(name);
     else if (/^[a-z0-9-]+$/.test(name)) span.innerHTML = ICON('bolt');
     else { span.textContent = name; span.classList.add('is-emoji'); } // emoji 或其他文字
     return span;
@@ -622,6 +645,10 @@
     applyConfig(st.config);
     setCamera(st.camera);
     if (st.hotkey_error) toast('err', st.hotkey_error);
+    if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
+      sessionStorage.setItem('gesturetoy.notice', '1');
+      setTimeout(() => toast('info', st.notice), 900);
+    }
   }
 
   function handle(ev) {
@@ -640,6 +667,7 @@
       case 'config':
         $('#banner').hidden = true;
         applyConfig(ev.config);
+        if (settings) settings.refresh();
         pushFeed('info', 'spark', '設定已重新載入');
         break;
       case 'config_error': {
@@ -678,6 +706,7 @@
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
     if (onModalKey(e)) return;
+    if (settings && settings.isOpen()) { settings.onKey(e); return; }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (!S.config || !layout) return;
     if (!S.visible) {
@@ -686,6 +715,7 @@
     }
     if (e.key === 'Escape' && drawerOpen()) { e.preventDefault(); closeDrawer(); return; }
     if (e.key === 'c' || e.key === 'C') { toggleCamera(); return; }
+    if (e.key === ',') { e.preventDefault(); openSettings(); return; }
     layout.onKey(e);
   }
 
@@ -712,10 +742,20 @@
     requestAnimationFrame(frame);
   }
 
+  // ---------------------------------------------------------------- 設定畫面（settings.js）
+  let settings = null;
+  function openSettings(opts) {
+    if (!settings && window.GTSettings) settings = window.GTSettings(core);
+    if (settings) settings.open(opts || {});
+  }
+  // 設定畫面存檔後：server 會推 config 事件（畫面重畫），這裡只是把新的狀態補上
+  function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
+
   const core = {
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
+    openSettings, settingsSaved, iconImg, token,
     TYPE_LABEL, GESTURE_META, reduceMotion,
   };
 

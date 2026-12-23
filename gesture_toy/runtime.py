@@ -84,6 +84,8 @@ class Runtime:
             model_path=lambda: self.config.camera.model_path, on_done=self.camera_on,
         )
 
+        self.panel = "none"  # 網頁現在開著哪個大畫面：none｜settings｜practice｜box（外殼看這個決定要不要自動收起）
+
         self.ui_visible = True
         self._own_window = False  # 我們自己開的 --app 視窗（不是一般分頁）：只有這種才可以貼到右邊
         self._hotkey_stop = None
@@ -182,6 +184,12 @@ class Runtime:
         self.ui_visible = False
         self.hub.publish({"type": "ui", "op": "hide", "source": source})
         self.platform.minimize_window(WINDOW_TITLE)
+
+    def set_panel(self, panel: str) -> None:
+        self.panel = panel
+        shell = getattr(self, "shell", None)
+        if shell is not None and hasattr(shell, "set_panel"):
+            shell.set_panel(panel)
 
     def ui_toggle(self, source: str = "ui") -> None:
         if self.platform.supports_windows:

@@ -176,9 +176,11 @@
 
     function onCamToggle() { core.toggleCamera(); }
 
+    function onGear() { core.openSettings(); }
+
     return {
-      mount() { $('#cam-toggle').addEventListener('click', onCamToggle); },
-      unmount() { $('#cam-toggle').removeEventListener('click', onCamToggle); },
+      mount() { $('#cam-toggle').addEventListener('click', onCamToggle); $('#grid-gear').addEventListener('click', onGear); },
+      unmount() { $('#cam-toggle').removeEventListener('click', onCamToggle); $('#grid-gear').removeEventListener('click', onGear); },
 
       render(animate) {
         stack = stack.filter((id) => S.config.actions[id] && S.config.actions[id].type === 'menu');
