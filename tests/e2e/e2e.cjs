@@ -1301,7 +1301,63 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P3 光圈與系統檢查（那一包的；P0 先留位置，只改這一段）
+  // server 那一半（鎖定、全螢幕、安全桌面、系統管理員的視窗、光圈）在 tests/test_system.py 用假平台驗；dry-run 的 app 沒辦法
+  // 從外面讓它「鎖定」，所以這裡驗網頁那一半：/api/state 的 system、system 事件的每一種、因鎖定而停的空中滑鼠、
+  // 遊戲中略過的手勢、沒送出的快捷鍵——收得到、說得出原因、主控台零錯誤。
   if (want('p3')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, null, SIDEBAR);
+    await page.addInitScript(() => {
+      window.__p3 = { system: [], core: null };
+      (window.GTParts = window.GTParts || []).push({
+        name: 'p3probe',
+        make(core) {
+          window.__p3.core = core;
+          return { onEvent(ev) { if (ev.type === 'system') window.__p3.system.push(ev); } };
+        },
+      });
+    });
+    await page.goto(app.url);
+    await step('p3: the page gets the system state and every kind of system event, and says why things were not done', async () => {
+      await page.waitForSelector('.o-slot');
+      const st = await api(page, '/api/state');
+      ok(JSON.stringify(st.system) === JSON.stringify({ session: 'active', fullscreen: 'none' }),
+        'state.system is active/none (' + JSON.stringify(st.system) + ')');
+      ok(!JSON.stringify(st).includes('未命名'), 'the foreground window title (dry-run: 未命名 - 記事本) is never in the state');
+      ok(await page.evaluate(() => (window.__p3.core.S.system || {}).session === 'active'), 'the core keeps S.system from the state');
+      const sys = (o) => Object.assign({ type: 'system', session: 'active', fullscreen: 'none', reason: '', secure: false,
+        paused: false, code: '' }, o);
+      const events = [
+        sys({ session: 'locked', reason: '電腦鎖定中', paused: true, code: 'session' }),
+        { type: 'air_mouse', op: 'stop', active: false, reason: 'session',
+          state: { active: false, paused: false, status: 'off', hint: '', reason: 'session', enabled: true } },
+        sys({ session: 'asleep', reason: '電腦鎖定中', paused: true, code: 'session' }),
+        sys({ reason: '歡迎回來：鏡頭開了，手控電腦要再按一次' }),
+        sys({ fullscreen: 'game', reason: '全螢幕遊戲中：手勢先暫停', paused: true, code: 'game' }),
+        { type: 'gesture', gesture: 'pose.thumbs_up', name: '讚', hand: 'right', action: 'next-track', label: '下一首',
+          source: 'gesture', blur: false, practice: false, locked: false, suppressed: 'game', why: '全螢幕遊戲中：手勢先暫停' },
+        sys({ fullscreen: 'video' }),
+        sys({ secure: true, reason: 'Windows 的安全畫面（UAC 的確認、Ctrl+Alt+Del）：手勢先暫停', paused: true, code: 'secure' }),
+        { type: 'action', ok: false, skipped: true, action_id: 'next-track', label: '下一首', action_type: 'hotkey', source: 'ui',
+          message: '沒送出：最前面的視窗是系統管理員權限，Windows 不讓 GestureToy 送鍵給它', output: null, exit_code: null,
+          ui: null, dry_run: true },
+        sys({}),
+      ];
+      await settled(page, 700);  // 連上之後的 0.6 秒是「重播」：那時候的事件只補紀錄、不說原因
+      for (const ev of events) { await inject(page, ev); await settled(page, 60); }
+      await settled(page, 300);
+      const p = await page.evaluate(() => ({
+        n: window.__p3.system.length, last: window.__p3.core.S.system,
+        feed: window.__p3.core.S.feed.map((f) => f.text + ' ' + f.sub).join(' | '),
+      }));
+      ok(p.n === 7, 'a part gets every system event (' + p.n + ')');
+      ok(p.last.session === 'active' && p.last.paused === false && p.last.fullscreen === 'none', 'S.system follows the last event');
+      ok(/全螢幕遊戲中/.test(p.feed), 'a gesture skipped in a game says why in 最近 (' + p.feed + ')');
+      ok(/系統管理員/.test(p.feed), 'a hotkey not sent to an admin window says why (' + p.feed + ')');
+      ok(await page.isVisible('.o-slot'), 'the launcher still works after all of it');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P4 指示、暫停、那條光（那一包的；P0 先留位置，只改這一段）
