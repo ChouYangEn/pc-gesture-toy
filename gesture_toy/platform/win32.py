@@ -230,6 +230,8 @@ class _Win32Api:
         u.GetCursorPos.restype = w.BOOL
         u.GetSystemMetrics.argtypes = (ctypes.c_int,)
         u.GetSystemMetrics.restype = ctypes.c_int
+        u.GetDoubleClickTime.argtypes = ()
+        u.GetDoubleClickTime.restype = w.UINT  # 空中滑鼠：連按兩下的時間（毫秒）
         # 64 位元是 GetWindowLongPtrW；32 位元的 user32 沒有這個名字，只有 GetWindowLongW
         self.get_window_long = (_optional(u, "GetWindowLongPtrW", ctypes.c_ssize_t, (w.HWND, ctypes.c_int))
                                 or _optional(u, "GetWindowLongW", ctypes.c_long, (w.HWND, ctypes.c_int)))

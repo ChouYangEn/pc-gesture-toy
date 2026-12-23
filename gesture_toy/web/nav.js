@@ -7,13 +7,17 @@
 //   - 一個小小的捏的指示（跟著焦點那一格；捏住時收緊）
 //   - 提示「捏住上下選・快速捏一下進入・左右換頁」＋現在停在哪一個（放開本身什麼都不做：navigator.py）
 // 空中滑鼠開著時：最上面一條很明顯的橫幅（Esc／快捷鍵／雙手張開停住都能停），收成一條時那一條也變色。
+//   在動（active）＝紅黃色、會閃；暫停（paused：手不見了、手剛回來還沒穩住）＝灰藍色、不閃，「暫停中：手回到鏡頭前就繼續」；
+//   提醒（hint）：frame＝「快出畫面了」、region＝「到邊了：放下手再回來可以接著移」（換掉下面那一行字，不加高）；
+//   burst＝點太快了、自動暫停一下（暫停的標題換成「點太快了，先暫停一下」）。
 // 這支不執行任何動作；設定檔來的字（球、選項的名字）一律 textContent。
 'use strict';
 (function () {
   const STOP_WORD = {
-    lost: '手離開鏡頭太久', both_palms: '雙手張開停住', esc: 'Esc', hotkey: '快捷鍵', lock: '手勢鎖鎖上了',
-    ui: '', disabled: '設定裡關掉了', shutdown: '', recording: '正在錄手勢',
+    idle: '很久沒看到手', both_palms: '雙手張開停住', esc: 'Esc', hotkey: '快捷鍵', lock: '手勢鎖鎖上了',
+    ui: '', disabled: '設定裡關掉了', shutdown: '', recording: '正在錄手勢', camera: '鏡頭關了',
   };
+  const AIR_HINT = { frame: '快出畫面了', region: '到邊了：放下手再回來可以接著移' };
 
   window.GTNav = function (core) {
     const { S, ICON } = core;
@@ -56,7 +60,7 @@
       const ic = el('span', 'air-banner-icon');
       ic.innerHTML = ICON('cursor');
       const words = el('span', 'air-banner-words');
-      words.append(el('b', '', '空中滑鼠開啟中'), el('small', 'air-banner-how', ''));
+      words.append(el('b', 'air-banner-title', '空中滑鼠開啟中'), el('small', 'air-banner-how', ''));
       const tag = el('span', 'air-banner-tag', '實驗室 · 測試中');
       const stop = el('button', 'air-banner-stop', '停止');
       stop.type = 'button';
@@ -168,13 +172,21 @@
     // ---------------------------------------------------------------- 實驗室：空中滑鼠
     function setAir(state) {
       S.air = Object.assign({}, S.air || {}, state || {});
-      const on = !!S.air.active;
+      const on = !!S.air.active;              // 開著（在動或暫停）
+      const paused = on && !!S.air.paused;
+      const hint = on ? AIR_HINT[S.air.hint] || '' : '';
       document.body.classList.toggle('is-airmouse', on);
+      document.body.classList.toggle('is-airpaused', paused);
       if (!banner) return;
       banner.hidden = !on;
+      banner.classList.toggle('is-paused', paused);
+      banner.classList.toggle('is-hint', !!hint);
+      banner.querySelector('.air-banner-icon').innerHTML = ICON(paused ? 'pause' : 'cursor');
+      banner.querySelector('.air-banner-title').textContent = !paused ? '空中滑鼠開啟中'
+        : S.air.hint === 'burst' ? '點太快了，先暫停一下' : '暫停中：手回到鏡頭前就繼續';
       const keys = S.air.hotkey ? S.air.hotkey.split(' + ').map((k) => k.charAt(0).toUpperCase() + k.slice(1)).join('+') : '';
-      banner.querySelector('.air-banner-how').textContent =
-        '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
+      banner.querySelector('.air-banner-how').textContent = hint
+        || '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
     }
     function stopAir() {
       core.api('/api/lab/air-mouse', { on: false }).then((r) => setAir(r.air_mouse)).catch((e) => core.toast('err', e.message));
@@ -182,8 +194,10 @@
     function onAir(ev) {
       ensure();
       if (ev.op === 'refused') { core.toast('err', ev.message || '空中滑鼠開不了'); return; }
-      if (ev.state) setAir(ev.state); else if ('active' in ev) setAir({ active: !!ev.active });
+      if (ev.state) setAir(ev.state);
+      else if ('active' in ev) setAir({ active: !!ev.active, paused: !!ev.paused, hint: ev.hint || '' }); // pause／resume／hint 也是
       if (ev.op === 'start') core.toast('info', '空中滑鼠開了：食指移動游標、捏一下＝點、捏住＝拖曳');
+      else if (ev.op === 'pause' && ev.reason === 'burst') core.toast('info', '點太快了，先暫停一下');
       else if (ev.op === 'stop') {
         const why = STOP_WORD[ev.reason] !== undefined ? STOP_WORD[ev.reason] : String(ev.reason || '').replace(/^error: /, '出錯：');
         core.toast(String(ev.reason || '').startsWith('error') ? 'err' : 'info', '空中滑鼠停了' + (why ? '（' + why + '）' : ''));

@@ -421,6 +421,8 @@ class Runtime:
     def _set_camera_state(self, state: str, message: str = "") -> None:
         self.camera_state = {"state": state, "message": message}
         self.hub.publish({"type": "camera", **self.camera_state})
+        if state in ("off", "error", "unavailable"):
+            self.air_mouse_stop("camera")  # 空中滑鼠：沒有鏡頭就不會有手回來，「暫停」會騙人：停下來（先放開按著的鍵）
 
     def _on_frame(self, t: float, hands) -> None:
         """鏡頭的一格：0～2 隻手（舊的寫法：一隻手或 None 也收）。"""
@@ -529,8 +531,9 @@ class Runtime:
         return kept
 
     def air_public(self) -> dict[str, Any]:
+        """空中滑鼠給網頁的狀態：``status``＝off｜active｜paused（``active``＝開著，含暫停）、``hint``＝frame｜region｜""。"""
         cfg = self.config.air_mouse
-        return {**self.air.public(), "enabled": cfg.enabled,
+        return {**self.air.public(), "enabled": cfg.enabled, "mapping": cfg.mapping,
                 "hotkey": " + ".join(cfg.hotkey), "hotkey_error": self.air_hotkey_error,
                 "dry_run": bool(getattr(self.air.mouse, "dry_run", False))}
 
@@ -538,7 +541,9 @@ class Runtime:
         if ev.get("op") == "stop":
             self._air_stopped(ev.get("reason", ""))
             return
-        self.hub.publish({"type": "air_mouse", **ev, "active": self.air.active})
+        # pause／resume／hint 也走這裡：橫幅照 paused、hint 換字
+        self.hub.publish({"type": "air_mouse", **ev, "active": self.air.active, "paused": self.air.active and self.air.paused,
+                          "hint": self.air.hint})
 
     def air_mouse_set(self, on: bool, source: str = "ui") -> dict[str, Any]:
         """實驗室的空中滑鼠：開始／停止。要先在設定裡打開（``[air_mouse] enabled``）；開始時沒開鏡頭就開。"""

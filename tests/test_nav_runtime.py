@@ -209,7 +209,7 @@ def test_collapsed_pinch_hold_expands_the_launcher(rt):
 
 # ---------------------------------------------------------------- 空中滑鼠（實驗室）
 
-AIR = MINI + "\n[air_mouse]\nenabled = true\nlost_stop = 1.0\n"
+AIR = MINI + "\n[air_mouse]\nenabled = true\n"
 
 
 def air_rt(tmp_path, platform, text=AIR) -> Runtime:
@@ -236,9 +236,12 @@ def test_air_mouse_start_moves_the_cursor_and_esc_is_registered(tmp_path, platfo
         assert ("hotkey_listener", ("esc",)) in platform.calls  # 開著的時候 Esc＝停
         assert any(e["type"] == "air_mouse" and e["op"] == "start" for e in got)
         assert any(e["type"] == "ui" and e["op"] == "show" for e in got)  # 一定看得到「空中滑鼠開啟中」
-        feed(r, frames2([(0.6, {R: ((0.5, 0.5), (0.7, 0.4), "open")})]))
+        assert state["status"] == "paused" and state["paused"]  # 開了，等手（手穩住才動）
+        feed(r, frames2([(0.5, {R: ((0.5, 0.5), None, "open")}), (0.6, {R: ((0.5, 0.5), (0.7, 0.4), "open")})]))
         moves = [c for c in r.air.mouse.calls if c[0] == "move"]
         assert moves and moves[-1][1] > 0.6
+        assert r.public_state()["air_mouse"]["status"] == "active"
+        assert any(e["type"] == "air_mouse" and e["op"] == "resume" and not e["paused"] for e in got)
         assert not nav(got)  # 空中滑鼠開著：不導覽工具列
     finally:
         r.shutdown()
@@ -260,25 +263,118 @@ def test_both_palms_stop_the_air_mouse_without_locking_gestures(tmp_path, platfo
         r.shutdown()
 
 
-def test_air_mouse_stops_on_lock_hand_loss_and_disable(tmp_path, platform):
+def test_losing_the_hand_pauses_the_air_mouse_and_it_comes_back(tmp_path, platform):
+    """擁有者：「空中滑鼠你不能我離開就自己關掉啊」——手不見＝暫停（還開著），手回來從游標的位置接著移。"""
     r = air_rt(tmp_path, platform)
     try:
         got = capture(r)
         r.air_mouse_set(True)
-        r.ui_lock("ui")
-        assert not r.air.active and r.locked
-        with pytest.raises(GestureError):
-            r.air_mouse_set(True)  # 鎖著不能開
-        r.ui_lock("ui")
-        r.air_mouse_set(True)
-        feed(r, frames2([(0.4, {R: ((0.5, 0.5), None, "open")}), (1.3, {})]))
-        assert not r.air.active
-        assert any(e["type"] == "air_mouse" and e["op"] == "stop" and e["reason"] == "lost" for e in got)
-        r.air_mouse_set(True)
-        r.apply_config(configmod.parse(MINI))  # 設定裡關掉：馬上停
-        assert not r.air.active
+        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.6, {R: ((0.5, 0.5), None, "pinch")}),
+                         (10.0, {})]))
+        assert r.air.active and r.air.mouse.down == set()  # 拖曳中手不見：鍵放開了，但沒有關掉
+        st = r.public_state()["air_mouse"]
+        assert st["active"] and st["paused"] and st["status"] == "paused"
+        assert any(e["type"] == "air_mouse" and e["op"] == "pause" and e["paused"] and e["active"] for e in got)
+        assert not any(e["type"] == "air_mouse" and e["op"] == "stop" for e in got)
+        before = r.air.mouse.pos
+        feed(r, frames2([(0.6, {R: ((0.3, 0.6), None, "open")})], t0=11.2))  # 回來在別的地方
+        assert r.air_public()["status"] == "active" and r.air.mouse.pos == before  # 沒有跳
+        assert any(e["type"] == "air_mouse" and e["op"] == "resume" for e in got)
     finally:
         r.shutdown()
+
+
+def test_changing_gesture_settings_keeps_the_paused_air_mouse_and_the_camera(tmp_path, platform):
+    """改手勢的設定（靈敏度、武裝時間）不會重開鏡頭（camera.needs_restart），所以也不會把暫停中的空中滑鼠關掉；
+    只有鏡頭真的關了、壞了才停（上面的 ``camera``）。"""
+    r = air_rt(tmp_path, platform)
+    restarts = []
+    r.camera_restart = lambda: restarts.append(1)
+    try:
+        got = capture(r)
+        r.air_mouse_set(True)
+        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (2.0, {})]))
+        assert r.air.active and r.air.status == "paused"
+        r.apply_config(configmod.parse(AIR + '\n[gestures]\nsensitivity = "strict"\narm_hold = 0.7\n'))
+        assert r.config.detector.arm_hold == 0.7  # 新的設定真的套上了
+        assert restarts == [] and r.air.active and r.air.status == "paused"
+        assert not any(e["type"] == "air_mouse" and e["op"] == "stop" for e in got)
+    finally:
+        r.shutdown()
+
+
+def test_old_lost_stop_in_the_file_is_accepted_but_no_longer_stops_it(tmp_path, platform, caplog):
+    configmod._noted.discard("air_mouse.lost_stop")
+    text = MINI + "\n[air_mouse]\nenabled = true\nlost_stop = 3.0\n"  # 以前的範例設定就是這樣寫的
+    with caplog.at_level("INFO", logger="gesture_toy.config"):
+        cfg = configmod.parse(text)  # 不報錯
+        configmod.parse(text)
+    assert cfg.air_mouse.idle_off == 0 and cfg.air_mouse.mapping == "relative"
+    assert sum("lost_stop" in rec.getMessage() for rec in caplog.records) == 1  # 說一次就好
+    r = air_rt(tmp_path, platform, text)
+    try:
+        r.air_mouse_set(True)
+        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (5.0, {})]))
+        assert r.air.active and r.air.status == "paused"
+    finally:
+        r.shutdown()
+
+
+STOPS = {"esc": "esc", "hotkey": "hotkey", "both_palms": "both_palms", "lock": "lock", "banner": "ui",
+         "disabled": "disabled", "recording": "recording", "shutdown": "shutdown", "error": "error: ",
+         "camera": "camera"}
+
+
+@pytest.mark.parametrize("how", list(STOPS))
+def test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button(tmp_path, platform, how):
+    hotkeys: dict[tuple, object] = {}
+    real = platform.start_hotkey_listener
+    platform.start_hotkey_listener = lambda keys, cb: (hotkeys.__setitem__(tuple(keys), cb), real(keys, cb))[1]
+    r = air_rt(tmp_path, platform, AIR + '\n[gestures.bindings]\n"two.both_open" = "ui.lock"\n')
+    done = False
+    try:
+        r.start()
+        got = capture(r)
+        r.air_mouse_set(True)
+        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.8, {R: ((0.5, 0.5), None, "pinch")})]))
+        assert r.air.mouse.down == {"left"} and r.air.status == "active"  # 拖曳中
+        t = 1.4
+        if how == "esc":
+            hotkeys[("esc",)]()
+        elif how == "hotkey":
+            hotkeys[("ctrl", "alt", "m")]()
+        elif how == "both_palms":
+            feed(r, frames2([(1.6, {"left": ((0.3, 0.5), None, "open"), R: ((0.7, 0.5), None, "open")})], t0=t))
+        elif how == "lock":
+            r.ui_lock("ui")
+        elif how == "banner":
+            r.air_mouse_set(False, "ui")
+        elif how == "disabled":
+            r.apply_config(configmod.parse(MINI))
+        elif how == "recording":
+            r.record_start("pose", "air_test", 3)
+            feed(r, frames2([(0.1, {R: ((0.5, 0.5), None, "pinch")})], t0=t))
+        elif how == "shutdown":
+            r.shutdown()
+            done = True
+        elif how == "error":
+            def broken(u, v):
+                raise RuntimeError("SendInput 被擋掉")
+            r.air.mouse.move = broken
+            feed(r, frames2([(0.4, {R: ((0.5, 0.5), (0.7, 0.5), "pinch")})], t0=t))
+        elif how == "camera":
+            r._set_camera_state("error", "鏡頭執行緒失敗")  # 鏡頭壞了：不會有手回來，不能停在「暫停」
+        assert wait_for(lambda: not r.air.active)
+        assert r.air.mouse.down == set() and r.air.status == "off"
+        reason = STOPS[how]
+        assert any(e["type"] == "air_mouse" and e["op"] == "stop" and e["reason"].startswith(reason) for e in got)
+        assert r.air_public()["status"] == "off" and not r.air_public()["paused"]
+        if how == "lock":
+            with pytest.raises(GestureError):
+                r.air_mouse_set(True)  # 鎖著不能開
+    finally:
+        if not done:
+            r.shutdown()
 
 
 def test_air_mouse_hand_does_not_fire_gestures(tmp_path, platform):
@@ -369,15 +465,19 @@ def problems(text: str) -> str:
 
 def test_new_sections_are_validated_with_hints():
     text = problems('\n[navigation]\nhand = "both"\nstep = 9\nacceleraton = "high"\nsummon_hold = 0.1\n'
-                    '[air_mouse]\nmargin_x = 0.6\nhotkey = ["ctrl", "alt", "space"]\nbeta = -1\n'
+                    '[air_mouse]\nmargin_x = 0.6\nhotkey = ["ctrl", "alt", "space"]\nbeta = -1\nmapping = "relatve"\n'
+                    'idle_off = 300\n'
                     '[app]\nstart_view = "grid"\n')
     for want in ("[navigation].hand", "[navigation].step", "'acceleration'", "[navigation].summon_hold",
-                 "[air_mouse].margin_x", "[air_mouse].hotkey", "[air_mouse].beta", "[app].start_view"):
+                 "[air_mouse].margin_x", "[air_mouse].hotkey", "[air_mouse].beta", "[app].start_view",
+                 "[air_mouse].mapping", "'relative'", "[air_mouse].idle_off"):
         assert want in text, want
+    assert "-1" in problems('\n[air_mouse]\nidle_off = -1\n')
     ok = configmod.parse(MINI + '\n[navigation]\nhand = "right"\npointer = true\nacceleration = "off"\nsummon_hold = 0\n'
-                         '[air_mouse]\nenabled = true\nhotkey = []\nscroll = true\n')
+                         '[air_mouse]\nenabled = true\nhotkey = []\nscroll = true\nmapping = "absolute"\nidle_off = 30\n')
     assert ok.navigation.hand == "right" and ok.navigation.pointer and ok.navigation.summon_hold == 0
     assert ok.air_mouse.enabled and ok.air_mouse.hotkey == () and ok.air_mouse.scroll
+    assert ok.air_mouse.mapping == "absolute" and ok.air_mouse.idle_off == 30.0
 
 
 def test_snap_thresholds_are_settings_and_the_old_cancel_hold_is_accepted(caplog):
@@ -388,11 +488,13 @@ def test_snap_thresholds_are_settings_and_the_old_cancel_hold_is_accepted(caplog
     text = problems("\n[navigation]\ntap_max = 3\ntap_move = 0\ntapmove = 0.2\n")
     for want in ("[navigation].tap_max", "[navigation].tap_move", "'tap_move'"):
         assert want in text, want
-    # 舊設定檔的 cancel_hold（捏住不動 3 秒再放開＝取消）：照樣讀得進來、不再有作用，log 說一聲可以刪
+    # 舊設定檔的 cancel_hold（捏住不動 3 秒再放開＝取消）：照樣讀得進來、不再有作用，log 說一聲可以刪（一個行程說一次）
+    configmod._noted.discard("[navigation].cancel_hold")
     with caplog.at_level("INFO", logger="gesture_toy.config"):
         old = configmod.parse(MINI + "\n[navigation]\ncancel_hold = 3.0\nstep = 0.4\n")
+        configmod.parse(MINI + "\n[navigation]\ncancel_hold = 3.0\n")
     assert old.navigation.step == 0.4 and not hasattr(old.navigation, "cancel_hold")
-    assert "cancel_hold" in caplog.text
+    assert caplog.text.count("cancel_hold") == 1
 
 
 def test_settings_screen_can_write_the_new_sections(tmp_path):
@@ -415,6 +517,13 @@ def test_settings_screen_can_write_the_new_sections(tmp_path):
     with pytest.raises(SettingsError) as exc:  # 同一個驗證器：不合格的整批不寫
         store.apply([{"op": "set_section", "section": "air_mouse", "values": {"margin_x": 0.9}}], store.rev())
     assert any("margin_x" in p for p in exc.value.problems)
+    # 舊的 lost_stop 還在檔案裡也存得了；實驗室那一頁存檔時送 null 把它拿掉
+    path.write_text(path.read_text(encoding="utf-8") + "lost_stop = 3.0\n", encoding="utf-8")  # [air_mouse] 在最後
+    assert configmod.load(path).air_mouse.margin_x == 0.2
+    store = Store(path)
+    cfg = store.apply([{"op": "set_section", "section": "air_mouse",
+                        "values": {"mapping": "relative", "idle_off": 10, "lost_stop": None}}], store.rev())
+    assert cfg.air_mouse.idle_off == 10 and "lost_stop" not in path.read_text(encoding="utf-8")
 
 
 def test_fake_camera_demo_never_drives_the_toolbar(tmp_path, platform):

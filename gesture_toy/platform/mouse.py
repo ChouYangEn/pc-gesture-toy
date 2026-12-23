@@ -1,4 +1,5 @@
-"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動。
+"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動、讀游標在哪、
+系統的「連按兩下」時間。
 
 座標一律是**主螢幕**上的 0～1（左上 (0, 0)、右下 (1, 1)）；換成像素是這一層的事。
 
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
 
 BUTTONS = ("left", "right")
 WHEEL_DELTA = 120  # 一格滾輪
+DOUBLE_CLICK = 0.5  # 系統的「連按兩下」時間（秒）：讀不到時用這個（Windows 的預設是 500 ms）
 
 INPUT_MOUSE = 0
 MOUSEEVENTF_MOVE = 0x0001
@@ -66,6 +68,15 @@ class Mouse(ABC):
         self.button(which, True)
         self.button(which, False)
 
+    def position(self) -> tuple[float, float] | None:
+        """游標現在在主螢幕的哪裡（0～1；在別的螢幕上會超出 0～1）。不知道回 None。
+        空中滑鼠暫停後「接著移」用它：暫停時用真的滑鼠移過，也從游標現在的位置接著走。"""
+        return None
+
+    def double_click_time(self) -> float:
+        """兩次按下之間多久以內算「連按兩下」（秒）。空中滑鼠的連點兩下在這個時間內、同一個點送出。"""
+        return DOUBLE_CLICK
+
 
 def _check_button(which: str) -> None:
     if which not in BUTTONS:
@@ -105,6 +116,9 @@ class DryRunMouse(Mouse):
 
     def scroll(self, notches: int) -> None:
         self._log("scroll", int(notches))
+
+    def position(self) -> tuple[float, float] | None:
+        return self.pos
 
 
 class MacMouse(Mouse):
@@ -198,6 +212,18 @@ class WindowsMouse(Mouse):
     def move(self, u: float, v: float) -> None:
         primary, virtual = self._metrics()
         self._send([move_event(u, v, primary, virtual)])
+
+    def double_click_time(self) -> float:
+        get = getattr(self.platform.api.user32, "GetDoubleClickTime", None)  # 毫秒（控制台「滑鼠」裡調的那個）
+        ms = get() if get is not None else 0
+        return ms / 1000 if ms and ms > 0 else DOUBLE_CLICK
+
+    def position(self) -> tuple[float, float] | None:
+        pos = self.platform.cursor_pos()  # 實體像素；鎖定畫面、UAC 的安全桌面時拿不到
+        if pos is None:
+            return None
+        (w, h), _virtual = self._metrics()
+        return pos[0] / max(1, w - 1), pos[1] / max(1, h - 1)  # primary_pixel 反過來
 
     def button(self, which: str, down: bool) -> None:
         self._send([button_event(which, down)])

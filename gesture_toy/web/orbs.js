@@ -71,6 +71,14 @@
     let glyphName = '';
     let lockShown = false;  // 狀態那一疊畫的時候手勢鎖是什麼（變了就重畫）
     let airShown = false;   // 空中滑鼠是不是開著（一樣：變了就重畫）
+    let airWord = '';       // 那一列的小字（開著／暫停中／點太快了）：變了也重畫
+    // 空中滑鼠那一列的小字：跟 nav.js 的橫幅同一套說法（暫停＝手不見了或剛回來還沒穩住；burst＝點太快了）
+    function airSub(keys) {
+      const a = S.air || {};
+      if (!a.active) return '關著 · ' + (keys || '按這裡') + ' 開始';
+      if (a.paused) return (a.hint === 'burst' ? '點太快了，先暫停一下' : '暫停中：手回到鏡頭前就繼續') + ' · Esc 停';
+      return '開著：食指移動游標 · Esc 停';
+    }
     let kbd = false;        // 最近是用鍵盤（才畫焦點圈、移動時才跳名字）；一碰滑鼠就關掉
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
@@ -595,7 +603,8 @@
         am.dataset.on = airShown ? 'true' : 'false';
         am.append(el('span', 'o-switch-knob'));
         const keys = ((S.config.air_mouse || {}).hotkey || []).join('+');
-        const airRow = add('cursor', '空中滑鼠（實驗室）', airShown ? '開著：食指移動游標 · Esc 停' : '關著 · ' + (keys || '按這裡') + ' 開始',
+        airWord = airSub(keys);
+        const airRow = add('cursor', '空中滑鼠（實驗室）', airWord,
           am, () => core.api('/api/lab/air-mouse', { on: !(S.air && S.air.active) }).catch((e) => core.toast('err', e.message)), '#fbbf24');
         airRow.setAttribute('role', 'switch');
         airRow.setAttribute('aria-checked', airShown ? 'true' : 'false');
@@ -959,7 +968,8 @@
             $('#o-cam-privacy').hidden = !st.privacy;
             const sw = $('#o-cam-switch');
             if (sw.dataset.on !== String(st.on) || sw.dataset.err !== String(S.camera.state === 'error')
-              || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
+              || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)
+              || ((S.config.air_mouse || {}).enabled && airWord !== airSub(((S.config.air_mouse || {}).hotkey || []).join('+')))) renderStack(false);
           }
         }
       },

@@ -92,18 +92,20 @@ summon_hold = 0.8           # 收起來時捏住不動幾秒展開（0＝不用�
 
 [air_mouse]
 # 實驗室（測試中）：食指尖移動電腦的滑鼠游標，捏一下＝左鍵、捏住＝拖曳、大拇指碰中指＝右鍵。
-# 它可以點到任何東西：預設關。打開之後用 hotkey 開始／停止；開著的時候 Esc、雙手張開停住也會停，
-# 手不見 lost_stop 秒自動停（docs/security.md「實驗室：空中滑鼠」）。
+# 它可以點到任何東西：預設關。打開之後用 hotkey 開始／停止；開著的時候 Esc、雙手張開停住也會停
+# （docs/security.md「實驗室：空中滑鼠」）。手離開鏡頭只是「暫停」（不會關掉）：鍵馬上放開、游標留在原地，
+# 手回來等一下下（0.4 秒）就從游標現在的位置接著移。（舊的 lost_stop 不用了，留著也沒關係）
 enabled = false
 hand = "any"                # any | left | right
-margin_x = 0.15             # 鏡頭畫面左右各扣多少不用：中間那一塊對到整個主螢幕（手不用伸到鏡頭邊上）
+mapping = "relative"        # relative＝接著移（像滑鼠：手放下再回來接著走）| absolute＝指哪到哪
+margin_x = 0.15             # 鏡頭畫面左右各扣多少不用：中間那一塊＝整個主螢幕那麼大（手不用伸到鏡頭邊上）
 margin_y = 0.15
 min_cutoff = 1.0            # 平滑（1€ 濾波）：越小越穩、但越黏
 beta = 2.0                  # 越大，手快的時候越跟手
-acceleration = "off"        # off＝手指在哪、游標就在哪 | low | high（像滑鼠：慢的時候準、快的時候遠）
+acceleration = "off"        # off | low | high（像滑鼠：慢的時候準、快的時候遠；只在 relative 有用）
 right_click = true          # 大拇指碰中指＝右鍵
 scroll = false              # 食指＋中指上下移動＝捲動（還不穩，預設關）
-lost_stop = 3.0             # 手不見幾秒自動停
+idle_off = 0                # 手不見幾「分鐘」就自動關掉；0＝不關（手不見只是暫停）
 hotkey = ["ctrl", "alt", "m"]   # 開始／停止
 
 [gesture_box]
