@@ -18,7 +18,7 @@ English summary: [at the end of this file](#english).
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python -m pytest                 # 全部測試，幾秒內跑完；不需要鏡頭、不送真的按鍵
-.\.venv\Scripts\python -m gesture_toy             # 起來（--dry-run：什麼都不真的做，只記錄）
+.\.venv\Scripts\python -m gesture_toy --dry-run   # 起來，但什麼都不真的做、只記錄（試設定用）
 .\.venv\Scripts\python -m gesture_toy --fake-camera   # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
 ```
 
@@ -49,7 +49,7 @@ python3 -m venv .venv
 | HTTP API **只能用設定檔裡的 id 執行動作**；永遠不加「執行請求內容（指令、網址、路徑）」的端點。加端點要更新 `tests/test_server.py` 的白名單並在 `docs/security.md` 寫一行 | 你正在瀏覽的網頁不能叫你的電腦做事 | `test_server.py` |
 | 鏡頭影像只在記憶體裡：套件裡不准出現 `imwrite`／`imencode`／`VideoWriter`／`imshow` | 影像不落地、不上網、不送給網頁（網頁只拿 21 個點） | `test_rules.py` |
 | 鏡頭是選配：`import cv2`／`mediapipe` 只能在真的開鏡頭的那條路上 | 沒裝鏡頭套件其他功能照常 | `test_library_catalog.py`、`test_runtime.py` |
-| 平台相關的東西只在 `gesture_toy/platform/`；使用者資料放哪只在 `gesture_toy/paths.py` | 之後才加得了 macOS；exe 不准寫東西在自己旁邊 | `test_win32.py`、`test_settings.py` |
+| 平台相關的東西只在 `gesture_toy/platform/`；使用者資料放哪只在 `gesture_toy/paths.py` | 之後才加得了 macOS；exe 不准寫東西在自己旁邊 | `test_settings.py::test_config_dir_per_system`、`test_packaging.py::test_frozen_app_keeps_user_data_out_of_its_folder`（平台層的界線靠 review） |
 | 網頁裡設定檔來的字一律 `textContent`；沒有 SPA 框架、沒有 build step、不從網路載字型或腳本 | 沒有 XSS 入口；CSP `script-src 'self'` | `test_web.py` |
 
 ## 怎麼加一種動作（`type`）
