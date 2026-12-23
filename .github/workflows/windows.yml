@@ -1,0 +1,272 @@
+# Windows CI：測試、start.bat check、建 GestureToy.exe 並自我檢查、上傳 zip。說明：docs/build.md
+#
+# 只有一個 job（私有 repo 的 Windows 分鐘數算兩倍）。重要的步驟都是 continue-on-error：一步壞了下一步照做，
+# 最後的「Verdict」一次判定 job 的成敗——推一次就看得到全部的結果。
+# 每個結果都寫成 annotation（不用下載 log，API 就讀得到）＋ step summary（run 頁面上的表格）：
+#   gh api "repos/<owner>/<repo>/actions/runs?branch=<branch>&per_page=5"
+#   gh api repos/<owner>/<repo>/actions/runs/<run_id>/jobs
+#   gh api repos/<owner>/<repo>/check-runs/<job_id>/annotations
+# 刻意不設 PYTHONUTF8：runner 的系統編碼是 cp1252，漏寫 encoding= 的中文讀寫會在這裡炸（跟擁有者的 cp950 一樣）。
+name: windows
+
+on:
+  push:
+    branches: [claude/peaceful-heisenberg-vxnfbc]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (tests, start.bat, exe)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write  # 只有最後一步（gh release create）用到；其他步驟不碰 GitHub
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      GESTURE_TOY_MODEL_CACHE: ${{ github.workspace }}\build\model
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      # 3.12：mediapipe／opencv／numpy 都有 Windows wheel，也是 start.bat 優先挑的版本（docs/build.md「Python 版本」）
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements*.txt
+            packaging/requirements-build.txt
+
+      # 裝 repo 根的每一個 requirements*.txt（本體、鏡頭、測試，以及之後新增的）＋ 釘死版本的 PyInstaller
+      - name: Install packages
+        id: install
+        run: |
+          New-Item -ItemType Directory -Force reports | Out-Null
+          $reqs = @(Get-ChildItem -Name -Filter 'requirements*.txt' | Sort-Object)
+          $argv = @()
+          foreach ($r in $reqs) { $argv += @('-r', $r) }
+          $argv += @('-r', 'packaging/requirements-build.txt')
+          Write-Host "python -m pip install $($argv -join ' ')"
+          python -m pip install @argv
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error title=pip install::pip install failed (exit $LASTEXITCODE) for $($reqs -join ', ') + packaging/requirements-build.txt"
+            exit 1
+          }
+          python packaging/ci_report.py versions
+          exit 0
+
+      - name: Tests (pytest on Windows)
+        id: tests
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          python -m pytest -q -rfE -p no:cacheprovider --junitxml=reports/junit.xml
+          exit $LASTEXITCODE
+
+      - name: Report tests
+        id: tests_report
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python packaging/ci_report.py junit reports/junit.xml
+
+      # 不准卡住：GESTURE_TOY_NONINTERACTIVE=1 讓 start.bat 不問、不 pause；stdin 再接 nul 當保險
+      - name: start.bat check (non-interactive)
+        id: startbat
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GESTURE_TOY_NONINTERACTIVE: "1"
+        run: |
+          cmd /d /c "start.bat check < nul" *> reports/start-bat.txt
+          $code = $LASTEXITCODE
+          Get-Content reports/start-bat.txt
+          if ($code -ne 0) {
+            Write-Host "::error title=start.bat check::start.bat check exited with $code (its output is in the job summary)"
+            exit 1
+          }
+          exit 0
+
+      - name: Report start.bat check
+        id: startbat_report
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python packaging/ci_report.py text reports/start-bat.txt --title "start.bat check"
+
+      # one-folder、視窗程式（沒有主控台）；手部模型在 spec 裡用固定網址＋SHA-256 下載後帶進去
+      - name: Build GestureToy.exe (PyInstaller, one folder)
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          python -m PyInstaller --noconfirm --clean --log-level WARN --workpath build/pyinstaller --distpath dist packaging/gesture_toy.spec *> reports/pyinstaller.txt
+          $code = $LASTEXITCODE
+          Get-Content reports/pyinstaller.txt
+          python packaging/ci_report.py grep reports/pyinstaller.txt --title PyInstaller --pattern "WARNING|ERROR" --max 3
+          if ($code -ne 0 -or -not (Test-Path dist/GestureToy/GestureToy.exe)) {
+            python packaging/ci_report.py tail reports/pyinstaller.txt --title "PyInstaller failed (exit $code)"
+            exit 1
+          }
+          exit 0
+
+      # 視窗程式：PowerShell 不會等它，要 Start-Process＋WaitForExit。APPDATA／LOCALAPPDATA 換成暫存資料夾
+      # （只在這一步：pip 的快取也在 LOCALAPPDATA），並確認 exe 沒有把任何東西寫在自己旁邊
+      - name: Selftest of the built exe
+        id: selftest
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'appdata'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'localappdata'
+          New-Item -ItemType Directory -Force $env:APPDATA, $env:LOCALAPPDATA | Out-Null
+          python packaging/ci_report.py files dist/GestureToy reports/dist-files.txt
+          $report = Join-Path $PWD 'reports/selftest.txt'
+          $p = Start-Process -FilePath 'dist/GestureToy/GestureToy.exe' -ArgumentList @('--selftest', "`"$report`"") -PassThru
+          $null = $p.Handle  # 先拿 handle，ExitCode 才讀得到
+          if (-not $p.WaitForExit(180000)) {
+            Stop-Process -Id $p.Id -Force
+            Write-Host "::error title=selftest::GestureToy.exe --selftest did not finish in 180 s (stuck on a message box?)"
+            exit 1
+          }
+          $code = $p.ExitCode
+          if (Test-Path $report) { Get-Content $report -Encoding utf8 } else { Write-Host "(no selftest report was written)" }
+          $crash = Join-Path $env:LOCALAPPDATA 'GestureToy/logs/crash.txt'
+          if (Test-Path $crash) { Copy-Item $crash reports/crash.txt; Get-Content $crash -Encoding utf8 }
+          python packaging/ci_report.py newfiles dist/GestureToy reports/dist-files.txt --title selftest
+          if ($LASTEXITCODE -ne 0) { $code = 1 }
+          if ($code -ne 0) {
+            Write-Host "::error title=selftest::GestureToy.exe --selftest failed (exit $code)"
+            exit 1
+          }
+          exit 0
+
+      - name: Report selftest
+        id: selftest_report
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python packaging/ci_report.py text reports/selftest.txt --title "GestureToy.exe --selftest"
+
+      # 真的照使用者的方式起一次（不開視窗），等首頁出來再關掉；設定檔應該出現在 %APPDATA%\GestureToy
+      - name: Start the exe for real and load its page
+        id: live
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'appdata'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'localappdata'
+          $port = 8799
+          $p = Start-Process -FilePath 'dist/GestureToy/GestureToy.exe' -ArgumentList @('--no-browser', '--port', "$port") -PassThru
+          $null = $p.Handle
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $p.HasExited; $i++) {
+            Start-Sleep -Milliseconds 500
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 -Uri "http://127.0.0.1:$port/"
+              if ($r.StatusCode -eq 200 -and $r.Content -match 'GestureToy') { $ok = $true; break }
+            } catch { }
+          }
+          $exited = $p.HasExited
+          $exitText = 'still running'
+          if ($exited) { $exitText = "exit code $($p.ExitCode)" } else { Stop-Process -Id $p.Id -Force }
+          Start-Sleep -Milliseconds 500
+          foreach ($f in 'gesture-toy.log', 'last-exit.txt', 'crash.txt') {
+            $x = Join-Path $env:LOCALAPPDATA "GestureToy/logs/$f"
+            if (Test-Path $x) { Write-Host "--- $f"; Get-Content $x -Encoding utf8 -Tail 40 }
+          }
+          python packaging/ci_report.py newfiles dist/GestureToy reports/dist-files.txt --title "live start"
+          $clean = ($LASTEXITCODE -eq 0)
+          python packaging/ci_report.py userdata (Join-Path $env:APPDATA 'GestureToy') (Join-Path $env:LOCALAPPDATA 'GestureToy') --title "user data"
+          if (-not (Test-Path (Join-Path $env:APPDATA 'GestureToy/actions.toml'))) {
+            Write-Host "::warning title=live start::no settings file at %APPDATA%\GestureToy\actions.toml after a real start"
+          }
+          if (-not $ok) {
+            Write-Host "::error title=live start::GestureToy.exe did not serve its page on port $port within 30 s ($exitText)"
+            exit 1
+          }
+          if (-not $clean) { exit 1 }
+          Write-Host "::notice title=live start::GestureToy.exe served its page on 127.0.0.1:$port"
+          exit 0
+
+      - name: Zip the one-folder build
+        id: bundle
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: python packaging/ci_report.py bundle dist/GestureToy dist/GestureToy-windows-x64.zip
+
+      # archive: false＝直接上傳這一個 zip（下載下來就是 GestureToy-windows-x64.zip，不會 zip 裡再包 zip）
+      - name: Upload GestureToy-windows-x64.zip
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' && steps.selftest.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/GestureToy-windows-x64.zip
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload CI reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-reports
+          path: reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Verdict
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME_INSTALL: ${{ steps.install.outcome }}
+          SUMMARY_INSTALL: ${{ steps.install.outputs.summary }}
+          OUTCOME_TESTS: ${{ steps.tests.outcome }}
+          SUMMARY_TESTS: ${{ steps.tests_report.outputs.summary }}
+          OUTCOME_STARTBAT: ${{ steps.startbat.outcome }}
+          SUMMARY_STARTBAT: ${{ steps.startbat_report.outputs.summary }}
+          OUTCOME_BUILD: ${{ steps.build.outcome }}
+          OUTCOME_SELFTEST: ${{ steps.selftest.outcome }}
+          SUMMARY_SELFTEST: ${{ steps.selftest_report.outputs.summary }}
+          OUTCOME_LIVE: ${{ steps.live.outcome }}
+          OUTCOME_BUNDLE: ${{ steps.bundle.outcome }}
+          SUMMARY_BUNDLE: ${{ steps.bundle.outputs.summary }}
+        run: python packaging/ci_report.py verdict
+
+      # 全部綠了才發 Release（同一個 run，不另外花分鐘數）：預覽版——還沒在真的 webcam 上試過。
+      # tag＝v<pyproject.toml 的版本>、指到這次的 commit；那個 tag 已經存在就跳過（之後的 push 不會失敗、不會重複發）。
+      # 要發新版：把 pyproject.toml 與 gesture_toy/__init__.py 的版本一起往上加。
+      - name: Publish the GitHub prerelease
+        id: release
+        if: >-
+          ${{ success() && steps.tests.outcome == 'success' && steps.startbat.outcome == 'success'
+          && steps.build.outcome == 'success' && steps.selftest.outcome == 'success'
+          && steps.live.outcome == 'success' && steps.bundle.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = python packaging/ci_report.py version
+          if ($LASTEXITCODE -ne 0) { Write-Host $version; exit 1 }
+          $tag = "v$version"
+          gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "::notice title=release::tag $tag already exists, so no new release was made (bump the version in pyproject.toml and gesture_toy/__init__.py to publish another)"
+            exit 0
+          }
+          python packaging/ci_report.py notes packaging/release-notes.md dist/GestureToy-windows-x64.zip reports/release-notes.md --version $version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          gh release create $tag dist/GestureToy-windows-x64.zip --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "GestureToy $tag (Windows x64)" --notes-file reports/release-notes.md --prerelease
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error title=release::gh release create $tag failed (exit $LASTEXITCODE)"
+            exit 1
+          }
+          $url = gh release view $tag --repo $env:GITHUB_REPOSITORY --json url --jq .url
+          Write-Host "::notice title=release::published $tag as a prerelease: $url"
+          exit 0

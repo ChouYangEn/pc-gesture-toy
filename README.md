@@ -96,6 +96,21 @@ start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟�
 - 選單裡任何一列：滑鼠停著右上角會出現一支筆（或按右鍵）＝直接編輯它；網址會直接跳到網址那一格。
 - 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`；exe 版本已經包好了）。
 
+### 不想裝 Python：直接下載 GestureToy.exe
+
+GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → **GestureToy-windows-x64.zip**
+（還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run → **Artifacts**）。
+解壓後雙擊 `GestureToy\GestureToy.exe`：
+
+- 第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
+- **整個資料夾一起留著**（`_internal\` 是它的 Python 與套件）；鏡頭套件與手部模型都已經在裡面，不用另外裝、不連網。
+- 設定檔在 `%APPDATA%\GestureToy\actions.toml`（第一次執行時從範例建立；跟 start.bat 版用的是同一份）、
+  log 在 `%LOCALAPPDATA%\GestureToy\logs\`——都不在 exe 旁邊，升級不會不見。
+- 沒有黑色主控台；出錯會跳訊息框。結束：系統匣的 GestureToy 圖示 →「結束」。
+  自我檢查：`start /wait GestureToy.exe --selftest %TEMP%\gt.txt`。
+
+下載、第一次執行（SmartScreen、防毒誤判）、自己用 `tools\build-exe.bat` 建、CI 做了什麼：[docs/build.md](docs/build.md)。
+
 ### 用 PowerShell 或手動
 
 ```powershell
@@ -433,6 +448,7 @@ gesture_toy/
   __main__.py        python -m gesture_toy：讀設定、起 server、開視窗（原生外殼或瀏覽器）
   doctor.py          環境檢查（start.bat 呼叫；只用標準庫）；Python 版本範圍 PY_MIN／CAMERA_PY_MAX
   paths.py           你的設定、備份、圖示、本機狀態放在哪（第一次從範例複製、搬舊的 config/actions.toml）
+  selftest.py        --selftest：檢查這一份程式本身（打包好的 exe 建完就跑它）
   config.py          設定檔讀取與驗證（一次列出所有錯誤）；手勢綁定只在 Config.resolve_binding 查
   settings.py        設定畫面的寫入：tomlkit 保留註解、同一個驗證器、樂觀鎖、備份、匯入匯出
   icons.py           自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
@@ -444,14 +460,16 @@ gesture_toy/
   shell/             原生視窗：edge.py（滑鼠碰邊的狀態機）、webview.py（pywebview＋系統匣）、art.py（系統匣圖示）
   platform/          Windows（SendInput、視窗、游標、工作區）、dry-run、瀏覽器、選檔視窗（dialogs.py）
   gestures/          landmarks、detector（一隻手的武裝／滑動）、hands（兩隻手、捏、指標、雙手）、registry（手勢名稱）、
-                     camera（鏡頭）、model（模型快取）、synthetic（合成的手）
+                     camera（鏡頭）、model（模型快取）、synthetic（合成的手）、library/（30 個內建手勢＋自訂手勢，docs/gestures.md）
   web/               index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                      settings.js（設定）＋practice.js（練習場、手勢盒）、icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）
 tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
-tools/               start.ps1、autostart.ps1、screenshots.cjs
+tools/               start.ps1、autostart.ps1、screenshots.cjs、build-exe.bat（自己建 GestureToy.exe）
 start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
-docs/                research.md、security.md、trial-week.md、roadmap.md、screenshots/
+packaging/           GestureToy.exe 的 PyInstaller spec、入口、圖示、授權清單（docs/build.md）
+.github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、發 prerelease
+docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（exe 與 CI）、gestures.md（手勢目錄）、screenshots/
 ```
 
 ## 開發
@@ -466,4 +484,6 @@ docs/                research.md、security.md、trial-week.md、roadmap.md、sc
 ## 授權
 
 [Apache-2.0](LICENSE)。相依套件：FastAPI（MIT）、Uvicorn（BSD-3-Clause）、tomlkit（MIT）、Windows 上的 pywebview（BSD-3-Clause）
-與 pystray（LGPL-3.0）、選配的 MediaPipe（Apache-2.0）與 OpenCV（Apache-2.0）；原始碼版本用 pip 安裝，不重新散布它們。
+與 pystray（LGPL-3.0）、選配的 MediaPipe（Apache-2.0）與 OpenCV（Apache-2.0）；從原始碼跑時用 pip 安裝，不重新散布它們。
+GestureToy.exe 例外：它把 Python 與這些套件一起打包，每一個的授權全文在 exe 旁邊的 `_internal\THIRD-PARTY-LICENSES.txt`
+（[docs/build.md](docs/build.md)）。

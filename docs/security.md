@@ -182,6 +182,8 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   先寫到 `.part`，驗過再 `os.replace`，不會留下半個檔案。
 - 存在 `var/models/`（或 `GESTURE_TOY_HOME`），之後都讀本機。
 - 不想讓它連網：自己下載那個檔案放到 `var/models/hand_landmarker.task`，或寫 `[camera] model_path`。
+- **打包好的 GestureToy.exe 完全不連網**：同一個檔案在建 exe 時用同樣的網址＋SHA-256 下載、帶在 `_internal\models\`；
+  每次開鏡頭前照樣驗 SHA-256，對不上就退回上面的快取／下載流程（`gestures/model.py`、docs/build.md）。
 
 ## 其他
 

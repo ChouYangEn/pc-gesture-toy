@@ -8,7 +8,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "gesture_toy"
-PY_FILES = sorted(PKG.rglob("*.py")) + sorted((ROOT / "tests").glob("*.py")) + [ROOT / "run.py"]
+PY_FILES = (sorted(PKG.rglob("*.py")) + sorted((ROOT / "tests").glob("*.py")) + [ROOT / "run.py"]
+            + sorted((ROOT / "packaging").glob("*.py")) + sorted((ROOT / "packaging").glob("*.spec")))
+# 不進版控、只在這台機器上的東西（venv、本機狀態、建 exe 的產物）：裡面是別人的套件，不是我們寫的
+LOCAL_ONLY = (".venv", ".venv-build", "var", "node_modules", "build", "dist", "reports")
 
 
 def _calls(tree: ast.AST):
@@ -85,7 +88,7 @@ def test_server_binds_loopback_only():
 def test_powershell_scripts_are_ascii():
     # Windows PowerShell 5.1 會用 cp950 讀沒有 BOM 的 .ps1
     for f in ROOT.rglob("*.ps1"):
-        if ".venv" in f.parts:
+        if any(p in f.parts for p in LOCAL_ONLY):
             continue
         f.read_bytes().decode("ascii")
 
@@ -95,7 +98,7 @@ def test_no_personal_data_in_repo():
     allowed = {"noreply@anthropic.com"}
     bad = []
     for f in ROOT.rglob("*"):
-        if not f.is_file() or any(p in f.parts for p in (".git", ".venv", "var", "node_modules", "__pycache__")):
+        if not f.is_file() or any(p in f.parts for p in (".git", "__pycache__", *LOCAL_ONLY)):
             continue
         raw = f.read_bytes()
         if b"\0" in raw:  # 二進位檔（圖片、模型）
