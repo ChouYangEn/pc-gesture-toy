@@ -19,9 +19,11 @@
    有一根不確定＝不知道。大拇指不看；捏著（大拇指碰食指）不算，那是捏、拖曳、縮放的事。
 2. **停住就是離合器**：同一個組合、手大致不動（晃動 < :data:`STILL` 個手掌）停 ``hold`` 秒（預設 0.2）＝準備好。
    停的時候換成別的組合就重新計時；短暫判不出來（< ``flicker_grace``）不算。所以不必先張開手掌武裝。
-3. 準備好之後，從停住的那一點快速滑出去。距離、時間、方向要多直**直接讀主滑動的參數**（``motion.swipe_<方向>``：
-   ``[gestures]`` 的 ``swipe_distance``、``swipe_time``…，``[gestures.params]`` 調了主滑動也一起變），
-   找滑動用的也是同一個函式（``motions._find_swipe``／``_blur_ok``）。滑的途中手指短暫看錯
+3. 準備好之後，從停住的那一點滑出去。距離、時間、方向要多直**直接讀主滑動的參數**（``motion.swipe_<方向>``：
+   ``[gestures]`` 的 ``swipe_distance``、``swipe_time``、``sensitivity``…，``[gestures.params]`` 調了主滑動也一起變），
+   算不算也是**同一個裁判**（``motions.judge_for`` → :class:`~gesture_toy.gestures.strokes.SwipeJudge`）：快的一下、
+   完整的一筆（慢一點、短一點也行）、滑出畫面、動態模糊，跟武裝滑動一樣好滑。滑了但沒成（太慢、太短、斜掉）＝這次準備用掉。
+   滑的途中手指短暫看錯
    （動態模糊最常把無名指、小指看錯）不算：別的組合 < :data:`GRACE_OTHER` 秒、不知道 < :data:`GRACE_NONE` 秒；
    手在高速移動中消失也照主滑動的模糊規則算。準備好了、手還停著就換了組合（> ``flicker_grace``）＝真的換了，
    改算新的組合（從它出現的那一格開始停住）。
@@ -38,7 +40,7 @@ import re
 import statistics
 from collections import deque
 
-from .motions import _blur_ok, _find_swipe
+from .motions import hand_margins, judge_for
 from .tracking import Slot, dist2
 
 PREFIX = "fingers."
@@ -181,7 +183,6 @@ def entries(cooldown: float) -> list[dict]:
 # ---------------------------------------------------------------- 偵測器
 
 _SWIPE_OF = {d: f"motion.swipe_{d}" for d in ("up", "down", "left", "right")}
-_DIR_OF = {gid: d for d, gid in _SWIPE_OF.items()}
 _OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
 _CIRCLES = ("motion.circle_cw", "motion.circle_ccw")
 
@@ -210,10 +211,11 @@ class FingerSwipes:
         self.anchor: tuple[float, float] = (0.0, 0.0)
         self.palms: list[float] = []
         self.palm_ref = 0.0
-        self.track: deque = deque()           # (t, x, y)：準備好之後的軌跡
-        self.starts: deque = deque()          # 準備好之後、還在停住的地方的點（滑動只從這些點算起）
-        self.zone_last = 0.0
-        self.pending: tuple[float, str, float, bool] | None = None   # 比食指＋開著畫圈：(滑到的時間, 方向, 距離, 模糊)
+        self.track: deque = deque()           # (t, x, y)：準備好之後的軌跡（畫圈的弧線判斷用）
+        self.judge = None                     # 準備好之後的滑動裁判（SwipeJudge，跟武裝滑動同一個）
+        self.zone_last = 0.0                  # 最後一次在停住的地方（離開太久還沒滑成＝作廢）
+        self.stroke_t0 = 0.0                  # 這一筆從什麼時候開始（畫圈的弧線判斷從這裡看起）
+        self.pending: tuple[float, str, float, str] | None = None   # 比食指＋開著畫圈：(滑到的時間, 方向, 手掌數, 規則)
         self.other: tuple[str, float] | None = None  # 準備好之後看到別的組合：(組合, 從什麼時候)
 
     def consumed_by_fire(self, t: float, slot: Slot, ctx, own: bool) -> None:
@@ -235,15 +237,6 @@ class FingerSwipes:
         if self.state == "holding":
             d["progress"] = round(min(1.0, (t - self.since) / self._hold(ctx, self.mask)), 3)
         return d
-
-    @staticmethod
-    def _rules(ctx, palm: float) -> list:
-        # 主滑動的參數（四個方向；往下只拿來「用掉」這次準備）
-        out = []
-        for d, gid in _SWIPE_OF.items():
-            p = ctx.p(gid)
-            out.append((gid, max(p["distance"] * palm, p["min_distance"]), p["time"], p["axis_ratio"]))
-        return out
 
     def update(self, t: float, slot: Slot, ctx) -> None:
         g = slot.geom
@@ -302,10 +295,14 @@ class FingerSwipes:
         if t - self.since >= self._hold(ctx, m):
             self.state = "ready"
             self.palm_ref = statistics.median(self.palms)
-            p = (t, g.center[0], g.center[1])
-            self.track = deque([p])
-            self.starts = deque([p])
-            self.zone_last = t
+            x, y = g.center
+            self.track = deque([(t, x, y)])
+            self.zone_last = self.stroke_t0 = t
+            # 主滑動的參數（四個方向；往下只拿來「用掉」這次準備）
+            self.judge = judge_for(ctx, _SWIPE_OF, self.palm_ref, t, x, y)
+
+    def _tmax(self) -> float:
+        return max(max(p.time, p.stroke_time) for p in self.judge.params.values())
 
     def _moving(self, t: float, slot: Slot, ctx, g) -> None:
         x, y = g.center
@@ -313,35 +310,42 @@ class FingerSwipes:
         if self.pending is not None:
             self._confirm(t, slot, ctx)
             return
-        rules = self._rules(ctx, self.palm_ref)
-        tmax = max(r[2] for r in rules)
+        tmax = self._tmax()
         while self.track and t - self.track[0][0] > tmax + 0.3:
             self.track.popleft()
+        judge = self.judge
+        was_moving = judge.mid_stroke
+        v = judge.update(t, x, y, hand_margins(g))
+        if judge.mid_stroke and not was_moving:
+            self.stroke_t0 = judge.anchor[0]
         if dist2((x, y), self.anchor) <= STILL * self.palm_ref:
             self.zone_last = t
-            self.starts.append((t, x, y))
-        while self.starts and t - self.starts[0][0] > tmax:
-            self.starts.popleft()
-        if not self.starts:
-            self._idle()  # 離開停住的地方太久還沒滑成：要再停一次
+        if v is not None:
+            self._verdict(t, slot, ctx, v)
             return
-        hit = _find_swipe(self.starts, t, x, y, rules, 1.0)
-        if hit:
-            self._swiped(t, slot, ctx, _DIR_OF[hit[0]], hit[1], blur=False)
+        if t - self.zone_last > tmax and not judge.mid_stroke:
+            self._idle()  # 離開停住的地方太久還沒滑成：要再停一次（慢慢移動、繞一圈不會變成滑動）
+
+    def _verdict(self, t: float, slot: Slot, ctx, v) -> None:
+        if v.kind == "fire":
+            self._swiped(t, slot, ctx, v.direction, float(v.data.get("distance", 0.0)), v.rule)
+        else:
+            # 有在試、沒滑成（太慢、太短、斜掉、太早出畫面）：這次準備用掉（收手不會變成反方向）
+            self._idle()
 
     def _confirm(self, t: float, slot: Slot, ctx) -> None:
         """比食指又開著畫圈：滑到之後的這一小段路線一直轉彎＝在畫圈（不算、也不用掉）；夠久還是直的就算。"""
-        t_hit, direction, mag, blur = self.pending
+        t_hit, direction, palms, rule = self.pending
         if self._curved():
             self.pending = None
             self._idle()
         elif t - t_hit >= CONFIRM:
             self.pending = None
-            self._fire(t, slot, ctx, direction, mag, blur)
+            self._fire(t, slot, ctx, direction, palms, rule)
 
     def _curved(self) -> bool:
         """從滑出去的那一點到現在：前半段與後半段的方向差太多＝走弧線（畫圈的一段）。"""
-        t0 = self.starts[-1][0]
+        t0 = self.stroke_t0
         pts = [(x, y) for (ti, x, y) in self.track if ti >= t0]
         if len(pts) < 3:
             return False
@@ -357,7 +361,7 @@ class FingerSwipes:
         b = math.atan2(pts[-1][1] - mid[1], pts[-1][0] - mid[0])
         return abs((b - a + math.pi) % (2 * math.pi) - math.pi) > CURVE_MAX
 
-    def _swiped(self, t: float, slot: Slot, ctx, direction: str, mag: float, blur: bool) -> None:
+    def _swiped(self, t: float, slot: Slot, ctx, direction: str, palms: float, rule: str) -> None:
         mask = self.mask
         gid = _OWN.get((mask, direction))
         rb = self.return_block
@@ -365,16 +369,17 @@ class FingerSwipes:
             self._idle()  # 把手收回來：不算，也不再延長
             return
         if gid is not None and ctx.on(gid) and mask == "1000" and any(ctx.on(c) for c in _CIRCLES):
-            self.pending = (t, direction, mag, blur)  # 先別急：可能是畫圈的一段
+            self.pending = (t, direction, palms, rule)  # 先別急：可能是畫圈的一段
             return
-        self._fire(t, slot, ctx, direction, mag, blur)
+        self._fire(t, slot, ctx, direction, palms, rule)
 
-    def _fire(self, t: float, slot: Slot, ctx, direction: str, mag: float, blur: bool) -> None:
+    def _fire(self, t: float, slot: Slot, ctx, direction: str, palms: float, rule: str) -> None:
+        """``rule``：裁判用哪一條算的（fast｜stroke｜exit｜blur）。"""
         mask = self.mask
         gid = _OWN.get((mask, direction))
         if gid is not None and ctx.on(gid):
-            data = {"mask": mask, "direction": direction, "blur": blur,
-                    "distance": round(mag / self.palm_ref, 2) if self.palm_ref else 0.0}
+            data = {"mask": mask, "direction": direction, "blur": rule == "blur", "rule": rule,
+                    "distance": round(palms, 2)}
             if ctx.fire(t, gid, slot.name, 0.85, data, owner=self):
                 self.return_block = (_OPPOSITE[direction], t + RETURN_BLOCK)
                 return
@@ -388,20 +393,15 @@ class FingerSwipes:
         self.first_missing = False
         if self.state == "ready" and self.pending is not None:
             if t - self.pending[0] >= CONFIRM:  # 滑到了然後消失（模糊）：照算
-                _t, direction, mag, _blur = self.pending
+                _t, direction, palms, _rule = self.pending
                 self.pending = None
-                self._fire(t, slot, ctx, direction, mag, True)
+                self._fire(t, slot, ctx, direction, palms, "blur")
             return
-        if self.state == "ready" and first and len(self.track) >= 2 and self.starts:
-            t1, x1, y1 = self.track[-1]
-            hit = None
-            for rule in self._rules(ctx, self.palm_ref):
-                gid, thr, tmax, _axis = rule
-                h = _find_swipe(self.starts, t1, x1, y1, [rule], ctx.p(gid)["blur_ratio"])
-                if h and _blur_ok(self.track, gid, thr, tmax) and (hit is None or h[1] > hit[1]):
-                    hit = h
-            if hit:
-                self._swiped(t, slot, ctx, _DIR_OF[hit[0]], hit[1], blur=True)
+        if self.state == "ready" and first and self.judge is not None:
+            # 剛消失的第一格：滑出畫面、動態模糊（同一個裁判；沒成的不在這裡判，手可能馬上回來）
+            v = self.judge.missing(t, first=True)
+            if v is not None and v.kind == "fire":
+                self._swiped(t, slot, ctx, v.direction, float(v.data.get("distance", 0.0)), v.rule)
                 return
         if slot.gap(t) > ctx.cfg.lost_grace:
             self._idle()

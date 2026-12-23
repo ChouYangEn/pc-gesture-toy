@@ -352,13 +352,50 @@ def test_params_only_take_hold_and_cooldown(tmp_path):
 
 
 def test_finger_swipes_read_the_main_swipe_thresholds():
-    """滑多遠：讀主滑動（motion.swipe_up）的參數——調了主滑動，手指組合跟著變。"""
+    """滑多遠：讀主滑動（motion.swipe_up）的參數——調了主滑動，手指組合跟著變。
+    快的一下（distance）與完整的一筆（stroke_distance）都要調高才擋得住：跟武裝滑動是同一個裁判。"""
     frames = swipe("1000", "up", dist=2.0)
     _, ev = play(frames, enabled={"fingers.1000.swipe_up"})
     assert fired(ev) == ["fingers.1000.swipe_up"]
     from gesture_toy.gestures.library import EngineConfig
-    eng = GestureEngine(EngineConfig(overrides={"motion.swipe_up": {"distance": 2.6}}), enabled={"fingers.1000.swipe_up"})
+    far = {"motion.swipe_up": {"distance": 2.6, "stroke_distance": 2.6}}
+    eng = GestureEngine(EngineConfig(overrides=far), enabled={"fingers.1000.swipe_up"})
     _, ev = play(frames, engine=eng)
+    assert fired(ev) == []
+    # 同樣的數字，武裝滑動也一樣滑不成（同一套規則）
+    a, b = (0.5, 0.75), (0.5, 0.75 - 2.0 * 0.15)
+    armed = (Script(seed=1).add(0.7, still("open_palm", a)).add(0.22, move("open_palm", a, b))
+             .add(0.4, still("open_palm", b)).build())
+    _, ev = play(armed, engine=GestureEngine(EngineConfig(overrides=far), enabled={"motion.swipe_up"}))
+    assert fired(ev) == []
+    _, ev = play(armed, enabled={"motion.swipe_up"})
+    assert fired(ev) == ["motion.swipe_up"]
+
+
+def test_a_slower_complete_stroke_counts_like_the_armed_swipe():
+    """慢一點的一筆（0.8 秒、1.8 個手掌：快的一下的規則不夠快）照「完整的一筆」算，跟武裝滑動一樣好滑。"""
+    _, ev = play(swipe("1001", "right", dist=1.8, dur=0.8), enabled=FAMILY)
+    hits = [e for e in ev if e.phase == "fire"]
+    assert [e.name for e in hits] == ["fingers.1001.swipe_right"] and hits[0].data["rule"] == "stroke"
+
+
+def test_swiping_up_out_of_the_top_counts():
+    """手指先出了畫面上緣、手就不見了（往上滑最常這樣）：還沒走滿一筆也算，跟武裝滑動的「滑出畫面」同一條。"""
+    p = finger_pose("1000")
+    frames = Script(seed=1).add(0.35, still(p, (0.5, 0.3))).add(0.4, move(p, (0.5, 0.3), (0.5, 0.18))).gone(0.5).build()
+    _, ev = play(frames, enabled=FAMILY)
+    hits = [e for e in ev if e.phase == "fire"]
+    assert [e.name for e in hits] == ["fingers.1000.swipe_up"] and hits[0].data["rule"] == "exit"
+
+
+def test_a_failed_short_stroke_uses_up_the_hold():
+    """往右滑太短（有在試、沒成）、接著把手往左收：不會變成往左滑（這次準備用掉了，要再停一次）。"""
+    p = finger_pose("1000")
+    a, b = (0.4, 0.5), (0.4 + 0.8 * 0.15 / ASPECT, 0.5)
+    c = (0.4 - 1.6 * 0.15 / ASPECT, 0.5)
+    frames = (Script(seed=1).add(0.35, still(p, a)).add(0.3, move(p, a, b)).add(0.15, still(p, b))
+              .add(0.25, move(p, b, c)).add(0.4, still(p, c)).build())
+    _, ev = play(frames, enabled=FAMILY)
     assert fired(ev) == []
 
 

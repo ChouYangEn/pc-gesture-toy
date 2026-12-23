@@ -79,10 +79,14 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
   例如 `fingers.1100.swipe_up`＝食指＋中指（比 V）往上滑、`fingers.1001.swipe_left`＝食指＋小指（搖滾）往左滑；
   方向是畫面上的方向（`up`、`left`、`right`）。名字是固定的（四位數的組合不會變），中文名稱照手指拼出來（「食指＋中指 上滑」）。
   寫錯的名字（`0000`、不是四位、不是 0／1、`swipe_down`）讀設定檔時會說錯在哪。
-- **停住就是離合器**：同一個組合、手大致不動，停 `hold` 秒（預設 0.2）才準備好；之後從停住的那一點快速滑出去才算。
-  所以不必先張開手掌武裝，也不會因為「比著某個手型順手一揮」就觸發。離開停住的地方超過 `time` 秒還沒滑成，這次準備就作廢。
-- **滑多遠、多快跟主滑動同一組數字**：直接讀 `motion.swipe_<方向>` 的參數（`[gestures]` 的 `swipe_distance`、`swipe_time`、
-  `axis_ratio`…，`[gestures.params]` 調了主滑動也一起變），找滑動也是同一個函式。逐個手勢能調的只有 `hold` 與 `cooldown`。
+- **停住就是離合器**：同一個組合、手大致不動，停 `hold` 秒（預設 0.2）才準備好；之後從停住的那一點滑出去才算。
+  所以不必先張開手掌武裝，也不會因為「比著某個手型順手一揮」就觸發。離開停住的地方太久（超過一筆的時間）還沒滑成、
+  或滑了但沒成（太慢、太短、斜掉），這次準備就作廢（要再停一次；收手不會變成反方向）。
+- **滑多遠、多快跟主滑動同一組數字、同一個裁判**：直接讀 `motion.swipe_<方向>` 的參數（`[gestures]` 的 `sensitivity`、
+  `swipe_distance`、`swipe_time`、`stroke_*`…，`[gestures.params]` 調了主滑動也一起變），算不算也是同一個
+  `strokes.SwipeJudge`（`motions.judge_for`）：快的一下、完整的一筆（慢一點、短一點也行）、滑出畫面、動態模糊，
+  所以手指組合跟武裝滑動一樣好滑（`test_a_slower_complete_stroke_counts_like_the_armed_swipe`、
+  `test_swiping_up_out_of_the_top_counts`）。逐個手勢能調的只有 `hold` 與 `cooldown`。
 - **跟原本的手勢是同一下動作的不重做**：四指全開（`1111`）就是張開手掌——它往上／左／右**就是** `motion.swipe_*`
   （先張開手掌停 0.5 秒武裝的那一套）；`1100` 往左／右**就是** `motion.v_swipe_left`／`_right`。
   這 5 個名字是別名：設定檔寫 `fingers.1111.swipe_up` 讀進來就是 `motion.swipe_up`，同一下動作只有一個偵測器在看、只觸發一次。
