@@ -139,6 +139,7 @@ python -m gesture_toy --stop           # 請同一個資料夾在跑的那一份
 tools\build-installer.bat              # 在 Windows 上建 dist\GestureToy-Setup-<版本>.exe（docs/build.md）
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1   # 試裝、跑、升級、解除安裝（不碰真的設定）
 python -m pytest                       # 全部測試（不需要鏡頭、不送真的按鍵、幾秒內跑完）
+GESTURE_TOY_E2E=1 python -m pytest tests/test_e2e.py   # 端到端：Chromium 點真的網頁（dry-run），主控台零錯誤（要 Node＋Playwright）
 node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node＋playwright）
 ```
 
@@ -165,6 +166,10 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
 - 滑動好不好滑：`tests/test_swipe_realism.py`（`library/realistic.py` 的真人滑動＋鏡頭模型，`swipelab` 走鏡頭的路）；
   鏡頭偵測範圍與左右手：`tests/test_camera_coverage.py`（兩隻手、整個畫面、mirror 開關的左右手綁定）。
+- 網頁端到端：`tests/e2e/e2e.cjs`（`tests/test_e2e.py` 叫它；`GESTURE_TOY_E2E=1` 才跑、沒有 Chromium 自動 skip）：真的起 dry-run 的
+  GestureToy（鏡頭關、`--fake-camera` 各一份），點遍球、設定的每一種動作與流程、手勢分頁、練習場、手勢盒、小地圖、錄自訂手勢、
+  用手操作工具列（nav 事件從頁面的 EventSource 注入）、實驗室；**主控台錯誤一律算失敗**（故意要 409／422 的那一步用 `allow()`）。
+  改網頁就跑它；畫面疊層的順序另外有 `test_web.py` 的靜態檢查。
 - 外殼：`tests/test_shell.py` 用假的時鐘、假的游標測滑鼠碰邊的狀態機，用 dry-run 平台測展開／收起的順序。
 - 用手操作工具列：`tests/test_navigator.py`（合成的捏的軌跡：段落、加速、放開、點一下、取消、換頁、哪隻手、食指模式）；
   空中滑鼠：`tests/test_air_mouse.py`（DryRunMouse、SendInput 的結構與座標）；接上 runtime、端點、預設的啟動狀態：`tests/test_nav_runtime.py`。

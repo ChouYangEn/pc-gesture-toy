@@ -32,6 +32,9 @@ python3 -m venv .venv
 
 - 要碰鏡頭：再裝 `requirements-camera.txt`（約 130 MB）。
 - 測試一律用自己的 `GESTURE_TOY_HOME`（`tests/conftest.py`），**不會**動到你自己的設定；平台一律是 `DryRunPlatform`。
+- **改到網頁**：跑端到端 `GESTURE_TOY_E2E=1 python -m pytest tests/test_e2e.py`（或 `node tests/e2e/e2e.cjs`；要 Node＋Playwright＋Chromium，
+  一兩分鐘）。它真的起一份 dry-run 的 GestureToy、用 Chromium 點遍球、設定的每一條路、手勢、練習場、手勢盒、用手操作工具列，
+  **主控台要零錯誤**。沒有 Chromium 時自動 skip；預設的 `pytest` 不跑它（要幾秒內跑完），CI 也不跑（CI 的重點是真的 Windows）。
 - 重拍 `docs/screenshots/`：`node tools/screenshots.cjs`（要 Node＋Playwright，見檔頭）。截圖只拍 dry-run＋虛構的範例設定。
 - 自己建 exe／安裝程式：見 [docs/build.md](docs/build.md)。
 
@@ -104,7 +107,9 @@ issues and PRs in English are welcome.
 - **Setup**: Python 3.11+ (3.12 recommended on Windows). `python -m venv .venv`, then
   `pip install -r requirements-dev.txt`, then `python -m pytest` (seconds, no camera, no real key presses).
   `python -m gesture_toy --fake-camera` runs the whole gesture pipeline on a synthetic hand. On macOS/Linux every action
-  is a dry run. The camera extras are in `requirements-camera.txt`.
+  is a dry run. The camera extras are in `requirements-camera.txt`. Touching the web page? Also run the end-to-end check
+  `GESTURE_TOY_E2E=1 python -m pytest tests/test_e2e.py` (Node + Playwright + Chromium; it clicks through the real page
+  in dry run and fails on any console error).
 - **Rules the tests enforce**: fictional examples only (`C:/Users/me`, `example.com`; no real names, emails, paths,
   tokens; screenshots from dry runs); explicit UTF-8 for every text read/write; argv lists with `shell=False`, never
   `os.system`; ASCII-only `.bat`/`.ps1`, CRLF `.bat`; the HTTP API runs actions **by config id only**; camera frames never
