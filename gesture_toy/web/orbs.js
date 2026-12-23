@@ -196,7 +196,7 @@
       to = Math.max(0, Math.min(Math.round(to), box.scrollHeight - box.clientHeight));
       if (Math.abs(to - box.scrollTop) < 1) { scrollGoal.delete(box); return; }
       scrollGoal.set(box, { top: to, at: performance.now() });
-      if (reduce() || !box.scrollTo) box.scrollTop = to;
+      if (reduce() || !box.scrollTo) { box.scrollTop = to; edges(box); } // 直接跳：不等下一格的 scroll 事件
       else box.scrollTo({ top: to, behavior: 'smooth' });
     }
     // 還有東西在上面／下面：那一邊淡出（orbs.css 的 [data-more]），跟捲軸一起告訴人「還有」

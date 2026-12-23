@@ -862,8 +862,10 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
           if (i === 7) ok(await selInView(), 'row 8 is fully visible while moving down');
         }
         ok(await selInView(), 'the last row is fully visible after moving down past the fold');
-        const scrolled = await page.evaluate(() => ({ top: document.querySelector('#o-rows').scrollTop, more: document.querySelector('#o-rows').dataset.more }));
-        ok(scrolled.top > 0 && /up/.test(scrolled.more || ''), 'the list scrolled and shows there is more above (' + JSON.stringify(scrolled) + ')');
+        const more = await page.waitForFunction(() => { const b = document.querySelector('#o-rows'); return b.scrollTop > 0 && /up/.test(b.dataset.more || ''); },
+          null, { timeout: 3000 }).then(() => true, () => false);
+        ok(more, 'the list scrolled and shows there is more above (' + await page.evaluate(() => JSON.stringify({
+          top: document.querySelector('#o-rows').scrollTop, more: document.querySelector('#o-rows').dataset.more })) + ')');
         ok(/選項 16／16/.test(await page.textContent('#nav-hint')), 'the hint counts the last row');
         // 一下跳回第一列（食指模式指到最上面）：也要捲回去
         await inject(page, { type: 'nav', op: 'point', hand: 'right', y: 0 });
@@ -876,13 +878,16 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
         ok(/最下面/.test(await page.textContent('#nav-hint')) && /收起/.test(await page.textContent('.nav-hint-label')),
           'the last stop is 收起 (' + await page.textContent('#nav-hint') + ')');
         ok(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'o-hide-orb', 'focus is on the 收起 orb');
+        // 網頁收起來之後自己會請 server 縮小視窗（POST /api/ui/hide）：等它回來，下面叫回來的那一下才不會跟它賽跑
+        const hideCall = page.waitForResponse((r) => r.url().includes('/api/ui/hide'), { timeout: 5000 }).then(() => true, () => false);
         await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
         const hidden = await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 }).then(() => true, () => false);
-        ok(hidden, 'a snap on the last stop hides the launcher');
+        ok(hidden && await hideCall, 'a snap on the last stop hides the launcher (and asks the server to hide the window)');
         await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
       } finally {
         await api(page, '/api/ui/show', {});
-        await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 }).catch(() => {});
+        ok(await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 }).then(() => true, () => false),
+          'shown again');
         await put(media);
         await page.setViewportSize(SIDEBAR);
         await settled(page, 400);

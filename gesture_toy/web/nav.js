@@ -5,7 +5,8 @@
 // 焦點怎麼動一律交給 layout 的 nav()（orbs.js：跟鍵盤同一套 ↑ ↓ ← → Enter），這裡只畫：
 //   - 焦點圈更亮、每走一格「喀」一下（.nav-tick）
 //   - 一個小小的捏的指示（跟著焦點那一格；捏住時收緊）
-//   - 提示「捏住上下選・快速捏一下進入・左右換頁」＋現在停在哪一個（放開本身什麼都不做：navigator.py）
+//   - 提示「停一下再捏住，上下選・快速捏一下進入・左右換頁」＋現在停在哪一個（放開本身什麼都不做：navigator.py；
+//     要先停住才算捏：gestures/navgate.py）
 // 空中滑鼠開著時：最上面一條很明顯的橫幅（Esc／快捷鍵／雙手張開停住都能停），收成一條時那一條也變色。
 //   在動（active）＝紅黃色、會閃；暫停（paused：手不見了、手剛回來還沒穩住）＝灰藍色、不閃，「暫停中：手回到鏡頭前就繼續」；
 //   提醒（hint）：frame＝「快出畫面了」、region＝「到邊了：放下手再回來可以接著移」（換掉下面那一行字，不加高）；
@@ -39,7 +40,7 @@
       hintLabel = el('b', 'nav-hint-label');
       top.append(hintWhere, hintLabel);
       const how = el('div', 'nav-hint-how');
-      [['pinch', '捏住上下選'], ['check', '快速捏一下進入'], ['arrow-left', '左右換頁']].forEach(([icon, text], i) => {
+      [['pinch', '停一下再捏住，上下選'], ['check', '快速捏一下進入'], ['arrow-left', '左右換頁']].forEach(([icon, text], i) => {
         if (i) how.append(el('span', 'nav-hint-dot', '・'));
         const s = el('span', 'nav-hint-step');
         s.innerHTML = ICON(icon);
