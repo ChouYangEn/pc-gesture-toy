@@ -88,7 +88,7 @@ def easy_report():
 
 def test_realistic_swipes_succeed_with_the_default(easy_report):
     """40 個隨機的人 × 上／左／右（慢、短、斜、手指放鬆、手很大、滑出畫面…）：預設靈敏度至少 8 成。
-    量到的是 90%／90%／88%（n=100，``python -m gesture_toy.gestures.swipelab``）。"""
+    量到的是 91%／92%／89%（n=100，``python -m gesture_toy.gestures.swipelab``）。"""
     for d in ("up", "left", "right"):
         assert easy_report.rate(d) >= 0.8, (d, easy_report.rate(d), easy_report.misses)
     for tag in ("slow", "curl", "dip", "big_hand", "exits_frame"):

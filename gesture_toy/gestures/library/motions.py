@@ -70,6 +70,16 @@ def swipe_params(ctx) -> dict[str, SwipeParams]:
     return {gid[len("motion.swipe_"):]: SwipeParams.from_mapping(ctx.p(gid)) for gid in SWIPES}
 
 
+def judge_for(ctx, gids: dict[str, str], palm: float, t: float, x: float, y: float) -> SwipeJudge:
+    """給其他「先擺一個姿勢再滑」的偵測器用（V 手勢、手指組合…）：同一個裁判、同一套比較寬鬆的規則。
+
+    ``gids``＝方向 → 用哪個手勢的參數（例如 ``{"left": "motion.swipe_left", …}``）。之後每一格
+    ``judge.update(t, x, y, hand_margins(g))``、看不到手的第一格 ``judge.missing(t, first=True)``；
+    回來的 :class:`Verdict` 的 ``direction`` 是 up／down／left／right。``_find_swipe``／``_blur_ok`` 照舊可以用（只有快的一下與模糊）。
+    """
+    return SwipeJudge({d: SwipeParams.from_mapping(ctx.p(gid)) for d, gid in gids.items()}, palm, t, x, y)
+
+
 def hand_margins(g) -> dict[str, float]:
     """這隻手離畫面四個邊多遠（``HandGeometry`` 的 x 乘過寬高比，換回正規化座標再算）。"""
     a = g.aspect or 1.0

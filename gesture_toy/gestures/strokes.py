@@ -103,6 +103,7 @@ class SwipeJudge:
         """從這一點重新開始（剛武裝、手離開又回來、追蹤跳動）。"""
         self.track: deque = deque([(t, x, y)])
         self.anchor = (t, x, y)      # 這一筆的起點：最後一個停著的地方
+        self.rest_since = t          # 這一段停著從什麼時候開始（上一筆收尾或重新開始）
         self.moving = False
         self.peak = 0.0
         self.last = (t, x, y)
@@ -135,12 +136,15 @@ class SwipeJudge:
         hit = self._fast(t, x, y)
         if hit:
             return hit
-        v = self._speed(t, x, y)
+        v, ref = self._speed(t, x, y)
         if not self.moving:
             if v >= V_REST:
                 self.moving = True
                 self.peak = v
                 self.far = (0.0, 0.0, 0.0)
+                if ref[0] >= self.rest_since:
+                    # 起步那一兩格慢（還沒到 V_REST），起點會被拖著走：拿算速度的那一點當起點，起步那一段也算進去
+                    self.anchor = ref
             else:
                 self.anchor = (t, x, y)
                 return None
@@ -153,6 +157,7 @@ class SwipeJudge:
             verdict = self._stroke(t, dx, dy, t - t0)
             self.moving = False
             self.anchor = (t, x, y)
+            self.rest_since = t
             return verdict
         return None
 
@@ -239,7 +244,8 @@ class SwipeJudge:
             return Verdict("fire", best[0], "fast", data={"distance": round(best[1] / self.palm, 2)})
         return None
 
-    def _speed(self, t: float, x: float, y: float) -> float:
+    def _speed(self, t: float, x: float, y: float) -> tuple[float, tuple[float, float, float]]:
+        """現在的速度（手掌／秒，用最近 SPEED_SPAN 秒算）與算速度用的那一點。"""
         ref = None
         for s in reversed(self.track):
             if t - s[0] >= SPEED_SPAN:
@@ -249,8 +255,8 @@ class SwipeJudge:
             ref = self.track[0]
         dt = t - ref[0]
         if dt <= 0:
-            return 0.0
-        return math.hypot(x - ref[1], y - ref[2]) / dt / self.palm
+            return 0.0, ref
+        return math.hypot(x - ref[1], y - ref[2]) / dt / self.palm, ref
 
     def _data(self, d: str, main: float, dt: float) -> dict:
         p = self.params[d]
