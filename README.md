@@ -10,6 +10,7 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 - **一直都在，但不擋路**（Windows）：原生視窗永遠在最上層，收起時縮成螢幕右邊的一條光，滑鼠碰右邊停一下就展開、離開就收回；
   也可以整個藏到系統匣。
 - **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2 秒內往上滑叫出啟動器、左右快揮切換虛擬桌面；
+  **30 個內建手勢**（讚、比 V、OK、握拳、畫圈、推、拉、揮手、雙手拉開…）都能綁任何動作，**也可以自己錄**（比 5 次就學會）；
   兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、捏一下就執行。
 - **全部是資料**：動作、選單、手勢綁定都在你自己的 `actions.toml`（`%APPDATA%\GestureToy\`），設定畫面寫的就是它，
   記事本改了存檔幾秒內也會自動套用。
@@ -33,13 +34,25 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 |---|---|---|---|
 | ![筆](docs/screenshots/sidebar-pen.jpg) | ![要不要裝](docs/screenshots/camera-install.jpg) | ![安裝中](docs/screenshots/camera-install-progress.jpg) | ![手勢盒](docs/screenshots/gesture-box.jpg) |
 
+| 設定 → 手勢：30 個內建＋自己錄的 | 一個手勢：綁動作、分左右手、門檻 | 誤觸風險高的先問一次 |
+|---|---|---|
+| ![手勢目錄](docs/screenshots/settings-gestures.jpg) | ![綁定](docs/screenshots/settings-gesture.jpg) | ![揮手的提醒](docs/screenshots/settings-gesture-risk.jpg) |
+
+| 錄一個自己的手勢（錄到一半） | 太像內建的：說跟誰太像 |
+|---|---|
+| ![錄製中](docs/screenshots/settings-record.jpg) | ![被拒絕](docs/screenshots/settings-record-conflict.jpg) |
+
 收起來縮成右邊一條光、滑鼠碰右邊就展開（原生視窗；示意圖是把兩張截圖放進一個假的桌面）：
 
 ![收起與展開](docs/screenshots/edge-strip.jpg)
 
-練習場：兩隻手、每隻手現在的狀態、一步一步練（合成的手）：
+練習場：兩隻手、每隻手現在的狀態、一步一步練；右下是手勢庫看到的（姿勢、五根手指、停住的進度）：
 
 ![練習場](docs/screenshots/practice.jpg)
+
+練習場「任選一個手勢」：挑一個（這裡是「讚」），照著比，看它停住到幾成：
+
+![練習一個手勢](docs/screenshots/practice-pose.jpg)
 
 舊的方塊格版面還在（`[app] layout = "grid"`）：
 
@@ -160,7 +173,8 @@ python run.py                          # 等於 python -m gesture_toy
 | 音樂 | 類型選「媒體」：媒體鍵（播放／暫停、上一首、下一首、停止、大小聲、靜音，不要的直接刪）、**我的音樂（網址）**、**我的音樂（檔案）** |
 | 子選單 | 類型選「選單」；選單裡的選單在右邊會原地再往下展開一層 |
 | 圖示 | 內建 70 多個（可以搜尋）、emoji，或**上傳自己的圖**（PNG／JPG／SVG／ICO，最大 256 KB） |
-| 手勢綁哪個動作 | 「手勢綁定」：每個手勢一個下拉選單；「分左右手」可以讓左手、右手做不同的事；「試試」不用開鏡頭 |
+| 手勢綁哪個動作 | 「手勢」：30 個內建手勢＋你錄的，照分類列出、標誤觸風險；點一個 → 綁動作、「分左右手」、調門檻（停幾秒、滑多遠…）、「試試」不用開鏡頭 |
+| 錄一個自己的手勢 | 「手勢」→「錄一個自己的手勢」：靜態姿勢或動作、取名、比 5 次（要開鏡頭）；完成後就跟內建的一樣能綁 |
 | 分享一整組、搬到另一台 | 「匯入／匯出、備份」：匯出全部（原樣，含註解）或一顆球（連同它裡面所有東西）；匯入 TOML 或 JSON，**先看差異**（新增、取代、首頁多了什麼、手勢、設定）再套用 |
 | 改壞了 | 同一頁的「備份」：每次存檔前自動備份，留最近 10 份，一鍵還原（還原前也會先備份） |
 
@@ -307,23 +321,68 @@ layout = "orbs"        # orbs＝右邊一排球（預設）| grid＝舊的方塊
 
 ```toml
 [gestures.bindings]
-swipe_up = "ui.show"          # 內建：ui.show／ui.hide／ui.toggle
-swipe_left = "desktop-prev"
-swipe_right = "desktop-next"
-swipe_down = "media"          # 綁到一個 menu＝叫出啟動器並直接打開那一顆球（第二層的選單會打開它的球並展開它）
+"motion.swipe_up" = "ui.show"       # 內建：ui.show／ui.hide／ui.toggle
+"motion.swipe_left" = "desktop-prev"
+"motion.swipe_right" = "desktop-next"
+"motion.swipe_down" = "media"       # 綁到一個 menu＝叫出啟動器並直接打開那一顆球（第二層的選單會打開它的球並展開它）
+"pose.thumbs_up" = "play-pause"     # 比讚停住 0.6 秒：播放／暫停
+"motion.circle_cw" = "vol-up"       # 比食指畫一圈（順時針）：大聲一點
+"two.both_open" = "ui.lock"         # 雙手張開停住 1 秒：手勢鎖（鎖著時手勢不做任何事，再比一次解開）
+"custom.c1a2b3c4" = "terminal"      # 你自己錄的手勢（id 在設定畫面看得到）
 ```
 
-可用的手勢：`swipe_up`、`swipe_down`、`swipe_left`、`swipe_right`、`both_palms`（雙手張開停住）。設定畫面的「手勢綁定」
-列的是全部（同一份清單：`GET /api/gestures`）。
+**能綁的手勢**＝手勢庫的目錄（[docs/gestures.md](docs/gestures.md) 有每一個怎麼比、誤觸風險、建議用途、預設門檻）：
 
-**分左右手**：名字前面加 `left.` 或 `right.`，只綁那一隻手；沒加的＝哪隻手都可以。先找有手的、再找沒手的：
+| 分類 | 名字 |
+|---|---|
+| 靜態（停住才算） | `pose.open_palm` 張開手掌、`pose.fist` 握拳、`pose.point` 食指、`pose.v_sign` 比 V、`pose.three` 三、`pose.four` 四、`pose.thumbs_up` 讚、`pose.thumbs_down` 倒讚、`pose.ok` OK、`pose.pinch` 捏、`pose.rock` 搖滾、`pose.call_me` 打電話、`pose.l_shape` L 形 |
+| 動態 | `motion.swipe_up/down/left/right` 滑動（先武裝）、`motion.push` 往前推、`motion.pull` 往回拉（先武裝）、`motion.circle_cw`／`circle_ccw` 畫圈、`motion.wave` 揮手（**誤觸風險高**）、`motion.v_swipe_left/right` V 手勢左右滑 |
+| 雙手 | `two.spread` 雙手拉開、`two.together` 雙手靠近、`two.both_open` 雙手張開停住、`two.both_fists` 雙手握拳停住 |
+| 自己錄的 | `custom.<id>` |
+
+`motion.pinch_drag`（捏住拖曳）與 `two.zoom`（雙手縮放）是連續的（只送位置、比例，沒有「觸發」的那一下），不能綁動作；
+練習場看得到它們的數值。**只有綁了動作的手勢會被偵測**：綁得少、誤觸少（練習場開著時例外：全部都看，但不執行）。
+
+**舊名字照樣能用**：第一版的名字讀檔時換成正式名稱，舊的設定檔不用改；設定畫面存檔時寫的是正式名稱（會把舊的那一行換掉）。
+同一個手勢新舊名字都寫了＝設定檔錯誤（不知道聽哪一個）。
+
+| 舊名字 | 正式名稱 |
+|---|---|
+| `swipe_up`、`swipe_down`、`swipe_left`、`swipe_right` | `motion.swipe_up`、`motion.swipe_down`、`motion.swipe_left`、`motion.swipe_right` |
+| `both_palms` | `two.both_open` |
+| `right.swipe_left`（任何 `left.`／`right.` 加舊名字） | `right.motion.swipe_left` |
+
+**分左右手**：名字前面加 `left.` 或 `right.`，只綁那一隻手；沒加的＝哪隻手都可以。先找有手的、再找沒手的。
+雙手手勢（`two.*`）不能加：
 
 ```toml
 [gestures.bindings]
-swipe_left = "desktop-prev"        # 哪隻手都可以
-"right.swipe_left" = "media"       # 但右手的左揮改成打開媒體（有點的名字在 TOML 裡要加引號，或寫成 right.swipe_left 也行）
-both_palms = "ui.lock"             # 雙手張開停住 1 秒：手勢鎖（鎖著時手勢不做任何事，再比一次解開）
+"motion.swipe_left" = "desktop-prev"        # 哪隻手都可以
+"right.motion.swipe_left" = "media"         # 但右手的左揮改成打開媒體（有點的名字在 TOML 裡要加引號）
+"left.pose.v_sign" = "snip"                 # 左手比 V：截圖
+"right.pose.v_sign" = "next-track"          # 右手比 V：下一首
 ```
+
+**逐個手勢調門檻**：`[gestures.params]`（設定畫面「手勢」→ 點一個手勢 →「參數」會幫你寫；範圍檢查跟手勢庫同一套）。
+`[gestures]` 的 `arm_hold`、`swipe_distance`、`swipe_time`、`cooldown`、`both_hold`… 照樣是武裝、四個滑動、雙手張開的預設：
+
+```toml
+[gestures.params]
+"pose.thumbs_up" = { hold = 0.8 }               # 比讚要停 0.8 秒才算
+"motion.swipe_left" = { distance = 1.3 }        # 左揮短一點也算（只有左揮；其他滑動照 swipe_distance）
+"motion.wave" = { reversals = 4, cooldown = 3 } # 揮手要來回 4 次
+```
+
+**自己錄一個手勢**：設定 →「手勢」→「錄一個自己的手勢」（要開著鏡頭）：
+
+1. 選「靜態姿勢」（一個手型，例如爪子、食指＋中指＋大拇指）或「一個動作」（有形狀的：打勾、Z、三角形），取個名字。
+2. 照畫面說的做 5 次：姿勢是停住 0.4 秒後自動錄 1 秒；動作是先停住、做完再停住。每一次換個角度或距離。
+   畫面會說「手不在畫面中」「動作太快／太短」「第 3/5 次 OK」；錄壞的那次可以「丟掉上一次」。錄的期間手勢不會觸發任何動作。
+3. 按「完成」：跟內建的或你之前錄的太像會被拒絕，並告訴你跟哪一個太像（例如「跟『讚』太像」）——換一個明顯不一樣的手勢。
+4. 存好之後它就在「自訂」那一類，跟內建的一樣綁動作、分左右手、在練習場練；也可以改名、刪除（綁定會一起拿掉）。
+
+錄好的手勢在 `%APPDATA%\GestureToy\gestures\<id>.json`（跟設定檔放在一起），裡面**只有從 21 個點算出來的數字，沒有任何影像**。
+沒有鏡頭時錄不了（畫面會說），可以先到練習場用「模擬一次」看內建的手勢怎麼比。
 
 內建動作：`ui.show`、`ui.hide`、`ui.toggle`、`ui.lock`（手勢鎖）、`ui.box`（手勢盒）、`ui.practice`（練習場）。
 狀態球點開後，每個手勢旁的「試試」可以不開鏡頭就試綁定（grid 版面在左邊的卡片上）。
@@ -396,6 +455,8 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 
 ## 手勢
 
+預設綁好的幾個（其他 25 個與你錄的，在「設定 → 手勢」綁）：
+
 | 手勢 | 怎麼比 | 預設做什麼 |
 |---|---|---|
 | ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2 秒內的滑動才算數 |
@@ -407,14 +468,19 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 - **兩隻手**：最多同時看兩隻手，各自解鎖、各自滑動，綁定可以分左右手（見上面「分左右手」）。左右照 MediaPipe 的判斷，
   `[camera] mirror = false` 時會自動換過來；兩隻手說成同一邊時照畫面上的位置分。
 - **練習場**（狀態球 →「練習場」，或綁 `ui.practice`）：畫出兩隻手的骨架（只有 21 個點，沒有影像）、每隻手現在的狀態
-  （「張開手掌…穩住 0.3s」「已解鎖 1.8s：滑！」「捏住」），觸發的那一下大字顯示，然後一步一步練：解鎖、上滑、左揮、右揮、捏、
-  雙手張開，各做 3 次；沒滑成會告訴你為什麼（太慢、太短、斜掉了）。**練習場開著時手勢不會真的執行**；
+  （「張開手掌…穩住 0.3s」「已解鎖 1.8s：滑！」「看到：讚」「捏住」），觸發的那一下大字顯示。兩種練法：
+  「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，各做 3 次；沒滑成會告訴你為什麼：太慢、太短、斜掉了）、
+  「任選一個手勢」（30 個內建＋你錄的，挑一個照著說明比，數成功幾次）。右下「手勢庫看到的」：每隻手現在的姿勢、
+  五根手指伸直多少、停住到幾成、武裝、拖曳、雙手縮放。**練習場開著時所有手勢都會被偵測，但不會真的執行**；
   沒有鏡頭也能按「模擬一次」學流程。原生視窗裡會自動變寬。
 - **手勢盒**（狀態球 →「手勢盒」，或綁 `ui.box`）：一顆球的項目排成大格子（哪一顆球在盒子上方選，或 `[gesture_box] menu`）；
   畫面中間 70% 的範圍對到整個盒子，手不用伸到鏡頭邊上。滑鼠點也可以。
 
 為什麼要先武裝：抓頭、拿杯子、揮手打招呼都很像手勢（HCI 裡叫 Midas touch 問題）。
 「張開手掌停住」是日常很少做的動作，當成開關，誤觸會少很多。觸發後有 0.8 秒冷卻，揮完把手收回來不會被當成反方向。
+不用武裝的手勢（靜態姿勢要停住、畫圈要先比食指、V 手勢滑要先比 V）各有自己的「起手式」；**揮手**什麼都不用，
+所以設定畫面綁它之前會先提醒你只綁無害的動作。**一個動作只會觸發一個手勢**：同一隻手觸發後 0.5 秒內不觸發別的，
+武裝的動畫與「沒滑成」的提示跟真正觸發的是同一組數字。
 
 ---
 
@@ -440,6 +506,9 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   只看**主螢幕**的右邊；主螢幕右邊還接著另一台螢幕的話，滑鼠會直接滑過去（停在邊上才會展開）。
 - 用瀏覽器視窗（`shell = "browser"` 或沒有 WebView2）時，側邊欄是一般視窗，不會永遠在最上層：被蓋住了就用快捷鍵或上滑手勢叫回來。
 - 兩隻手的左右判斷、捏、雙手張開都是用合成的手測的；真的鏡頭下門檻（`pinch_on`、`pinch_off`、`both_hold`）可能要調。
+- **30 個手勢庫的手勢與自己錄手勢，也只用合成的 3D 手測過**（規則、狀態機、從鏡頭那條路一路到執行動作）；
+  真的鏡頭下哪幾個準、哪幾個要調門檻（`[gestures.params]`），要在 Windows 上用練習場「任選一個手勢」試。
+  大拇指是最不準的一根：「四」跟「張開手掌」、「食指」跟「L 形」最容易認不出來（不會認錯，只是不觸發）。
 
 ## 專案結構
 
@@ -459,8 +528,9 @@ gesture_toy/
   events.py          事件匯流排（執行緒 → 網頁）
   shell/             原生視窗：edge.py（滑鼠碰邊的狀態機）、webview.py（pywebview＋系統匣）、art.py（系統匣圖示）
   platform/          Windows（SendInput、視窗、游標、工作區）、dry-run、瀏覽器、選檔視窗（dialogs.py）
-  gestures/          landmarks、detector（一隻手的武裝／滑動）、hands（兩隻手、捏、指標、雙手）、registry（手勢名稱）、
-                     camera（鏡頭）、model（模型快取）、synthetic（合成的手）、library/（30 個內建手勢＋自訂手勢，docs/gestures.md）
+  gestures/          library/（手勢庫：30 個內建手勢＋自訂手勢，唯一會觸發的地方，docs/gestures.md）、link（鏡頭的手接到手勢庫）、
+                     registry（能綁的名字、舊名字）、landmarks、detector（武裝動畫、沒滑成的原因）、hands（兩隻手、捏、指標）、
+                     camera（鏡頭）、model（模型快取）、synthetic（合成的手）
   web/               index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                      settings.js（設定）＋practice.js（練習場、手勢盒）、icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）

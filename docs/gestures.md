@@ -9,6 +9,8 @@
 - **一個入口**：執行時每一格呼叫 `GestureEngine.update(frame)`，拿回這一格的事件。
 - **一份目錄**：`catalog()` 是單一真理——設定畫面的綁定選單、練習模式的說明、引擎的預設參數都讀它。
 - **只評估有綁的手勢**：`enabled` 只放有綁動作的手勢 id，其他偵測器不跑。
+- **已經接進 GestureToy**（見最後「接進 GestureToy」）：目錄的 id 就是設定檔 `[gestures.bindings]` 的正式名稱，
+  設定畫面「手勢」列出全部、錄自訂手勢，練習場顯示 `engine.snapshot()`。
 
 不用鏡頭看它在做什麼：
 
@@ -193,16 +195,38 @@ for ev in engine.update(frame):
 - **錄製**：`engine.start_recording(kind, name, samples=5, sample_seconds=1.0, hold=None, start="still")` →
   `Recorder`（`status()`、`discard_last()`）；`engine.finish_recording(save=True)`、`engine.cancel_recording()`、
   `engine.delete_custom(id)`、`engine.reload_custom()`。
-- **其他**：`engine.set_enabled(ids)`、`engine.set_overrides(dict)`、`engine.reset()`、`engine.custom_errors`。
+- **其他**：`engine.set_enabled(ids)`、`engine.set_overrides(dict)`、`engine.reset()`、`engine.custom_errors`、`engine.set_config(EngineConfig)`（設定檔重新載入時整個換掉）、`engine.rename_custom(id, name)`。
 
-### 整合時要改的地方（這個手勢庫沒有動它們）
+## 接進 GestureToy（做好了）
 
-- `gestures/camera.py`：`num_hands=2`；把 `p.z` 一起傳出來；換成 `Frame.from_mediapipe(now, result, aspect=w / h)`
-  （handedness 也在裡面）。還沒改之前可以先用 `Frame.from_hand_frame(t, hand_frame)`（只有 2D、單手；OK 手勢會比較弱）。
-- `runtime.py`：建一個 `GestureEngine`，`on_frame` 改成呼叫 `engine.update(frame)`；`fire` 事件走現有的綁定；
-  `enabled`＝綁定表裡的手勢 id。
-- `config.py`：`[gestures.bindings]` 的 key 改成接受目錄裡的 id（`catalog()` 的 `id`，加上 `custom.<id>`）；
-  手勢參數覆寫可以用 `validate_overrides` 檢查。
+| 哪裡 | 做了什麼 | 測試 |
+|---|---|---|
+| `gestures/camera.py` | 最多兩隻手（`num_hands=2`）；每隻手的 21 個點**連深度 z**、左右手（已照 `[camera] mirror` 換成你的手）、信心分數，放在 `HandFrame`（`z`、`score`） | `test_gesture_link.py::test_camera_frames_carry_depth_and_handedness_into_the_library` |
+| `gestures/link.py` | `to_frame()`：`HandTracker` 分好的左右手 → `Frame`（引擎 `mirrored=True`，所以練習場的「左手」跟引擎的 `left` 一定是同一隻）；`engine_config()`：`[gestures]` 的武裝、滑動數字＋`[gestures.params]`；`enabled_for()`：有綁的手勢（練習場＝全部） | `test_params_reach_the_engine`、`test_ok_needs_depth_and_gets_it_from_the_camera_path` |
+| `runtime.py` | 一個 runtime 一個 `GestureEngine`（自訂手勢的資料夾＝`paths.gestures_dir()`，`%APPDATA%\GestureToy\gestures\`）。鏡頭執行緒每一格先給 `HandTracker`（武裝動畫、沒滑成的原因、捏、指標、骨架），再給引擎；**只有引擎的 `fire` 會去執行動作**。兩個都在 `_det_lock` 裡（server 執行緒錄製、改設定也拿同一把）。綁定、參數、練習場開關一改就 `set_config`＋`set_enabled` | `test_one_swipe_fires_once`、`test_both_palms_lock_fires_once`、`test_enabled_set_follows_hot_reload_and_settings_save`、`test_practice_evaluates_everything_but_never_runs_anything` |
+| `gestures/registry.py` | 能綁的名字＝目錄的 id（連續的 `two.zoom`、`motion.pinch_drag` 不能綁）＋格式正確的 `custom.<id>`；舊名字對照（下表）；`left.`／`right.` 前綴（雙手的不行） | `test_registry_knows_every_catalog_gesture_and_the_old_names` |
+| `config.py` | `[gestures.bindings]` 讀進來一律是正式名稱；新舊名字都寫了＝錯誤；`[gestures.params]` 交給 `validate_overrides` | `test_old_config_keys_keep_working`、`test_binding_validation_covers_custom_ids_hands_and_continuous_gestures`、`test_params_are_checked_by_the_library_validator` |
+| `settings.py` | 設定畫面寫綁定時寫正式名稱、把同一個手勢的舊名字那一行拿掉；`set_gesture_params` 寫 `[gestures.params]`；同一個驗證器 | `test_settings.py::test_bindings_and_sections` |
+| `server.py` | `GET /api/gestures`（目錄＋自訂＋綁定＋參數＋正在偵測哪些＋錄製狀態）；錄自訂手勢的端點（`record/start`、`discard`、`cancel`、`finish`、`custom/{id}/rename`、`delete`），要 token、參數檢查、沒開鏡頭不能錄 | `test_catalog_endpoint_shape`、`test_recording_*`、`test_record_a_custom_pose_end_to_end` |
+| `web/settings.js` | 「手勢」：分類列表、綁定（分左右手）、誤觸風險高又不用武裝的（揮手）綁之前先問、參數、錄製精靈、改名刪除 | 截圖 `settings-gestures.jpg`、`settings-record*.jpg` |
+| `web/practice.js` | 「任選一個手勢」＋「手勢庫看到的」（`snapshot()`：姿勢、五根手指、停住進度、武裝、拖曳、縮放） | 截圖 `practice-pose.jpg` |
+| `selftest.py` | `--selftest` 用合成的手走一次同一條路（張開手掌停住→右滑、比讚），各觸發一次才算過 | `test_packaging.py::test_selftest_runs_the_gesture_library_on_synthetic_hands` |
+
+**舊名字**（第一版的偵測器只有這幾個；讀檔時換成正式名稱，舊設定檔不用改）：
+
+| 舊名字 | 正式名稱 |
+|---|---|
+| `swipe_up`／`swipe_down`／`swipe_left`／`swipe_right` | `motion.swipe_up`／`motion.swipe_down`／`motion.swipe_left`／`motion.swipe_right` |
+| `both_palms` | `two.both_open` |
+| `left.swipe_up`（任何手的前綴＋舊名字） | `left.motion.swipe_up` |
+
+**為什麼不會觸發兩次**：舊的 `detector.py`／`hands.py` 跟手勢庫都看得到同一下右揮，但舊的只給畫面用（它的 `gesture` 事件不執行任何東西），
+動作只從引擎的 `fire` 來；引擎裡同一隻手觸發後 `refractory` 秒內不觸發別的。兩邊的武裝、滑動用同一組數字（`link.engine_config`），
+所以狀態球的「已武裝」動畫跟真的觸發對得上。`[gestures.params]` 逐個調了滑動的門檻時，「沒滑成的原因」還是照 `[gestures]` 的數字算（只是提示）。
+
+**`[gestures]` 的舊數字**：`arm_hold`、`arm_window`、`still_tolerance`、`cooldown`、`smoothing`、`require_thumb`、`lost_grace` 是引擎的武裝規則；
+`swipe_distance`、`min_swipe_distance`、`swipe_time`、`axis_ratio`、`blur_ratio`、`cooldown` 是四個滑動的預設；`both_hold` 是 `two.both_open` 的 `hold`
+（所以 GestureToy 裡「雙手張開停住」預設是 1 秒，不是目錄的 0.8 秒）。`[gestures.params]` 再逐個蓋過去。
 
 ## 效能
 

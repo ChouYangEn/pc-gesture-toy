@@ -66,13 +66,17 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `GET /api/state` | 目前的設定（給 UI 用）、鏡頭狀態 |
    | `GET /api/events` | SSE：狀態、手勢、動作結果、骨架座標 |
    | `POST /api/actions/{id}` | 執行設定檔裡的那一個動作 |
-   | `POST /api/gestures/{name}/simulate` | 模擬一個**已知名稱**的手勢（跟真的手勢走同一條綁定） |
+   | `POST /api/gestures/{name}/simulate` | 模擬一個**能綁的手勢名稱**（`gestures/registry.py`：目錄的 id、舊名字、格式正確的 `custom.<id>`，可以加 `left.`／`right.`），跟真的手勢走同一條綁定 |
    | `POST /api/camera` | `{"on": true｜false}` |
    | `POST /api/camera/install` | 一鍵安裝鏡頭套件。**沒有參數**：argv 寫死成 `[這個 python, -m, pip, install, -r, <repo>/requirements-camera.txt]`（`camera_install.pip_argv`、`shell=False`），只在 `.venv` 裡、Python 3.11～3.15、不是 exe 時才提供；請求內容一律不看（`test_endpoint_takes_no_parameters`）。進度用 SSE 的 `camera_install` 事件推 |
    | `POST /api/ui/hide` | 收起（原生視窗：縮成右邊一條／藏到系統匣；瀏覽器視窗：縮小） |
    | `POST /api/ui/show` | 展開（點那一條光）。沒有參數 |
    | `POST /api/ui/panel` | `{"panel": "none"｜"settings"｜"practice"｜"box"}`：網頁開了哪個大畫面（開著時不自動收起；練習場時手勢不執行） |
-   | `GET /api/gestures` | 能綁的手勢名稱（`gestures/registry.py`，唯一的清單） |
+   | `GET /api/gestures` | 手勢目錄（30 個內建＋自己錄的：名字、怎麼比、分類、誤觸風險、要不要武裝、參數範圍）、綁定、參數、錄製狀態 |
+   | `POST /api/gestures/record/start` | `{"kind": "pose"｜"motion", "name", "samples": 3～8, "start": "still"｜"clutch"}`：開始錄自訂手勢。名字 1～24 字、不能跟現有的同名；多的欄位 422；**鏡頭沒開就 409**。錄的期間手勢不觸發任何動作 |
+   | `POST /api/gestures/record/discard`、`/cancel`、`/finish` | 沒有參數：丟掉上一次、不錄了、做出定義並存檔（太像別的手勢＝409，`conflicts` 說跟誰） |
+   | `POST /api/gestures/custom/{id}/rename` | `{"name"}`：只改顯示的名字。`id` 要符合 `^[a-z0-9][a-z0-9_-]{0,31}$` 而且是存在的自訂手勢，否則 404 |
+   | `POST /api/gestures/custom/{id}/delete` | 沒有參數：刪掉 `gestures/<id>.json`（同一個 id 規則；只在那個資料夾裡） |
    | `GET /api/settings` | 設定檔的內容（給設定畫面）、版本、備份清單、自己的圖示清單 |
    | `POST /api/settings/apply` | `{"rev", "ops": [...]}`：一串修改（新增／改／刪動作、排序、綁定、`[app]` 等表）。過驗證器才寫，寫之前先備份 |
    | `GET /api/settings/profiles` | 這台電腦上的瀏覽器帳號：**只有資料夾名與顯示名稱，沒有信箱** |
@@ -103,6 +107,18 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - SVG：拒絕 `<!DOCTYPE>`／`<!ENTITY>`；只留畫圖用的元素與屬性，拿掉 `<script>`、`foreignObject`、`on*`、外部的 `href`、
   `javascript:`／`data:`／外部 `url(...)`（`test_svg_is_sanitized`）。送出時 `Content-Security-Policy: default-src 'none'; sandbox`、`nosniff`。
 - 網頁用 token 把圖拿成 blob，再放進 `<img>`（頁面 CSP 的 `img-src` 加了 `blob:`）。
+
+## 自訂手勢（`gesture_toy/gestures/library/custom.py`、`runtime.py` 的 `record_*`）
+
+- **只存數字，從來不存影像**：定義檔是從 21 個點算出來的特徵（關節角度、手掌單位的距離）或軌跡，加上門檻、名字、建立時間
+  （`test_record_a_custom_pose_end_to_end` 檢查檔案裡只有這些欄位、樣本全是數字）。錄的時候影像照樣只在記憶體裡。
+- **放在哪裡只有一個地方決定**：`paths.gestures_dir()`＝你的設定旁邊（`%APPDATA%\GestureToy\gestures\`）。exe 不會寫在自己旁邊。
+- **檔名不從請求來**：新的 id 是程式產生的（`c` ＋ 8 個十六進位）；改名、刪除的 id 一律過 `custom.ID_RE`（`check_id`），
+  路徑是 `gestures/<id>.json`，所以跳不出那個資料夾。名字只是 JSON 裡的一個字串。
+- **錄製端點不執行任何東西**：開始／丟掉／取消／完成／改名／刪除，只動引擎的狀態與 `gestures/` 裡的檔案；
+  綁定還是要走設定畫面的寫入（同一個驗證器、備份）。刪掉一個自訂手勢時，網頁另外送一次 `set_bindings` 把它的綁定拿掉。
+- 原子寫入（暫存檔＋`os.replace`）、UTF-8；壞掉的檔案跳過、列在設定畫面，不會讓程式起不來；`schema` 比這一版新的不讀。
+- 引擎不是執行緒安全的：server 執行緒（錄製、改設定）跟鏡頭執行緒（每一格）共用 `runtime._det_lock`。
 
 ## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）
 

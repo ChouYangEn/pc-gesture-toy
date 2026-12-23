@@ -37,7 +37,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   選檔視窗在 `dialogs.py`。游標、主螢幕、搬視窗、拿掉工作列按鈕也是平台層的方法（`cursor_pos`、`primary_screen`、
   `place_window`、`set_tool_window`）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
   之後要支援 macOS：加一個 `platform/macos.py`，不要把 Windows 的假設寫進別的地方。
-- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示在 `config_dir()`；模型、log 在 `state_dir()`）。
+- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
   測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
 - **原生視窗（`shell/`）**：GUI 迴圈佔主執行緒，server 與鏡頭在背景執行緒（macOS 也要這樣）。展開／收起的規則只在
   `shell/edge.py`（純 Python），視窗擺在哪只用平台層的實體像素。沒有 pywebview／WebView2 一定要能退回瀏覽器視窗。
@@ -54,14 +54,21 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
   動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
 - 一個概念一個地方：
-  一隻手的武裝／滑動只在 `gestures/detector.py`、兩隻手／捏／指標／雙手手勢只在 `gestures/hands.py`（純 Python，不碰鏡頭）；
-  能綁的手勢名稱只在 `gestures/registry.py`（設定畫面、驗證器、模擬都讀它；別的偵測器用 `register()` 加名字）；
+  **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：30 個內建＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
+  鏡頭的手怎麼接進去、引擎的參數、評估哪些（有綁的；練習場全部）只在 `gestures/link.py`；
+  `gestures/detector.py`（一隻手的武裝動畫、沒滑成的原因）與 `gestures/hands.py`（兩隻手、捏、指標）只給畫面用，**不執行動作**
+  （一個動作只會觸發一次：`tests/test_gesture_link.py`）；
+  能綁的名字、舊名字（`swipe_up` → `motion.swipe_up`、`both_palms` → `two.both_open`）只在 `gestures/registry.py`
+  （設定畫面、驗證器、模擬都讀它）；手勢庫不是執行緒安全的：鏡頭執行緒與 server 執行緒共用 `runtime._det_lock`；
   查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
-- 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫；改預設值要跑 `test_detector.py`。
+- 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫（武裝、四個滑動、`both_hold`）；
+  逐個手勢的在 `[gestures.params]`（手勢庫的 `validate_overrides` 檢查）。改預設值要跑 `test_detector.py` 與 `test_library_*.py`。
+- 錄自訂手勢的端點（`/api/gestures/record/*`、`/api/gestures/custom/{id}/*`）只動 `gestures/` 裡的數字檔：id 過 `custom.ID_RE`、
+  沒開鏡頭不能錄、錄的時候什麼都不觸發（docs/security.md「自訂手勢」）。
 
 ## 結構
 
@@ -81,7 +88,8 @@ gesture_toy/
   events.py     執行緒 → asyncio → SSE
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）
-  gestures/     landmarks、detector（一隻手）、hands（兩隻手、捏、指標）、registry（手勢名稱）、camera（選配）、model、synthetic
+  gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
+                landmarks、detector（武裝動畫）、hands（兩隻手、捏、指標）、camera（選配）、model、synthetic
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
@@ -109,6 +117,8 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 
 ## 測試
 
+- 手勢庫接上 GestureToy：`tests/test_gesture_link.py`（一個動作只觸發一次、舊名字、只評估有綁的、參數、目錄端點、錄自訂手勢）；
+  手勢庫本身：`tests/test_library_*.py`（`library/synth.py` 的 3D 合成手；`synthetic.library_frames` 換成鏡頭送出來的樣子）。
 - 偵測器：`tests/test_detector.py` 用 `gestures/synthetic.py` 產生的關鍵點序列（武裝、逾時、四個方向、慢慢飄、抖動、
   掉格、模糊消失、跳動、冷卻）；`tests/test_hands.py` 用 `frames2` 測兩隻手、捏的 hysteresis、指標、雙手張開、左右手、
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
