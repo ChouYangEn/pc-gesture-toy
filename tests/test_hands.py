@@ -193,3 +193,46 @@ def test_holding_still_after_arming_is_not_a_miss():
     assert _armed_then([(1.0, (0.5, 0.5), None, "open")]) == []
     ok = _armed_then([(0.2, (0.5, 0.5), (0.5, 0.1), "open")])
     assert [(e.kind, e.gesture) for e in ok] == [("gesture", "swipe_up")]  # 真的滑成了：沒有 miss
+
+
+# ---------------------------------------------------------------- 左右手說反、這一次捏不算（P1）
+
+R, L = "right", "left"
+
+
+def test_a_one_frame_handedness_flip_keeps_the_hand_and_is_counted():
+    tr = HandTracker()
+    for i in range(20):
+        tr.update(i / 30.0, [hand(0.5, 0.5, 0.15, handedness=R)])
+    for i in range(20, 23):
+        side = L if i == 21 else R
+        tr.update(i / 30.0, [hand(0.5, 0.5, 0.15, handedness=side)])
+        assert list(tr.last) == [R]
+    assert tr.flips(R, 23 / 30.0) == 1
+    # 一直說是左手（真的換了）：FLIP_ACCEPT 秒之後換過去
+    for i in range(23, 40):
+        tr.update(i / 30.0, [hand(0.5, 0.5, 0.15, handedness=L)])
+    assert list(tr.last) == [L]
+
+
+def test_switching_hands_at_another_place_is_not_a_flip():
+    tr = HandTracker()
+    for i in range(10):
+        tr.update(i / 30.0, [hand(0.7, 0.5, 0.15, handedness=R)])
+    tr.update(10 / 30.0, [hand(0.3, 0.5, 0.15, handedness=L)])
+    assert list(tr.last) == [L] and tr.flips(R, 1.0) == 0
+
+
+def test_veto_makes_the_release_not_a_snap():
+    tr = HandTracker()
+    evs = []
+    seq = frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.15, {R: ((0.5, 0.5), None, "pinch")}),
+                   (0.1, {R: ((0.5, 0.5), None, "open")})])
+    for t, hs in seq:
+        evs += tr.update(t, hs)
+        if tr.hands[R].press is not None:
+            tr.veto(R, "settling")
+    end = [e for e in evs if e.kind == "pinch_end"][0]
+    assert end.data["settled"] == 0.0 and end.data["veto"] == "settling"
+    tr.veto(R, "x")  # 沒在捏：什麼都不做
+    assert tr.hands[R].veto == ""

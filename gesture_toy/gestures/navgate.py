@@ -16,6 +16,8 @@
   試用期裡導覽照常算，但事件先扣著（:meth:`PinchGate.pending`），過了才送給網頁、才把武裝作廢；
   試用期裡放開（停著的快速捏一下）＝故意的，扣著的事件馬上送出去，「捏一下就進入」不會變慢。
 - 不算的捏：這次捏到放開為止，導覽都看不到它在捏（``pinching=False``），導覽那一次作廢、不算「剛操作過」。
+- 手不見了：試用期裡不見超過 ``LOST_GRACE``＝不是故意的；**已經算數的捏**跟導覽一樣留 ``presence.DRAG_GRACE`` 秒
+  （選到一半追蹤閃了，回來還捏著＝同一次捏，不用重新過試用期；數字只在 ``gestures/presence.py``）。
 
 只管「捏」：食指模式（``pointer``）、空中滑鼠不經過這裡。
 """
@@ -27,12 +29,13 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from typing import Mapping
 
+from .presence import DRAG_GRACE, LOST_GRACE
+
 START_HOLD = 0.15    # 捏住要先穩住多久才算導覽（秒）
 START_STILL = 0.25   # 試用期裡手掌中心最多動幾個手掌
 ONSET_SPEED = 1.5    # 開始捏的那一刻，手掌中心快過這個（手掌／秒）＝滑動途中
 SPEED_SPAN = 0.1     # 速度用最近多長的一段算（秒）
 AFTER_FIRE = 0.5     # 這隻手剛觸發過手勢：這麼久之內開始的捏不算
-LOST_GRACE = 0.25    # 手消失幾秒內不算離開（跟導覽一樣）
 
 
 @dataclass
@@ -157,8 +160,8 @@ class PinchGate:
         if h.missing_since is None:
             h.missing_since = t
             h.track.clear()  # 回來的時候從新的位置算速度
-        if t - h.missing_since <= LOST_GRACE:
-            return
+        if t - h.missing_since <= (DRAG_GRACE if h.settled and not h.spoiled else LOST_GRACE):
+            return  # 已經算數的捏：跟導覽一樣等它回來（拖曳寬限）
         if self.pending(name):
             self._spoil(name, h, "lost")  # 還在試用期就不見了：不是故意的捏（導覽那一次作廢）
         self._release(h)

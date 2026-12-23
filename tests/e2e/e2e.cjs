@@ -1297,7 +1297,52 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P1 手的狀態（那一包的；P0 先留位置，只改這一段）
+  // 合成的手（--fake-camera）＋空中滑鼠（dry-run 的滑鼠只記錄）：server 的 presence 狀態機真的跑，網頁拿到每一次變化。
+  // 三個地方（狀態球、那條光、橫幅）怎麼畫是 P4 的；這裡只驗：狀態、事件的形狀、接手中 → 暫停 → 關。
   if (want('p1')) {
+    app = await startApp(['--fake-camera']);
+    page = await open(browser, null, SIDEBAR);
+    await page.addInitScript(() => {
+      window.__p1 = [];
+      (window.GTParts = window.GTParts || []).push({
+        name: 'p1probe',
+        make() { return { onEvent(ev) { if (ev.type === 'presence') window.__p1.push(ev); } }; },
+      });
+    });
+    await page.goto(app.url);
+    await step('p1: presence follows the synthetic hands (engaged → paused → off) with the contract fields', async () => {
+      await page.waitForSelector('.o-slot');
+      const p0 = (await api(page, '/api/state')).presence;
+      ok(p0 && ['off', 'engaged', 'paused'].includes(p0.state) && 'phase' in p0 && 'hold' in p0 && 'keep_open' in p0,
+        'the state carries presence with the contract fields (' + JSON.stringify(p0) + ')');
+      const snap = await settingsOf(page);
+      await api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'set_section', section: 'air_mouse', values: { enabled: true } }] });
+      const on = await api(page, '/api/lab/air-mouse', { on: true });
+      ok(on.air_mouse && on.air_mouse.active, 'the air mouse starts with the synthetic camera');
+      const seen = (state) => page.waitForFunction((s) => window.__p1.some((e) => e.mode === 'mouse' && e.state === s),
+        state, { timeout: 40000 }).then(() => true, () => false);
+      ok(await seen('engaged'), 'engaged · mouse once the synthetic hand settles');
+      ok(await seen('paused'), 'paused · mouse when the synthetic hand leaves (or makes a fist)');
+      const keys = ['state', 'mode', 'hand', 'occupied', 'edge', 'reason'];
+      const evs = await page.evaluate(() => window.__p1);
+      ok(evs.every((e) => keys.every((k) => k in e) && ['off', 'engaged', 'paused'].includes(e.state)
+        && ['', 'nav', 'mouse', 'scroll'].includes(e.mode) && ['', 'left', 'right', 'top', 'bottom'].includes(e.edge)),
+      'every presence event has the contract shape');
+      let same = false;  // 合成的手一直在變：最後一個事件跟 /api/state 對得上（變得太快就再看一次）
+      for (let i = 0; i < 20 && !same; i++) {
+        const now = (await api(page, '/api/state')).presence;
+        const last = await page.evaluate(() => window.__p1[window.__p1.length - 1]);
+        same = now.state === last.state && now.mode === last.mode && now.phase === last.phase;
+        if (!same) await settled(page, 50);
+      }
+      ok(same, 'the last event matches /api/state');
+      await api(page, '/api/lab/air-mouse', { on: false });
+      ok(await page.waitForFunction(() => { const e = window.__p1[window.__p1.length - 1]; return e && e.mode !== 'mouse'; },
+        null, { timeout: 10000 }).then(() => true, () => false), 'stopping the air mouse leaves the mouse mode');
+      ok(!(await api(page, '/api/state')).air_mouse.active, 'and the air mouse is off');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P3 光圈與系統檢查（那一包的；P0 先留位置，只改這一段）

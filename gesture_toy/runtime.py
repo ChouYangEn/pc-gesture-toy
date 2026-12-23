@@ -631,7 +631,7 @@ class Runtime:
         # v0.4.0：每一包看這一格（手的狀態 P1…），再決定哪些手給用手選與空中滑鼠（手在忙、暫停的手拿掉）
         if seen is not None:
             self.ext.call("on_frame", t, seen, self._ui_visible())
-        if samples:
+        if samples or self.air.active:  # 空中滑鼠開著時沒有手也問（P1：跟丟的那幾格補上凍住的手＝拖曳寬限）
             samples = self.ext.pipe("filter_samples", samples, t)
         both = any(e.kind == "gesture" and e.gesture == "both_palms" for e in events)
         fired, skipped = self._hands_ui(t, samples, both, fired, recording, palms, tried)
