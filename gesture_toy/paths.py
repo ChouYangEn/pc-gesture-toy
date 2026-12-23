@@ -2,7 +2,7 @@
 
 | 什麼 | 在哪裡 |
 |---|---|
-| 你的設定 ``actions.toml``、備份 ``backups/``、自己的圖示 ``icons/`` | ``GESTURE_TOY_HOME``；沒設的話 Windows 是 ``%APPDATA%\\GestureToy``，其他系統是 ``~/.config/gesture-toy`` |
+| 你的設定 ``actions.toml``、備份 ``backups/``、自己的圖示 ``icons/``、自己錄的手勢 ``gestures/`` | ``GESTURE_TOY_HOME``；沒設的話 Windows 是 ``%APPDATA%\\GestureToy``，其他系統是 ``~/.config/gesture-toy`` |
 | 本機狀態（模型、啟動器的瀏覽器設定檔、log） | ``GESTURE_TOY_HOME``；沒設的話從原始碼跑是 repo 的 ``var/``，exe 是 ``%LOCALAPPDATA%\\GestureToy`` |
 | 範例設定（第一次啟動時複製一份給你） | ``config/actions.example.toml``（exe 裡也有一份） |
 
@@ -21,6 +21,7 @@ from typing import Mapping
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_NAME = "actions.toml"
+GESTURES_NAME = "gestures"  # 自己錄的手勢：一個手勢一個 <id>.json（只有數字，沒有影像）
 SEED_NAME = "actions.example.toml"
 MOVED_SUFFIX = ".moved"  # 搬走之後，舊的那份改名成 actions.toml.moved（留著，不刪）
 
@@ -77,6 +78,11 @@ def legacy_config() -> Path:
 
 def user_config(env: Mapping[str, str] | None = None) -> Path:
     return config_dir(env) / CONFIG_NAME
+
+
+def gestures_dir(env: Mapping[str, str] | None = None) -> Path:
+    """自己錄的手勢放在哪：設定的旁邊（%APPDATA%\\GestureToy\\gestures），跟著設定一起備份、搬家。"""
+    return config_dir(env) / GESTURES_NAME
 
 
 def display(path: Path, env: Mapping[str, str] | None = None) -> str:

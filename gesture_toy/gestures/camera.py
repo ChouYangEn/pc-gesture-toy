@@ -1,4 +1,5 @@
-"""鏡頭執行緒：OpenCV 讀畫面 → MediaPipe Hand Landmarker → 21 個點 → 交給 sink（偵測器在 sink 那邊）。
+"""鏡頭執行緒：OpenCV 讀畫面 → MediaPipe Hand Landmarker → 最多兩隻手、各 21 個 3D 點＋左右手 → 交給 sink
+（偵測器與手勢庫在 sink 那邊：``runtime._on_frame``）。
 
 隱私規矩（tests/test_privacy.py 會掃這個資料夾）：
 - 畫面只活在迴圈的這一圈記憶體裡：不寫檔、不編碼成圖片、不送到網路、也不送給網頁。
@@ -130,11 +131,13 @@ class CameraWorker(threading.Thread):
                 result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
                 del frame, rgb  # 影像到此為止，只留下關鍵點
                 hands = []
-                for i, lms in enumerate(result.hand_landmarks or []):
+                for i, lms in enumerate((result.hand_landmarks or [])[:MAX_HANDS]):
                     pts = tuple((float(p.x), float(p.y)) for p in lms)
+                    zs = tuple(float(getattr(p, "z", 0.0) or 0.0) for p in lms)  # 深度：手勢庫算手指彎曲要用
                     cats = result.handedness[i] if result.handedness and i < len(result.handedness) else []
                     side = handedness_label(cats[0].category_name if cats else "", s.mirror)
-                    hands.append(HandFrame(pts, aspect=w / h if h else 4 / 3, handedness=side))
+                    score = float(getattr(cats[0], "score", 1.0) or 1.0) if cats else 1.0
+                    hands.append(HandFrame(pts, aspect=w / h if h else 4 / 3, handedness=side, z=zs, score=score))
                 self.sink.on_frame(now, hands)
         finally:
             cap.release()

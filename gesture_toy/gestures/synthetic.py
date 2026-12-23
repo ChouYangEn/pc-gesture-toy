@@ -126,14 +126,41 @@ def frames2(segments: list[tuple], fps: float = 30.0, t0: float = 0.0, size: flo
     return out
 
 
+def from_library(h) -> HandFrame:
+    """手勢庫的合成 3D 手（``library.synth.make_hand``）→ 鏡頭送出來的樣子（x, y＋深度 z＋你的哪一隻手）。
+
+    合成的手是鏡像過的自拍畫面，MediaPipe 的 "Left" 就是你的左手（跟 camera.py 在 mirror = true 時一樣）。
+    """
+    side = "left" if h.handedness.lower().startswith("l") else "right"
+    return HandFrame(tuple((x, y) for x, y, _ in h.landmarks), aspect=ASPECT, handedness=side,
+                     z=tuple(z for _, _, z in h.landmarks), score=h.score)
+
+
+def library_frames(frames) -> list[tuple[float, list[HandFrame]]]:
+    """手勢庫的 ``Frame`` 序列（``library.synth.Script``）→ (t, [HandFrame…])，可以直接餵給 ``runtime._on_frame``。"""
+    return [(f.t, [from_library(h) for h in f.hands]) for f in frames]
+
+
+def _library_poses(t0: float, fps: float) -> list[tuple[float, list[HandFrame]]]:
+    """示範用：右手比讚、比 V、OK 各停一下（手勢庫的靜態姿勢；有 z，OK 才認得）。"""
+    from .library.synth import Script, still
+
+    s = Script(fps=fps, seed=int(t0) + 5, noise=0.01, variation=0.0, t0=t0)
+    s.gone(0.5)
+    for pose in ("thumbs_up", "v_sign", "ok"):
+        s.add(1.4, still(pose, (0.6, 0.5), size=0.16)).gone(0.4)
+    return library_frames(s.build())
+
+
 def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, list[HandFrame]]]:
     """``--fake-camera`` 用的無限迴圈：停住→上滑、停住→右滑、停住→左滑、隨手晃（不該觸發），
+    右手比讚、比 V、OK（手勢庫的姿勢：練習場看得到名字），
     再來是兩隻手：右手捏兩下、雙手張開停住（手勢鎖）、放下、再一次（解開）。每一格是一串手（0～2 隻）。"""
     script = [
         (1.2, None, None, "open"),
         (0.4, (0.5, 0.95), (0.5, 0.62), "fist"),     # 手從下面舉起來（沒武裝，不算）
         (0.3, (0.5, 0.62), None, "open"),
-        (1.9, (0.5, 0.62), None, "open"),            # 停住 → 武裝（多停一下，畫面上看得到「已武裝」）
+        (1.2, (0.5, 0.62), None, "open"),            # 停住 → 武裝（停滿 1.5 秒就變成「張開手掌」那個手勢了）
         (0.22, (0.5, 0.62), (0.5, 0.22), "open"),    # 上滑
         (0.5, (0.5, 0.22), None, "open"),
         (0.6, None, None, "open"),
@@ -165,6 +192,9 @@ def demo_loop(fps: float = 30.0) -> Iterator[tuple[float, list[HandFrame]]]:
         for tt, h in seq:
             yield tt, ([h] if h is not None else [])
         t = seq[-1][0] + 1.0 / fps
+        lib = _library_poses(t, fps)
+        yield from lib
+        t = lib[-1][0] + 1.0 / fps
         seq2 = frames2(two, fps=fps, t0=t, jitter=0.002, seed=int(t) + 3)
         yield from seq2
         t = seq2[-1][0] + 1.0 / fps

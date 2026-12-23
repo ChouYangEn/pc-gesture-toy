@@ -28,7 +28,7 @@ from .events import CLOSE
 from .gestures import registry
 from .icons import MEDIA_TYPES, IconError
 from .platform import dialogs
-from .runtime import Runtime
+from .runtime import GestureError, Runtime
 from .settings import SettingsError
 
 log = logging.getLogger(__name__)
@@ -177,18 +177,65 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
 
     @app.post("/api/gestures/{gesture}/simulate", dependencies=guarded)
     async def simulate(gesture: str) -> dict:
-        """不開鏡頭也能試手勢綁定：跟真的手勢走同一條路。只收登記過的手勢名稱（可以加 left./right.）。"""
+        """不開鏡頭也能試手勢綁定：跟真的手勢走同一條路。只收能綁的手勢名稱（可以加 left./right.；舊名字也收）。"""
         if not registry.valid_binding_key(gesture):
             raise HTTPException(status_code=404, detail=f"unknown gesture {gesture!r}")
         hand, name = registry.split(gesture)
+        name = registry.canonical(name)
         action_id = await run_in_threadpool(rt.handle_gesture, name, "simulate", False, hand)
         return {"gesture": name, "hand": hand, "action": action_id}
 
     @app.get("/api/gestures", dependencies=guarded)
     async def gestures() -> dict:
-        """能綁定的手勢（registry 是唯一的清單；設定畫面的綁定選單讀這裡）。"""
-        return {"gestures": registry.public(), "hands": list(registry.HANDS),
-                "bindings": rt.config.bindings}
+        """全部手勢（手勢庫的目錄＋自己錄的）、綁定、參數、錄製狀態（設定畫面的「手勢」、練習場讀這裡）。"""
+        return await run_in_threadpool(rt.gestures_public)
+
+    # ------------------------------------------------------------ 錄自訂手勢（只存數字檔、不執行任何東西）
+
+    def _gesture_error(exc: GestureError) -> JSONResponse:
+        return JSONResponse({"error": exc.message, **exc.extra}, status_code=exc.status)
+
+    async def _gesture_call(fn, *args) -> JSONResponse:
+        try:
+            return JSONResponse(await run_in_threadpool(fn, *args))
+        except GestureError as exc:
+            return _gesture_error(exc)
+
+    @app.post("/api/gestures/record/start", dependencies=guarded)
+    async def record_start(request: Request) -> JSONResponse:
+        """``{"kind": "pose"|"motion", "name": "…", "samples": 3～8, "start": "still"|"clutch"}``；要開著鏡頭。"""
+        body = await _json(request)
+        unknown = set(body) - {"kind", "name", "samples", "start"}
+        if unknown:
+            raise HTTPException(status_code=422, detail=f"unknown fields: {sorted(unknown)}")
+        return await _gesture_call(rt.record_start, body.get("kind"), body.get("name"), body.get("samples", 5),
+                                   body.get("start", "still"))
+
+    @app.post("/api/gestures/record/discard", dependencies=guarded)
+    async def record_discard() -> JSONResponse:
+        """丟掉上一次錄的。沒有參數。"""
+        return await _gesture_call(rt.record_discard)
+
+    @app.post("/api/gestures/record/cancel", dependencies=guarded)
+    async def record_cancel() -> JSONResponse:
+        """不錄了（錄到的全部丟掉）。沒有參數。"""
+        return await _gesture_call(rt.record_cancel)
+
+    @app.post("/api/gestures/record/finish", dependencies=guarded)
+    async def record_finish() -> JSONResponse:
+        """做出定義、存進 gestures 資料夾。太像別的手勢＝409（conflicts 說跟誰）。沒有參數。"""
+        return await _gesture_call(rt.record_finish)
+
+    @app.post("/api/gestures/custom/{gid}/rename", dependencies=guarded)
+    async def custom_rename(gid: str, request: Request) -> JSONResponse:
+        """``{"name": "…"}``：只改顯示的名字。gid 要符合 custom.ID_RE，而且是存在的自訂手勢。"""
+        body = await _json(request)
+        return await _gesture_call(rt.custom_rename, gid, body.get("name"))
+
+    @app.post("/api/gestures/custom/{gid}/delete", dependencies=guarded)
+    async def custom_delete(gid: str) -> JSONResponse:
+        """刪掉一個自訂手勢的檔案（只在 gestures 資料夾裡、檔名是 id）。沒有參數。"""
+        return await _gesture_call(rt.custom_delete, gid)
 
     # ------------------------------------------------------------ 設定畫面（只寫檔、不執行；→ settings.py）
 

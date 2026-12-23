@@ -28,6 +28,7 @@ from tomlkit.items import AoT, Table
 from . import config as configmod
 from . import paths
 from .config import BUILTIN_ACTIONS, COMMON_FIELDS, TYPE_FIELDS, Config, ConfigError, flatten_bindings
+from .gestures import registry
 from .platform import keys as keymod
 
 MAX_FILE = 512 * 1024        # 設定檔（與匯入的包）最大多少
@@ -138,9 +139,46 @@ def _bind_del(tbl, key: str) -> None:
             del parent[part]
 
 
-def _bind_set(tbl, key: str, value: str) -> None:
+def _bind_del_all(tbl, key: str) -> None:
+    """拿掉一個手勢（同一隻手）的綁定，新舊名字都算：設定 ``motion.swipe_up`` 會把舊的 ``swipe_up`` 一起拿掉。"""
+    want = registry.canonical_key(key)
+    for k in [k for k in flatten_bindings(_plain(tbl)) if registry.canonical_key(k) == want]:
+        _bind_del(tbl, k)
     _bind_del(tbl, key)
-    tbl[key] = value  # 有點的名字 tomlkit 會加引號："right.swipe_left" = "…"
+
+
+def _bind_set(tbl, key: str, value: str) -> None:
+    _bind_del_all(tbl, key)
+    tbl[registry.canonical_key(key)] = value  # 一律寫正式名稱；有點的名字 tomlkit 會加引號："right.motion.swipe_left" = "…"
+
+
+def _set_params(doc, gesture: Any, values: Any) -> None:
+    """[gestures.params]."<手勢>" = { 參數 = 值 }：None＝拿掉那個參數（回到預設）；表空了整個拿掉。值由驗證器檢查。"""
+    if not isinstance(gesture, str) or not gesture or not isinstance(values, dict):
+        raise SettingsError("set_gesture_params 要有 gesture（手勢 id）與 values（參數）")
+    gid = registry.canonical(gesture)
+    g = _table(doc, "gestures")
+    if "params" not in g:
+        g["params"] = tomlkit.table()
+    params = g["params"]
+    cur = dict(_plain(params.get(gid) or {})) if isinstance(params.get(gid), dict) else {}
+    for k, v in values.items():
+        if not isinstance(k, str):
+            raise SettingsError("參數名稱要是字串")
+        if v is None:
+            cur.pop(k, None)
+        else:
+            cur[k] = v
+    if gid in params:
+        del params[gid]
+    if cur:
+        t = tomlkit.inline_table()
+        t.update(cur)
+        params[gid] = t
+        if not params.as_string().endswith("\n\n"):
+            params.add(tomlkit.nl())  # 跟下一張表之間空一行，跟手寫的一樣好讀
+    elif not [k for k in params if k]:
+        del g["params"]
 
 
 def _replace_refs(doc, old: str, new: str | None) -> None:
@@ -256,11 +294,13 @@ def apply_ops(doc, ops: list[dict]) -> None:
                 if not isinstance(name, str) or not name:
                     raise SettingsError("手勢名稱要是字串")
                 if aid is None or aid == "":
-                    _bind_del(tbl, name)
+                    _bind_del_all(tbl, name)
                 elif isinstance(aid, str):
                     _bind_set(tbl, name, aid)
                 else:
                     raise SettingsError(f"手勢 {name!r} 要綁一個動作 id")
+        elif kind == "set_gesture_params":
+            _set_params(doc, op.get("gesture"), op.get("values"))
         elif kind == "set_section":
             name = op.get("section")
             values = op.get("values")
@@ -270,6 +310,8 @@ def apply_ops(doc, ops: list[dict]) -> None:
             for k, v in values.items():
                 if k == "bindings":
                     raise SettingsError("手勢綁定請用 set_bindings")
+                if name == "gestures" and k == "params":
+                    raise SettingsError("手勢參數請用 set_gesture_params")
                 if v is None:
                     if k in t:
                         del t[k]
@@ -340,8 +382,14 @@ def _merge_pack(doc, pack: dict) -> dict:
         if changes:
             apply_ops(doc, [{"op": "set_bindings", "bindings": changes}])
             report["bindings"] = [{"gesture": k, "from": cur.get(k), "to": v} for k, v in changes.items()]
+    if isinstance(g.get("params"), dict):
+        cur_params = _params_of(_plain((doc.get("gestures") or {}).get("params") or {}))
+        for gid, table in _params_of(g["params"]).items():
+            if cur_params.get(gid) != table:
+                apply_ops(doc, [{"op": "set_gesture_params", "gesture": gid, "values": table}])
+                report["settings"].append({"key": f"gestures.params.{gid}", "from": cur_params.get(gid), "to": table})
     for name in ("app", "camera", "gestures", "gesture_box"):
-        values = {k: v for k, v in (pack.get(name) or {}).items() if k != "bindings"} \
+        values = {k: v for k, v in (pack.get(name) or {}).items() if k not in ("bindings", "params")} \
             if isinstance(pack.get(name), dict) else {}
         cur = doc.get(name) or {}
         changes = {k: v for k, v in values.items() if _plain(cur.get(k)) != v}
@@ -350,6 +398,16 @@ def _merge_pack(doc, pack: dict) -> dict:
             report["settings"] += [{"key": f"{name}.{k}", "from": _plain(cur.get(k)), "to": v}
                                    for k, v in changes.items()]
     return report
+
+
+def _params_of(tbl: dict) -> dict[str, dict]:
+    """[gestures.params] 不管寫成 ``"pose.fist" = { hold = 1 }`` 還是 ``[gestures.params.pose.fist]`` → {手勢: {參數: 值}}。"""
+    out: dict[str, dict] = {}
+    for path, v in flatten_bindings(tbl).items():
+        gid, _, key = path.rpartition(".")
+        if gid:
+            out.setdefault(registry.canonical(gid), {})[key] = v
+    return out
 
 
 def _descendants(by_id: dict[str, dict], root: str) -> list[str]:
@@ -417,8 +475,11 @@ class Store:
             "folder": paths.display(self.folder),
             "actions": [a for a in data.get("actions", []) if isinstance(a, dict)],
             "launcher": doc_launcher,
-            "bindings": flatten_bindings(g["bindings"]) if isinstance(g.get("bindings"), dict) else {},
-            "sections": {name: {k: v for k, v in (data.get(name) or {}).items() if k != "bindings"}
+            # 手勢一律用正式名稱給畫面（檔案裡寫舊名字 swipe_up 的也換成 motion.swipe_up）
+            "bindings": {registry.canonical_key(k): v for k, v in flatten_bindings(g["bindings"]).items()}
+            if isinstance(g.get("bindings"), dict) else {},
+            "params": _params_of(g["params"]) if isinstance(g.get("params"), dict) else {},
+            "sections": {name: {k: v for k, v in (data.get(name) or {}).items() if k not in ("bindings", "params")}
                          for name in SECTIONS if isinstance(data.get(name, {}), dict)},
             "builtin": [{"id": a.id, "label": a.label, "icon": a.icon} for a in BUILTIN_ACTIONS.values()],
             "keys": sorted(keymod.KEYS),

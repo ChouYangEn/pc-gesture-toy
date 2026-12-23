@@ -1,6 +1,10 @@
-"""把設定、平台、動作、鏡頭、偵測器、事件綁在一起的那一個物件。
+"""把設定、平台、動作、鏡頭、偵測器、手勢庫、事件綁在一起的那一個物件。
 
 網頁（server.py）、鏡頭執行緒、全域快捷鍵都只跟這裡講話。
+
+手勢的分工（→ ``gestures/link.py``）：鏡頭每一格先給 ``HandTracker``（兩隻手的武裝動畫、沒滑成的原因、捏、指標、骨架），
+再給手勢庫 ``GestureEngine``；**只有手勢庫的 fire 會去執行動作**，所以一個動作只會觸發一次。
+兩者都不是執行緒安全的：鏡頭執行緒（每格）與 server 執行緒（錄自訂手勢、改設定）共用 ``_det_lock``。
 """
 
 from __future__ import annotations
@@ -12,15 +16,17 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, paths
 from . import config as configmod
 from .actions import ActionResult, Dispatcher
 from .config import Config, ConfigError
 from .events import EventHub
 from .gestures.camera import CameraWorker, FakeCameraWorker, camera_support
-from .gestures import registry
+from .gestures import link, registry
 from .gestures.hands import HANDS, HandTracker
 from .gestures.landmarks import HandFrame
+from .gestures.library import CustomError, GestureEngine, RecordingError
+from .gestures.library.custom import ID_RE as CUSTOM_ID_RE
 from .platform import Platform, PlatformError
 
 log = logging.getLogger(__name__)
@@ -29,6 +35,17 @@ WINDOW_TITLE = "GestureToy ✦ Launcher"  # 跟 web/index.html 的 <title> 一�
 DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗出現再把它貼到右邊
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
+CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
+
+
+class GestureError(Exception):
+    """錄自訂手勢、改自訂手勢時給網頁的錯誤（server 換成 HTTP 狀態碼）。"""
+
+    def __init__(self, message: str, status: int = 409, **extra: Any) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.extra = extra
 
 
 class _Sink:
@@ -48,7 +65,7 @@ class _Sink:
 
 class Runtime:
     def __init__(self, cfg: Config, platform: Platform, *, token: str, port: int, home: Path,
-                 fake_camera: bool = False) -> None:
+                 fake_camera: bool = False, gestures_dir: Path | None = None) -> None:
         self.config = cfg
         self.platform = platform
         self.token = token
@@ -64,8 +81,13 @@ class Runtime:
         self._camera_gen = 0
         self.camera_state: dict[str, Any] = {"state": "off", "message": ""}
 
-        self._det_lock = threading.Lock()
-        self.detector = HandTracker(cfg.detector, mirror=cfg.camera.mirror)  # 最多兩隻手，各自一個偵測器
+        self._det_lock = threading.Lock()  # HandTracker 與手勢庫共用：鏡頭執行緒每格、server 執行緒錄製／改設定
+        self.detector = HandTracker(cfg.detector, mirror=cfg.camera.mirror)  # 最多兩隻手：畫面用（武裝動畫、捏、指標）
+        self.gestures_dir = gestures_dir or paths.gestures_dir()  # 自己錄的手勢（%APPDATA%\GestureToy\gestures）
+        self.engine = GestureEngine(link.engine_config(cfg.detector, cfg.gesture_params), custom_dir=self.gestures_dir,
+                                    enabled=link.enabled_for(cfg.bindings))
+        if self.engine.custom_errors:
+            log.warning("有自訂手勢讀不了：%s", "；".join(self.engine.custom_errors))
         self.locked = False  # 手勢鎖：雙手張開停住（ui.lock）切換；鎖著時手勢不執行任何動作
         self._last_detector_push = 0.0
         self._last_landmark_push = 0.0
@@ -104,6 +126,8 @@ class Runtime:
         ok, why = (True, "") if self.fake_camera else camera_support()
         with self._det_lock:
             snap = self.detector.snapshot(time.monotonic())
+            snap["lib"] = self.engine.snapshot()
+            meta = self._gesture_meta()
         return {
             "version": __version__,
             "title": WINDOW_TITLE,
@@ -114,8 +138,8 @@ class Runtime:
             "camera_install": self.installer.public(),
             "fake_camera": self.fake_camera,
             "detector": snap,
-            "gestures": [g.name for g in registry.all_gestures()],
-            "gesture_registry": registry.public(),
+            "gestures": [g.name for g in registry.all_gestures() if g.bindable],
+            "gesture_meta": meta,
             "notice": self.notice,
             "settings": {"writable": self.store.writable()[0] if self.store else False},
             "shell": self.shell.public() if self.shell else {"name": "browser", "mode": "expanded",
@@ -202,6 +226,7 @@ class Runtime:
 
     def set_panel(self, panel: str) -> None:
         self.panel = panel
+        self._sync_engine()  # 練習場：所有手勢都評估（但不執行）；離開就回到只評估有綁的
         shell = getattr(self, "shell", None)
         if shell is not None and hasattr(shell, "set_panel"):
             shell.set_panel(panel)
@@ -246,18 +271,19 @@ class Runtime:
 
     def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False,
                        hand: str | None = None) -> str | None:
-        """一個手勢（不管是鏡頭看到的還是模擬的）→ 查綁定 → 執行。
+        """一個手勢（不管是鏡頭看到的還是模擬的）→ 查綁定 → 執行。名字用正式名稱（舊名字 swipe_up 也收）。
 
         - 練習場開著時：只告訴網頁「看到了什麼」，**不執行**（練習的時候不該真的切桌面）。
         - 手勢鎖著時：只有綁到 ui.lock 的手勢（預設是雙手張開停住）會執行，其他都不做。
         """
+        gesture = registry.canonical(gesture)
         action_id = self.config.resolve_binding(gesture, hand)
         action = self.config.action(action_id) if action_id else None
         practice = self.panel == "practice"
         locked = self.locked and action_id != "ui.lock"
         self.hub.publish({
-            "type": "gesture", "gesture": gesture, "hand": hand, "action": action_id,
-            "label": action.label if action else "", "source": source, "blur": blur,
+            "type": "gesture", "gesture": gesture, "name": self.gesture_name(gesture), "hand": hand,
+            "action": action_id, "label": action.label if action else "", "source": source, "blur": blur,
             "practice": practice, "locked": locked,
         })
         if action_id and not practice and not locked:
@@ -290,6 +316,7 @@ class Runtime:
             sink = _Sink(self, self._camera_gen)
             with self._det_lock:
                 self.detector = HandTracker(self.config.detector, mirror=self.config.camera.mirror)
+                self.engine.reset()
             if self.fake_camera:
                 self._camera = FakeCameraWorker(sink)
             else:
@@ -305,6 +332,12 @@ class Runtime:
             self._camera_gen += 1  # 舊執行緒之後講的話都不算
         if cam is not None:
             cam.stop()
+        with self._det_lock:
+            recording = self.engine.recorder is not None
+            if recording:
+                self.engine.cancel_recording()  # 沒有鏡頭就錄不了：錄到一半的丟掉（設定畫面會說）
+        if recording:
+            self.hub.publish({"type": "recording", "state": "cancelled", "message": "鏡頭關了，這次錄製取消了"})
         self._set_camera_state("off", "")
         self.hub.publish({"type": "landmarks", "points": None})
         return self.camera_state
@@ -320,24 +353,29 @@ class Runtime:
         elif isinstance(hands, HandFrame):
             hands = [hands]
         with self._det_lock:
+            # 1) 畫面用：武裝動畫、沒滑成的原因、捏、指標（它看到的滑動、雙手張開不執行：交給手勢庫）
             events = self.detector.update(t, hands)
             snap = self.detector.snapshot(t)
+            # 2) 手勢庫：唯一會觸發動作的地方（只評估有綁的手勢；練習場全部；錄自訂手勢時什麼都不觸發）
+            fired = [e for e in self.engine.update(link.to_frame(t, self.detector.last)) if e.phase == "fire"]
+            snap["lib"] = self.engine.snapshot()
             info = self.detector.hand_info() if self.config.camera.preview or self.panel != "none" else []
+        for ev in fired:
+            self.handle_gesture(ev.name, "gesture", blur=bool(ev.data.get("blur")),
+                                hand=ev.hand if ev.hand in HANDS else None)
         for ev in events:
             hand = ev.data.get("hand")
-            if ev.kind == "gesture":
-                self.handle_gesture(ev.gesture, "gesture", blur=bool(ev.data.get("blur")),
-                                    hand=hand if hand in HANDS else None)
-            elif ev.kind in ("pinch_start", "pinch_end"):
+            if ev.kind in ("pinch_start", "pinch_end"):
                 self.hub.publish({"type": "pinch", "hand": hand, "down": ev.kind == "pinch_start"})
             elif ev.kind == "miss":
                 self.hub.publish({"type": "miss", "hand": hand, "reason": ev.reason,
                                   "distance": ev.data.get("distance"), "seconds": ev.data.get("seconds")})
-        if events or t - self._last_detector_push >= DETECTOR_PUSH_INTERVAL:
+        if events or fired or t - self._last_detector_push >= DETECTOR_PUSH_INTERVAL:
             self._last_detector_push = t
             self.hub.publish({"type": "detector", **snap, "locked": self.locked,
                               "events": [e.kind for e in events],
-                              "hand_events": [{"kind": e.kind, "hand": e.data.get("hand")} for e in events]})
+                              "hand_events": [{"kind": e.kind, "hand": e.data.get("hand")} for e in events],
+                              "fired": [{"gesture": e.name, "hand": e.hand} for e in fired]})
         if not info:
             if self._hand_visible:
                 self._hand_visible = False
@@ -388,6 +426,7 @@ class Runtime:
     def apply_config(self, new: Config) -> None:
         old = self.config
         self.config = new
+        self._sync_engine()  # 綁定改了＝要評估的手勢跟著改；參數改了＝引擎的門檻跟著改
         if (new.app.port, new.app.browser, new.app.window) != (old.app.port, old.app.browser, old.app.window):
             log.info("[app] 的 port／browser／window 要重新啟動才會生效（layout、sidebar_width 馬上生效）")
         if new.app.summon_hotkey != old.app.summon_hotkey:
@@ -403,3 +442,155 @@ class Runtime:
                 self.camera_on()
         log.info("設定檔已重新載入（%d 個動作）", len(new.actions))
         self.hub.publish({"type": "config", "config": new.public()})
+
+    # ------------------------------------------------------------ 手勢庫：綁定同步、目錄、自訂手勢
+
+    def _sync_engine(self) -> None:
+        """手勢庫跟著設定與畫面走：有綁的手勢＋參數；練習場全部評估。"""
+        cfg = self.config
+        with self._det_lock:
+            self.engine.set_config(link.engine_config(cfg.detector, cfg.gesture_params))
+            self.engine.set_enabled(link.enabled_for(cfg.bindings, self.panel))
+
+    def _gesture_meta(self) -> dict[str, dict]:
+        """每個手勢的名字、圖示（給網頁的紀錄、練習場）；呼叫的人要拿著 ``_det_lock``。"""
+        out = {}
+        for e in self.engine.catalog():
+            icon, glyph = registry.look(e["id"])
+            out[e["id"]] = {"name": e["name"], "icon": icon, "glyph": glyph, "category": e["category"],
+                            "hands": e["hands"], "fires": e["fires"]}
+        return out
+
+    def gesture_name(self, gesture: str) -> str:
+        info = registry.get(gesture)
+        if info is not None:
+            return info.label
+        g = self.engine.custom.get(gesture)
+        return g.name if g is not None else gesture
+
+    def gestures_public(self) -> dict[str, Any]:
+        """``GET /api/gestures``：全部手勢（內建＋自訂）、現在的綁定與參數、哪些正在評估、錄製狀態。"""
+        with self._det_lock:
+            entries = registry.describe(self.engine.catalog())
+            enabled = set(self.engine.enabled)
+            effective = {e["id"]: {k: v for k, v in self.engine.p(e["id"]).items()
+                                   if isinstance(v, (int, float)) and not isinstance(v, bool)} for e in entries}
+            custom = {gid: {"kind": g.kind, "samples": len(g.samples), "created": g.created}
+                      for gid, g in self.engine.custom.items()}
+            recording = self.engine.recorder.status() if self.engine.recorder is not None else None
+            errors = list(self.engine.custom_errors)
+        for e in entries:
+            e["effective"] = effective[e["id"]]
+            e["evaluated"] = e["id"] in enabled
+            e["custom"] = custom.get(e["id"])
+        return {
+            "gestures": entries,
+            "categories": registry.categories(),
+            "hands": list(HANDS),
+            "aliases": dict(registry.ALIASES),
+            "bindings": dict(self.config.bindings),
+            "params": {k: dict(v) for k, v in self.config.gesture_params.items()},
+            "custom_errors": errors,
+            "custom_folder": paths.display(self.gestures_dir),
+            "recording": recording,
+            "camera": dict(self.camera_state),
+            "camera_supported": True if self.fake_camera else camera_support()[0],
+        }
+
+    def _check_name(self, name: Any, except_id: str | None = None) -> str:
+        if not isinstance(name, str) or not name.strip():
+            raise GestureError("要給這個手勢一個名字", 422)
+        name = " ".join(name.split())
+        if len(name) > CUSTOM_NAME_MAX or any(ord(c) < 32 for c in name):
+            raise GestureError(f"名字最多 {CUSTOM_NAME_MAX} 個字", 422)
+        taken = {i.label for i in registry.all_gestures()}
+        taken |= {g.name for gid, g in self.engine.custom.items() if gid != except_id}
+        if name in taken:
+            raise GestureError(f"已經有一個叫「{name}」的手勢了，換個名字", 409)
+        return name
+
+    def record_start(self, kind: Any, name: Any, samples: Any = 5, start: Any = "still") -> dict:
+        """開始錄一個自訂手勢。要開著鏡頭（錄的是你的手）；錄的期間手勢不會觸發任何動作。"""
+        if kind not in ("pose", "motion"):
+            raise GestureError("kind 只能是 pose（靜態姿勢）或 motion（動作）", 422)
+        if isinstance(samples, bool) or not isinstance(samples, int) or not 3 <= samples <= 8:
+            raise GestureError("samples 要是 3～8 次", 422)
+        if start not in ("still", "clutch"):
+            raise GestureError("start 只能是 still（先停住）或 clutch（先張開手掌武裝）", 422)
+        if self.camera_state.get("state") != "watching":
+            raise GestureError("鏡頭沒開：錄自訂手勢要看得到你的手。先打開鏡頭；"
+                               "不開鏡頭也可以到「練習場」按「模擬一次」看手勢怎麼比。", 409, camera=dict(self.camera_state))
+        with self._det_lock:
+            name = self._check_name(name)
+            if self.engine.recorder is not None:
+                raise GestureError("已經在錄一個了：先完成或取消", 409)
+            try:
+                status = self.engine.start_recording(kind, name, samples=samples, start=start).status()
+            except CustomError as exc:
+                raise GestureError(str(exc), 422) from None
+        log.info("開始錄自訂手勢（%s，%d 次）", kind, samples)
+        self.hub.publish({"type": "recording", **status})
+        return status
+
+    def record_discard(self) -> dict:
+        with self._det_lock:
+            rec = self.engine.recorder
+            if rec is None:
+                raise GestureError("現在沒有在錄", 409)
+            rec.discard_last()
+            return rec.status()
+
+    def record_cancel(self) -> dict:
+        with self._det_lock:
+            was = self.engine.recorder is not None
+            self.engine.cancel_recording()
+        if was:
+            self.hub.publish({"type": "recording", "state": "cancelled", "message": "取消了"})
+        return {"cancelled": was}
+
+    def record_finish(self) -> dict:
+        """錄完：做出定義、存進 gestures 資料夾。跟內建或之前錄的太像＝409，``conflicts`` 說跟誰；錄到的還在。"""
+        with self._det_lock:
+            rec = self.engine.recorder
+            if rec is None:
+                raise GestureError("現在沒有在錄", 409)
+            try:
+                g = self.engine.finish_recording()
+            except RecordingError as exc:
+                raise GestureError(str(exc), 409, conflicts=[c.to_dict() for c in exc.conflicts],
+                                   recording=rec.status()) from None
+            except (CustomError, OSError) as exc:
+                raise GestureError(f"存不了：{exc}", 500, recording=rec.status()) from None
+            entry = registry.describe([g.spec().to_dict()])[0]
+        log.info("錄好了一個自訂手勢 %s（%s，%d 次）", g.gesture_id, g.kind, len(g.samples))
+        self.hub.publish({"type": "recording", "state": "saved", "gesture": g.gesture_id, "name": g.name})
+        return entry
+
+    def _custom_key(self, gid: Any) -> str:
+        if not isinstance(gid, str) or not CUSTOM_ID_RE.match(gid):
+            raise GestureError("不合格的自訂手勢 id", 404)
+        key = f"custom.{gid}"
+        if key not in self.engine.custom:
+            raise GestureError(f"沒有這個自訂手勢：{gid}", 404)
+        return key
+
+    def custom_rename(self, gid: Any, name: Any) -> dict:
+        with self._det_lock:
+            key = self._custom_key(gid)
+            name = self._check_name(name, except_id=key)
+            try:
+                g = self.engine.rename_custom(key, name)
+            except (CustomError, OSError) as exc:
+                raise GestureError(f"改不了：{exc}", 500) from None
+            return registry.describe([g.spec().to_dict()])[0]
+
+    def custom_delete(self, gid: Any) -> dict:
+        """刪掉一個自訂手勢的檔案。綁定由設定畫面另外拿掉（那是設定檔的事，走同一個驗證器）。"""
+        with self._det_lock:
+            key = self._custom_key(gid)
+            try:
+                self.engine.delete_custom(key)
+            except OSError as exc:
+                raise GestureError(f"刪不了：{exc}", 500) from None
+        log.info("刪掉了自訂手勢 %s", key)
+        return {"deleted": key, "bindings": [k for k in self.config.bindings if registry.split(k)[1] == key]}

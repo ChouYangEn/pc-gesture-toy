@@ -38,17 +38,25 @@ arm_window = 2.0            # 武裝後幾秒內的滑動才算
 cooldown = 0.8              # 觸發後冷卻幾秒
 swipe_distance = 1.6        # 滑動至少幾個手掌遠
 swipe_time = 0.45           # 而且要在幾秒內滑完（慢慢飄不算）
+# 逐個手勢調門檻寫在 [gestures.params]（設定畫面「手勢」→ 點一個手勢 →「參數」會幫你寫），例如：
+#   [gestures.params]
+#   "pose.thumbs_up" = { hold = 0.8 }      # 比讚要停 0.8 秒才算
 
 [gestures.bindings]
-# 手勢 → 動作 id。可用的手勢：swipe_up、swipe_down、swipe_left、swipe_right（設定畫面列出全部）
-# 只綁某一隻手：名字前面加 left. 或 right.，例如 right.swipe_left = "desktop-prev"（沒加＝哪隻手都可以）
+# 手勢 → 動作 id。30 個內建手勢（設定畫面的「手勢」列出全部，含怎麼比、誤觸風險）＋你自己錄的（custom.<id>）：
+#   靜態 pose.open_palm fist point v_sign three four thumbs_up thumbs_down ok pinch rock call_me l_shape
+#   動態 motion.swipe_up/down/left/right push pull circle_cw circle_ccw wave v_swipe_left v_swipe_right
+#   雙手 two.spread together both_open both_fists
+# 只有綁了的手勢會被偵測（比較不會誤觸）。舊名字 swipe_up、both_palms…也還認得。
+# 只綁某一隻手：名字前面加 left. 或 right.，例如 "right.motion.swipe_left" = "media"（沒加＝哪隻手都可以）
 # 內建動作：ui.show（叫出選單）、ui.hide（收起）、ui.toggle
-swipe_up = "ui.show"
-swipe_left = "desktop-prev"
-swipe_right = "desktop-next"
-# swipe_down = "media"      # 綁到 menu＝叫出啟動器並直接打開那一顆球（放下手也很像下滑，預設不綁）
-both_palms = "ui.lock"      # 雙手張開停住 1 秒＝手勢鎖：暫停所有手勢（隱私、不想被誤觸），再比一次解開
-# "right.swipe_up" = "media"   # 只綁右手（左手的上滑還是叫出選單）
+"motion.swipe_up" = "ui.show"
+"motion.swipe_left" = "desktop-prev"
+"motion.swipe_right" = "desktop-next"
+# "motion.swipe_down" = "media"   # 綁到 menu＝叫出啟動器並直接打開那一顆球（放下手也很像下滑，預設不綁）
+"two.both_open" = "ui.lock"     # 雙手張開停住 1 秒（both_hold）＝手勢鎖：暫停所有手勢，再比一次解開
+# "pose.thumbs_up" = "play-pause"   # 比讚停住 0.6 秒：播放／暫停
+# "right.motion.swipe_up" = "media" # 只綁右手（左手的上滑還是叫出選單）
 # 其他內建：ui.box（手勢盒：用食指指、捏一下）、ui.practice（練習場）
 
 [gesture_box]

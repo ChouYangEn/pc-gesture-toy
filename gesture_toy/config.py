@@ -183,11 +183,16 @@ class Config:
     app: AppSettings
     camera: CameraSettings
     detector: DetectorConfig
-    bindings: dict[str, str]
+    bindings: dict[str, str]    # 手勢（正式名稱，可以帶 left./right.）→ 動作 id；舊名字讀檔時就換掉了
     actions: dict[str, Action]  # 依設定檔順序；含內建的 ui.*
     launcher: tuple[str, ...]
     source: Path | None = None
     gesture_box: GestureBoxSettings = GestureBoxSettings()
+    gesture_params: dict[str, dict[str, float]] = field(default_factory=dict)  # [gestures.params]：逐個手勢的參數
+
+    def bound_gestures(self) -> set[str]:
+        """有綁動作的手勢（正式名稱、不含手）：手勢庫只評估這些。"""
+        return registry.gestures_of(self.bindings)
 
     def box_menu(self) -> str:
         """手勢盒用哪一個選單。"""
@@ -202,10 +207,12 @@ class Config:
         return self.actions.get(action_id)
 
     def resolve_binding(self, gesture: str, hand: str | None = None) -> str | None:
-        """一個手勢（``swipe_left``、``pose.thumbs_up``…）由哪一隻手比出來 → 綁到哪個動作 id。
+        """一個手勢（``motion.swipe_left``、``pose.thumbs_up``…）由哪一隻手比出來 → 綁到哪個動作 id。
 
-        **查綁定只有這一個地方**：先找 ``<手>.<手勢>``（例如 ``right.swipe_left``），再找不分手的 ``<手勢>``。
+        **查綁定只有這一個地方**：先找 ``<手>.<手勢>``（例如 ``right.motion.swipe_left``），再找不分手的 ``<手勢>``。
+        舊名字（``swipe_left``）也收：先換成正式名稱再查。
         """
+        gesture = registry.canonical(gesture)
         if hand in registry.HANDS:
             aid = self.bindings.get(f"{hand}.{gesture}")
             if aid:
@@ -229,6 +236,7 @@ class Config:
             "gestures": {
                 "arm_hold": self.detector.arm_hold,
                 "arm_window": self.detector.arm_window,
+                "both_hold": self.detector.both_hold,
             },
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
             "gesture_box": {"menu": self.box_menu()},
@@ -385,9 +393,12 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
     )
 
 
+GESTURE_SUBTABLES = ("bindings", "params")  # [gestures] 底下的兩張表：綁定、逐個手勢的參數
+
+
 def _detector(tbl: dict, p: _P) -> DetectorConfig:
     known = [f.name for f in fields(DetectorConfig)]
-    _unknown({k: v for k, v in tbl.items() if k != "bindings"}, known, "[gestures]", p)
+    _unknown({k: v for k, v in tbl.items() if k not in GESTURE_SUBTABLES}, known, "[gestures]", p)
     d = DetectorConfig()
     kwargs: dict[str, Any] = {}
     for f in fields(DetectorConfig):
@@ -550,23 +561,8 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
                 if item not in all_actions:
                     p.add(f"[[actions]] id={a.id!r}.items", f"沒有 id 是 {item!r} 的動作")
 
-    bindings_raw = gest.get("bindings", {})
-    bindings: dict[str, str] = {}
-    if not isinstance(bindings_raw, dict):
-        p.add("[gestures.bindings]", "要是一個表格，例如 swipe_up = \"ui.show\"")
-    else:
-        for g, aid in flatten_bindings(bindings_raw).items():
-            if not registry.valid_binding_key(g):
-                known = registry.binding_keys()
-                hint = difflib.get_close_matches(g, known, n=1)
-                simple = [k for k in known if "." not in k]
-                p.add("[gestures.bindings]", f"不認得的手勢 {g!r}，可用：{', '.join(simple)}"
-                      "（單手的手勢前面可以加 left. 或 right.）"
-                      + (f"（是不是 {hint[0]!r}？）" if hint else ""))
-            elif not isinstance(aid, str) or aid not in all_actions:
-                p.add(f"[gestures.bindings].{g}", f"沒有 id 是 {aid!r} 的動作")
-            else:
-                bindings[g] = aid
+    bindings = _bindings(gest.get("bindings", {}), all_actions, p)
+    gesture_params = _gesture_params(gest.get("params", {}), p)
 
     box_tbl = section("gesture_box")
     _unknown(box_tbl, ("menu",), "[gesture_box]", p)
@@ -588,7 +584,65 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     if p:
         raise ConfigError(list(p), source)
     return Config(app=app, camera=camera, detector=detector, bindings=bindings,
-                  actions=all_actions, launcher=launcher, source=source, gesture_box=box)
+                  actions=all_actions, launcher=launcher, source=source, gesture_box=box,
+                  gesture_params=gesture_params)
+
+
+def _bindings(raw: Any, all_actions: dict[str, Action], p: _P) -> dict[str, str]:
+    """[gestures.bindings]：手勢 → 動作 id。key 一律換成正式名稱（舊名字 swipe_up → motion.swipe_up）。"""
+    out: dict[str, str] = {}
+    if not isinstance(raw, dict):
+        p.add("[gestures.bindings]", "要是一個表格，例如 \"motion.swipe_up\" = \"ui.show\"")
+        return out
+    written: dict[str, str] = {}  # 正式名稱 → 設定檔裡寫的那個 key（抓「新舊名字都寫了」）
+    for g, aid in flatten_bindings(raw).items():
+        why = registry.why_not(g)
+        if why == "不認得這個手勢":
+            hint = difflib.get_close_matches(g, registry.binding_keys(), n=1)
+            p.add("[gestures.bindings]", f"不認得的手勢 {g!r}（設定畫面的「手勢」列出全部；"
+                  "單手的手勢前面可以加 left. 或 right.；自己錄的寫 custom.<id>）"
+                  + (f"（是不是 {hint[0]!r}？）" if hint else ""))
+            continue
+        if why:
+            p.add(f"[gestures.bindings].{g}", why)
+            continue
+        if not isinstance(aid, str) or aid not in all_actions:
+            p.add(f"[gestures.bindings].{g}", f"沒有 id 是 {aid!r} 的動作")
+            continue
+        key = registry.canonical_key(g)
+        if key in written:
+            old = next(k for k in (g, written[key]) if k != key)
+            p.add(f"[gestures.bindings].{g}", f"跟 {written[key]!r} 是同一個手勢（{old!r} 是舊名字），只能留一個")
+            continue
+        written[key] = g
+        out[key] = aid
+    return out
+
+
+def _gesture_params(raw: Any, p: _P) -> dict[str, dict[str, float]]:
+    """[gestures.params]：逐個手勢的參數，例如 ``"pose.fist" = { hold = 1.0 }``。檢查交給手勢庫（validate_overrides）。"""
+    from .gestures.library import validate_overrides
+
+    if not isinstance(raw, dict):
+        p.add("[gestures.params]", "要是一個表格，例如 \"pose.fist\" = { hold = 1.0 }")
+        return {}
+    out: dict[str, dict[str, float]] = {}
+    for path, v in flatten_bindings(raw).items():  # "pose.fist.hold" → ("pose.fist", "hold")
+        gid, _, key = path.rpartition(".")
+        if not gid:
+            p.add("[gestures.params]", f"{path!r} 要寫成 \"手勢 id\" = {{ 參數 = 值 }}")
+            continue
+        gid = registry.canonical(gid)
+        if gid.startswith(registry.CUSTOM_PREFIX) and not registry.is_custom(gid):
+            p.add("[gestures.params]", f"自訂手勢的 id 只能用小寫英數字、- 和 _：{gid!r}")
+            continue
+        out.setdefault(gid, {})[key] = v
+    problems = validate_overrides(out)
+    for problem in problems:
+        p.add("[gestures.params]", problem)
+    if problems:
+        return {}
+    return {gid: {k: float(v) for k, v in t.items()} for gid, t in out.items()}
 
 
 def expand_path(raw: str) -> str:

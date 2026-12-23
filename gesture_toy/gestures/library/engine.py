@@ -143,6 +143,11 @@ class GestureEngine:
         self.cfg = replace(self.cfg, overrides=dict(overrides))
         self._refresh()
 
+    def set_config(self, config: EngineConfig) -> None:
+        """整個換掉設定（設定檔重新載入時）；進行中的手勢不中斷。"""
+        self.cfg = config
+        self._refresh()
+
     @property
     def enabled(self) -> list[str]:
         return [g for g in self.all_ids() if self.on(g)]
@@ -197,6 +202,25 @@ class GestureEngine:
             self.store.save(g)
         self.custom[g.gesture_id] = g
         self._refresh()
+
+    def rename_custom(self, gid: str, name: str) -> CustomGesture:
+        """改自訂手勢的名字（只改顯示的名字；id、檔名、綁定都不變）。"""
+        key = gid if gid.startswith("custom.") else f"custom.{gid}"
+        g = self.custom.get(key)
+        if g is None:
+            raise CustomError(f"沒有這個自訂手勢：{gid!r}")
+        name = (name or "").strip()
+        if not name:
+            raise CustomError("要給這個手勢一個名字")
+        old = g.name
+        g.name = name
+        if self.store is not None:
+            try:
+                self.store.save(g)
+            except OSError:
+                g.name = old
+                raise
+        return g
 
     def delete_custom(self, gid: str) -> bool:
         key = gid if gid.startswith("custom.") else f"custom.{gid}"

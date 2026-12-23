@@ -58,15 +58,28 @@ def handedness_label(category: str, mirror: bool) -> str:
 
 @dataclass(frozen=True)
 class HandFrame:
-    """一格畫面裡的一隻手。``points`` 是 21 個 MediaPipe 正規化座標 (x, y)。"""
+    """一格畫面裡的一隻手。``points`` 是 21 個 MediaPipe 正規化座標 (x, y)。
+
+    ``z`` 是 MediaPipe 給的深度（相對手腕，跟 x 差不多的尺度；沒有就是空的）：這一層（武裝、滑動、捏）只看 2D，
+    手勢庫（``gestures/library``）用 3D 算手指彎曲，OK 這種「食指往鏡頭彎」的姿勢要有 z 才認得。
+    """
 
     points: tuple[tuple[float, float], ...]
     aspect: float = 4 / 3  # 畫面寬 ÷ 高
     handedness: str = ""   # "left"／"right"（已經照 mirror 換算成你的手）；"" ＝不知道
+    z: tuple[float, ...] = ()
+    score: float = 1.0     # MediaPipe 對左右手判斷的信心
 
     def __post_init__(self) -> None:
         if len(self.points) != 21:
             raise ValueError(f"一隻手要 21 個點，拿到 {len(self.points)} 個")
+        if self.z and len(self.z) != 21:
+            raise ValueError(f"深度要 21 個（或不給），拿到 {len(self.z)} 個")
+
+    def points3d(self) -> tuple[tuple[float, float, float], ...]:
+        """(x, y, z)；沒有深度的來源 z 一律是 0。"""
+        zs = self.z or (0.0,) * 21
+        return tuple((x, y, z) for (x, y), z in zip(self.points, zs))
 
     def p(self, i: int) -> tuple[float, float]:
         """第 i 點，換成「畫面高度 = 1」的單位。"""

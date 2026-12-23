@@ -33,8 +33,9 @@ def test_gesture_pipeline_fires_the_bound_action(runtime, platform, events):
     assert wait_for(lambda: ("hotkey", ("ctrl", "win", "right")) in platform.calls)
     types = [e["type"] for e in events]
     assert "gesture" in types and "detector" in types and "landmarks" in types
-    g = next(e for e in events if e["type"] == "gesture")
-    assert g["gesture"] == "swipe_right" and g["action"] == "desktop-next"
+    g = [e for e in events if e["type"] == "gesture"]
+    assert len(g) == 1  # 偵測器與手勢庫都看到了這一下，但只有手勢庫會送（tests/test_gesture_link.py）
+    assert g[0]["gesture"] == "motion.swipe_right" and g[0]["name"] == "向右滑" and g[0]["action"] == "desktop-next"
     assert wait_for(lambda: any(e["type"] == "action" and e["action_id"] == "desktop-next" for e in events))
 
 
@@ -203,7 +204,7 @@ def test_two_hands_bindings_lock_and_practice(runtime, platform, events):
                    (0.3, {})], t0=t)
     feed(runtime, seq)
     g = [e for e in events if e["type"] == "gesture"]
-    assert g[-1]["gesture"] == "swipe_left" and g[-1]["hand"] == "right" and g[-1]["action"] == "desktop-prev"
+    assert g[-1]["gesture"] == "motion.swipe_left" and g[-1]["hand"] == "right" and g[-1]["action"] == "desktop-prev"
     assert wait_for(lambda: ("hotkey", ("ctrl", "win", "left")) in platform.calls)
     # 雙手張開停住 → 手勢鎖（預設綁 ui.lock）
     hold = {"left": ((0.3, 0.5), None, "open"), "right": ((0.7, 0.5), None, "open")}

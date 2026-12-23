@@ -143,6 +143,13 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/ui/show"),
         (("GET",), "/api/events"),
         (("GET",), "/api/gestures"),
+        # 錄自訂手勢：只寫 gestures 資料夾裡的數字檔（<id>.json）、不執行任何東西（→ docs/security.md「自訂手勢」）
+        (("POST",), "/api/gestures/record/start"),
+        (("POST",), "/api/gestures/record/discard"),
+        (("POST",), "/api/gestures/record/cancel"),
+        (("POST",), "/api/gestures/record/finish"),
+        (("POST",), "/api/gestures/custom/{gid}/rename"),
+        (("POST",), "/api/gestures/custom/{gid}/delete"),
         # 設定畫面：只寫設定檔（同一個驗證器）、不執行任何東西（→ docs/security.md「設定畫面」）
         (("GET",), "/api/settings"),
         (("POST",), "/api/settings/apply"),
@@ -165,7 +172,8 @@ def test_simulate_gesture_runs_the_bound_action(client, platform):
     r = client.post("/api/gestures/swipe_right/simulate", headers=auth())
     assert r.status_code == 200 and r.json()["action"] == "desktop-next"
     assert wait_for(lambda: ("hotkey", ("ctrl", "win", "right")) in platform.calls)
-    assert client.post("/api/gestures/wave/simulate", headers=auth()).status_code == 404
+    for bad in ("wave", "nope", "motion.pinch_drag", "left.two.both_open", "custom.../x", "rm -rf"):
+        assert client.post(f"/api/gestures/{bad}/simulate", headers=auth()).status_code == 404, bad
 
 
 def test_simulate_unbound_gesture_does_nothing(client, platform):

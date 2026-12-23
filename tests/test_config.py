@@ -26,8 +26,9 @@ def problems(text: str) -> list[str]:
 
 def test_example_config_loads(example_config):
     cfg = example_config
-    assert cfg.bindings == {"swipe_up": "ui.show", "swipe_left": "desktop-prev", "swipe_right": "desktop-next",
-                            "both_palms": "ui.lock"}
+    # 正式名稱＝手勢庫目錄的 id（舊名字 swipe_up、both_palms 讀檔時換過來，見 test_gesture_link.py）
+    assert cfg.bindings == {"motion.swipe_up": "ui.show", "motion.swipe_left": "desktop-prev",
+                            "motion.swipe_right": "desktop-next", "two.both_open": "ui.lock"}
     assert cfg.actions["desktop-next"].keys == ("ctrl", "win", "right")
     assert cfg.actions["repo-status"].argv == ("git", "status", "--short", "--branch")
     assert cfg.camera.enabled is False  # 預設不開鏡頭
@@ -206,7 +207,7 @@ def test_builtin_ui_actions_can_be_bound():
 swipe_up = "ui.show"
 swipe_down = "ui.hide"
 """)
-    assert cfg.bindings["swipe_down"] == "ui.hide"
+    assert cfg.bindings["motion.swipe_down"] == "ui.hide"  # 舊名字照樣能寫，讀進來是正式名稱
 
 
 def test_detector_ranges_are_checked():
@@ -280,4 +281,5 @@ def test_public_view_has_no_surprises(example_config):
     pub = example_config.public()
     assert pub["launcher"] == list(example_config.launcher)
     assert pub["actions"]["desktop-next"]["keycaps"] == ["Ctrl", "Win", "→"]
-    assert {b["gesture"] for b in pub["bindings"]} == {"swipe_up", "swipe_left", "swipe_right", "both_palms"}
+    assert {b["gesture"] for b in pub["bindings"]} == {"motion.swipe_up", "motion.swipe_left", "motion.swipe_right",
+                                                       "two.both_open"}

@@ -94,9 +94,9 @@ def test_rename_updates_every_reference_and_delete_removes_them(store):
     assert "louder" in cfg.actions["media"].items and "vol-up" not in cfg.actions
     cfg = ops(store, {"op": "put_action", "rename_from": "desktop-next",
                       "action": {"id": "next-desk", "type": "hotkey", "label": "下一個", "keys": ["ctrl", "win", "right"]}})
-    assert cfg.bindings["swipe_right"] == "next-desk"
+    assert cfg.bindings["motion.swipe_right"] == "next-desk"
     cfg = ops(store, {"op": "delete_action", "id": "next-desk"})
-    assert "swipe_right" not in cfg.bindings and "next-desk" not in cfg.actions["desktop"].items
+    assert "motion.swipe_right" not in cfg.bindings and "next-desk" not in cfg.actions["desktop"].items
     cfg = ops(store, {"op": "delete_action", "id": "web"})  # 首頁的一顆球
     assert "web" not in cfg.launcher
     assert "wiki" in cfg.actions  # 球裡的東西還在（只是不在任何選單裡了）
@@ -114,16 +114,27 @@ def test_new_empty_orb_reorder_and_move_between_orbs(store):
 
 
 def test_bindings_and_sections(store):
+    # 舊名字也收（swipe_down、right.swipe_left、swipe_up）：寫進檔案的一律是正式名稱
     cfg = ops(store, {"op": "set_bindings", "bindings": {"swipe_down": "media", "right.swipe_left": "snip",
-                                                          "swipe_up": None}},
+                                                          "swipe_up": None, "pose.thumbs_up": "play-pause"}},
               {"op": "set_section", "section": "gestures", "values": {"arm_hold": 0.4}})
-    assert cfg.bindings == {"swipe_left": "desktop-prev", "swipe_right": "desktop-next", "swipe_down": "media",
-                            "right.swipe_left": "snip", "both_palms": "ui.lock"}
+    assert cfg.bindings == {"motion.swipe_left": "desktop-prev", "motion.swipe_right": "desktop-next",
+                            "two.both_open": "ui.lock", "motion.swipe_down": "media",
+                            "right.motion.swipe_left": "snip", "pose.thumbs_up": "play-pause"}
+    raw = tomllib.loads(text(store))["gestures"]["bindings"]
+    assert raw["right.motion.swipe_left"] == "snip" and not {"swipe_up", "motion.swipe_up"} & set(raw)
     assert cfg.detector.arm_hold == 0.4
     assert cfg.resolve_binding("swipe_left", "right") == "snip"
-    assert cfg.resolve_binding("swipe_left", "left") == "desktop-prev"
+    assert cfg.resolve_binding("motion.swipe_left", "left") == "desktop-prev"
     for bad in ({"op": "set_bindings", "bindings": {"wave_hello": "snip"}},
                 {"op": "set_bindings", "bindings": {"middle.swipe_up": "snip"}},
+                {"op": "set_bindings", "bindings": {"left.two.both_open": "snip"}},     # 雙手的不能分左右手
+                {"op": "set_bindings", "bindings": {"motion.pinch_drag": "snip"}},      # 連續的沒有「觸發」
+                {"op": "set_bindings", "bindings": {"custom.../evil": "snip"}},
+                {"op": "set_gesture_params", "gesture": "pose.fist", "values": {"hold": 99}},
+                {"op": "set_gesture_params", "gesture": "pose.fist", "values": {"nope": 1}},
+                {"op": "set_gesture_params", "gesture": "pose.nope", "values": {"hold": 1}},
+                {"op": "set_section", "section": "gestures", "values": {"params": {}}},
                 {"op": "set_section", "section": "app", "values": {"port": 80}},
                 {"op": "set_section", "section": "evil", "values": {}},
                 {"op": "rm -rf"}):
@@ -132,15 +143,18 @@ def test_bindings_and_sections(store):
 
 
 def test_hand_written_dotted_bindings_and_written_ones_are_the_same(store):
-    store.path.write_text(text(store).replace('swipe_right = "desktop-next"',
-                                              'swipe_right = "desktop-next"\nright.swipe_up = "snip"'), encoding="utf-8")
+    # 手寫的、沒加引號的點（TOML 讀成巢狀的表），而且是舊名字
+    store.path.write_text(text(store).replace('"motion.swipe_right" = "desktop-next"',
+                                              '"motion.swipe_right" = "desktop-next"\nright.swipe_up = "snip"'),
+                          encoding="utf-8")
     cfg = configmod.load(store.path)
     assert cfg.resolve_binding("swipe_up", "right") == "snip" and cfg.resolve_binding("swipe_up", "left") == "ui.show"
-    cfg = ops(store, {"op": "set_bindings", "bindings": {"right.swipe_up": "media"}})
-    assert cfg.bindings["right.swipe_up"] == "media"
+    assert store.snapshot()["bindings"]["right.motion.swipe_up"] == "snip"  # 畫面看到的是正式名稱
+    cfg = ops(store, {"op": "set_bindings", "bindings": {"right.motion.swipe_up": "media"}})
+    assert cfg.bindings["right.motion.swipe_up"] == "media"
     assert "right.swipe_up = \"snip\"" not in text(store)  # 舊的寫法被換掉，不會留兩份
     cfg = ops(store, {"op": "delete_action", "id": "media"})
-    assert "right.swipe_up" not in cfg.bindings
+    assert "right.motion.swipe_up" not in cfg.bindings
 
 
 def test_stale_revision_is_a_conflict_not_an_overwrite(store):
@@ -218,7 +232,7 @@ url = "https://www.youtube.com/results?search_query=lofi+hip+hop"
     assert r["replaced"] == [{"id": "lofi", "label": "Lo-fi（新）", "type": "url",
                               "changes": ["category", "color", "hint", "icon", "label"]}]
     assert r["launcher_added"] == ["music"]
-    assert r["bindings"] == [{"gesture": "left.swipe_up", "from": None, "to": "music"}]
+    assert r["bindings"] == [{"gesture": "left.swipe_up", "from": None, "to": "music"}]  # 包裡寫什麼就顯示什麼
     assert text(store) == before
     cfg, _ = store.apply_import(pack, "auto", store.rev())
     assert cfg.launcher[-1] == "music" and cfg.actions["lofi"].label == "Lo-fi（新）"
@@ -347,7 +361,7 @@ def test_settings_endpoints_need_the_token(user_client):
 
 def test_save_then_test_run_by_id_and_saving_never_runs_anything(user_client, platform):
     snap = user_client.get("/api/settings", headers=auth()).json()
-    assert snap["writable"] and snap["path"].endswith("actions.toml") and "swipe_up" in snap["bindings"]
+    assert snap["writable"] and snap["path"].endswith("actions.toml") and "motion.swipe_up" in snap["bindings"]
     calls_before = list(platform.calls)
     body = {"rev": snap["rev"], "ops": [{"op": "put_action", "action": {
         "id": "try-me", "type": "command", "label": "試跑", "argv": ["git", "--version"], "mode": "capture"}}]}
@@ -413,10 +427,11 @@ def test_profiles_endpoint_never_sends_emails(user_client, monkeypatch):
 
 def test_gesture_registry_endpoint(user_client):
     data = user_client.get("/api/gestures", headers=auth()).json()
-    names = [g["name"] for g in data["gestures"]]
-    assert names[:4] == ["swipe_up", "swipe_down", "swipe_left", "swipe_right"] and data["hands"] == ["left", "right"]
-    r = user_client.post("/api/gestures/right.swipe_left/simulate", headers=auth())
-    assert r.json() == {"gesture": "swipe_left", "hand": "right", "action": "desktop-prev"}
+    ids = [g["id"] for g in data["gestures"]]
+    assert len(ids) == 30 and ids[0] == "pose.open_palm" and data["hands"] == ["left", "right"]
+    assert data["aliases"]["swipe_left"] == "motion.swipe_left"
+    r = user_client.post("/api/gestures/right.swipe_left/simulate", headers=auth())  # 舊名字也能模擬
+    assert r.json() == {"gesture": "motion.swipe_left", "hand": "right", "action": "desktop-prev"}
 
 
 def test_import_and_restore_over_http(user_client):
