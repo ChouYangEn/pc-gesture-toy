@@ -431,7 +431,52 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
 
-（還沒有路由。）**沒有任何端點收路徑**：選檔視窗回傳一次性的票、用票複製；`@files/…` 解析後一定在 `paths.files_dir()` 裡（v040-experience.md 7.6）。
+「我的東西」把人選的檔**複製**進 `%APPDATA%\GestureToy\files\<動作 id>\`（不是安裝資料夾：升級會整個換掉；解除安裝預設保留，
+`/DELETEUSERDATA` 或人按「是」才連 `files\` 一起刪），或「只連過去」（設定檔寫原本的路徑，跟以前一樣）。這是 GestureToy 第一個**讀任意檔案**的地方，所以：
+
+- **路徑不從網頁請求來。** 選檔視窗（server 這邊開系統的視窗）或原生視窗的拖放只給網頁一張**一次性的票**（`secrets.token_urlsafe`、
+  只在記憶體、5 分鐘、用一次就丟、綁用途：加進來／匯入）。複製、取代、匯入都只收票；**每一條路由只收寫明的欄位**，多一個（`path`、`source`…）就 422
+  （`tests/test_myfiles.py::test_no_myfiles_route_accepts_a_path_from_the_request`）。路徑會**回給**網頁（顯示、「只連過去」要寫進設定檔），
+  但網頁送回來的路徑一律不讀、不複製。
+- **拖放**：WebView2 裡頁面的 JS 拿不到檔案的完整路徑；pywebview 在 Python 這一側從 WebView2 的 `CoreWebView2File` 拿到、放在 drop 事件的
+  `pywebviewFullPath`。`myfiles.py` 在原生視窗載入時掛 DOM 的 `drop` 事件（每次頁面載入換掉舊的，不會掛兩次），拿到就換成票、送
+  `myfiles` 事件（`op: dropped`）。瀏覽器外殼沒有這條路：拖檔案進來退回「選檔案」。
+- **`@files/…` 的檢查只在 `myfiles.split_ref`**（設定檔的驗證器、`config.expand_path` 都叫它）：剛好兩段（資料夾＝動作 id 那一套字、
+  不能用 `.` 結尾；檔名一定是 `safe_name` 洗過的樣子：沒有 `\ / : * ? " < > |`、控制字元、看不見的方向字元、結尾的點與空白、
+  `CON` 之類的保留名，最多 120 字）、`..` 一律拒絕、解析後一定在 `files_dir()` 裡、不在 `.trash` 裡（跟圖示、備份同一套「解析後在資料夾裡」）。
+  `:` 不收也擋掉了 NTFS 的資料流（`x.txt:stream`）。
+- **複製只是複製**：Python 一塊一塊讀寫（不叫 shell、不解壓縮、不讀內容、不執行、不開），上限 2 GB（50 MB 以上先說、500 MB 以上預設改「只連過去」），
+  複製前看剩多少空間，先寫 `.gt-part-*.tmp` 再改名（取消、失敗不留半個檔），可以取消。**加的時候絕不執行、不開**；要按了那一格才開（跟以前一樣只用 id）。
+- **會執行的檔案**（`myfiles.EXEC_EXTS`：`.exe .bat .cmd .ps1 .lnk .vbs .js .msi .scr .com .hta .reg .url` 等）：預設「只連過去」；要複製，
+  請求要帶 `exec_ok: true`（畫面上多勾一行「我知道這是一個程式，按了就會執行」），沒帶就 422、票不用掉。精靈裡從「選檔案」或拖放進來的程式，
+  連「只連過去」也要先勾那一行才存（「選一個程式」本來就是在選程式，只提醒）。
+- **下載標記（Mark-of-the-Web）一起帶過去**：原本的檔有 `Zone.Identifier` 資料流就原樣寫到暫存檔上再改名（`platform/motw.py`，Unicode 路徑）；
+  從 .zip 匯入的檔蓋上 .zip 自己的標記。複製一份不會幫下載來的程式洗掉 SmartScreen 的警告。
+- **拿掉不是馬上刪**：搬進 `files/.trash/<時間>-<亂數>/<資料夾>/<檔名>`，30 天後或按「清空」才刪；還原舊的備份、設定又指到它時自己搬回來。
+  只搬沒有別的工具在用的檔；「清掉沒有工具在用的」只動 `files/<資料夾>/<檔名>` 這一層（資料夾名不合格的、你自己放的不碰）。
+- **匯入的 .zip**：也是用票選的。任何一個項目跑出資料夾（`../`、絕對路徑、`\`、磁碟代號、`:`）**整包拒絕**；只認得 `actions.toml`、
+  `files/<資料夾>/<檔名>`、`icons/<雜湊>.<副檔名>`、`gestures/<id>.json`，其他略過；每個檔名都洗過、目的地一定在 `files_dir()` 裡；
+  實際解出來比宣告的大＝不收（zip bomb）；總大小超過 1 GB 要再確認、超過 4 GB 不收；會執行的檔預設不勾。設定的部分走 `settings.Store.apply_import`
+  （同一個驗證器、要版本、先備份）；圖示過 `icons.IconStore.save`（看檔頭、SVG 白名單）；手勢過 `CustomGesture.from_json`、已經有的不蓋。
+- **log 只寫動作 id**：不寫檔名、路徑（P11 的 Redactor 也會洗）。
+- **假的選檔視窗**（`GESTURE_TOY_FAKE_PICK`，端到端測試用）**只在 dry-run** 有用：真的平台一律是系統的視窗。
+
+路由（`myfiles.MyFilesExt.ROUTES`）：
+
+- `GET /api/myfiles/state`：只讀。每一個開檔案的工具：複製的那一份在哪（`%APPDATA%` 縮寫）、多大、什麼時候複製的、從哪裡複製來的、找不找得到；
+  總大小、沒有工具在用的、垃圾桶。不收參數、不寫檔、不執行。
+- `POST /api/myfiles/pick`：`{"kind": "file|folder|program|import"}`。開系統的選檔視窗；選了＝回一張票＋檔名、大小、是不是程式、建議複製還是連過去。不讀內容、不開、不執行。
+- `POST /api/myfiles/add`：`{"ticket", "id", "exec_ok"}`。用票複製進 `files/<id>/`（id 過動作 id 的正則、不能是保留的前綴；別的工具在用那個資料夾就加 `-2`），
+  回 `@files/…`。**不寫設定檔**：設定照樣由網頁送核心的 `POST /api/settings/apply`（精靈的那一批 ops）。
+- `POST /api/myfiles/cancel`：`{"id"}`。取消那個工具正在複製的檔。
+- `POST /api/myfiles/replace`：`{"id", "ticket", "rev", "exec_ok"}`。換成新的版本：先看版本、用票複製、改那個動作的 `path`／`source`
+  （`settings.Store.apply`：驗證器、版本、備份）、舊的進 `.trash`。
+- `POST /api/myfiles/remove`：`{"id", "rev", "delete_copy"}`。拿掉這個工具（`settings.Store` 的 `delete_action`）；`delete_copy` 才把那一份搬進 `.trash`。
+- `POST /api/myfiles/reveal`：`{}` 或 `{"id"}`。在檔案總管打開「我的東西」的資料夾或那個工具的檔所在的資料夾——位置從設定檔算、一定是資料夾，這條路不開檔案。
+- `POST /api/myfiles/clean`、`POST /api/myfiles/trash/empty`：不收參數。沒有工具在用的搬進 `.trash`／清空 `.trash`（只動 `files/` 裡）。
+- `GET /api/myfiles/export`：只讀。`actions.toml`＋用到的 `files/`＋用到的自己上傳的圖示＋自己錄的手勢打成 .zip（暫存資料夾，送完就刪）。
+- `POST /api/myfiles/import/preview`：`{"ticket"}`（匯入用的票）。只看不寫：.zip 裡有什麼、設定會怎麼變。
+- `POST /api/myfiles/import/apply`：`{"ticket", "rev", "files", "big_ok"}`。`files` 是 .zip 裡要解開的項目名——只能是那個 .zip 自己有的，對不上的略過；不是路徑。
 
 ### 紀錄與隱私（P11，`history.py`，`/api/history/`）
 

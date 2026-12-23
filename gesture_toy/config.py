@@ -34,6 +34,9 @@ from .media.common import KEY_OPS as MEDIA_KEY_OPS
 from .media.common import SEEK_LIMITS, SPEED_LIMITS, TARGET_RE, MediaConfig
 from .media.skip import MAX_NAME_LEN as SKIP_NAME_LEN
 from .media.skip import MAX_NAMES as SKIP_MAX_NAMES
+from .myfiles import is_ref as is_files_ref  # 我的東西（P9）：@files/<資料夾>/<檔名>
+from .myfiles import ref_problem as files_ref_problem
+from .myfiles import resolve as resolve_files_ref
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
@@ -131,6 +134,8 @@ class Action:
         if self.type == "url":
             return self.url
         if self.type == "open":
+            if is_files_ref(self.path):  # 我的東西（P9）：不給人看 @files/<id>/ 這種內部的寫法
+                return "我的東西：" + self.path.replace("\\", "/").rsplit("/", 1)[-1]
             return self.path
         if self.type == "menu":
             return f"{len(self.items)} 項"
@@ -1058,6 +1063,8 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
             p.add(f"{where}.path", "必填（檔案、資料夾或程式的路徑）")
         elif len(path) > MAX_TEXT:
             p.add(f"{where}.path", f"太長（最多 {MAX_TEXT} 字）")
+        elif is_files_ref(path) and files_ref_problem(path):  # 我的東西（P9）：一定在 files/ 裡、沒有 ..、檔名乾淨
+            p.add(f"{where}.path", files_ref_problem(path))
         source = _get(tbl, "source", str, "", where, p)
         if len(source) > MAX_TEXT:
             p.add(f"{where}.source", f"太長（最多 {MAX_TEXT} 字）")
@@ -1218,5 +1225,9 @@ def _gesture_params(raw: Any, p: _P) -> dict[str, dict[str, float]]:
 
 
 def expand_path(raw: str) -> str:
-    """``~``、``%USERPROFILE%``／``$HOME`` 展開，斜線方向整理成這台機器的樣子。"""
+    """``~``、``%USERPROFILE%``／``$HOME`` 展開，斜線方向整理成這台機器的樣子。
+
+    ``@files/<資料夾>/<檔名>``＝我的東西（P9）：解析到 ``paths.files_dir()`` 裡（跑出去＝``ValueError``，驗證器先擋了）。"""
+    if is_files_ref(raw):
+        return str(resolve_files_ref(raw))
     return os.path.normpath(os.path.expandvars(os.path.expanduser(raw)))
