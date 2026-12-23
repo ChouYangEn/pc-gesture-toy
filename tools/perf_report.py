@@ -61,6 +61,36 @@ def decisions(n: int) -> list[swipelab.Timing]:
             ((30, 0.0), (30, 0.008), (20, 0.008), (15, 0.0), (15, 0.012), (10, 0.012))]
 
 
+def clean_swipes() -> list[str]:
+    """乾淨的滑動（沒有雜訊）：開始滑 → 觸發的下限。快的一下在滑到一半就觸發（fast），慢的一筆在收尾時觸發（stroke）。"""
+    from gesture_toy.gestures import link
+    from gesture_toy.gestures.hands import HandTracker
+    from gesture_toy.gestures.library import GestureEngine
+    from gesture_toy.gestures.library.realistic import Swipe, swipe_frames
+    from gesture_toy.gestures.synthetic import library_frames
+
+    det = DetectorConfig.preset("easy")
+    out = []
+    for d, dist, dur in (("right", 2.0, 0.25), ("up", 1.6, 0.3), ("right", 1.6, 0.6), ("up", 1.2, 0.7)):
+        cells = []
+        for fps in (30, 15):
+            start = (0.35, 0.5) if d == "right" else (0.5, 0.7)
+            s = Swipe(direction=d, size=0.15, start=start, distance=dist, duration=dur, hold=0.8, after="stop")
+            frames = swipe_frames(s, seed=1, noise=0.0, fps=fps)
+            onset = frames[0].t + 0.3 + 0.4 + 0.8
+            tr = HandTracker(det)
+            en = GestureEngine(link.engine_config(det), enabled=swipelab.DEFAULT_BOUND)
+            got = None
+            for t, h in library_frames(frames):
+                tr.update(t, h)
+                for e in en.update(link.to_frame(t, tr.last)):
+                    if e.phase == "fire" and got is None:
+                        got = (t - onset, e.data.get("rule"))
+            cells.append(f"{fps} fps {got[0] * 1000:.0f} ms（{got[1]}）" if got else f"{fps} fps 沒觸發")
+        out.append(f"{d} {dist} 個手掌、{dur} s：" + " · ".join(cells))
+    return out
+
+
 def constants() -> list[str]:
     """設計上就要等的時間（不是延遲，是規則）：給「多快才算快」一個底。"""
     from gesture_toy.gestures.library.engine import EngineConfig
@@ -186,6 +216,9 @@ def main(argv: list[str] | None = None) -> int:
         say(f"  {r.fps:4.0f} fps ±{r.jitter * 1000:2.0f} ms：成功 {r.rate:.0%} · 開始滑→觸發 p50 "
             f"{r.pct(r.onset_to_fire, .5) * 1000:.0f} / p90 {r.pct(r.onset_to_fire, .9) * 1000:.0f} ms · "
             f"張開停住→武裝 p50 {r.pct(r.hold_to_armed, .5) * 1000:.0f} ms")
+    say("  乾淨的滑動（開始滑 → 觸發的下限）：")
+    for line in clean_swipes():
+        say("    " + line)
     say("  規則本身要等的：")
     for line in constants():
         say("    " + line)
