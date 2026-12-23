@@ -928,6 +928,25 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await settled(page, 300);
     });
 
+    await step('settings: 效能 shows the synthetic camera, resets and copies a plain-text report', async () => {
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '效能');
+      await page.waitForFunction(() => /效能報告/.test((document.querySelector('.perf-text') || {}).textContent || ''),
+        null, { timeout: 10000 });
+      const text = await page.textContent('.perf-text');
+      ok(/處理 \d+(\.\d)? fps/.test(text) && /武裝：開始/.test(text) && /網頁：事件延遲/.test(text), 'report has camera, gesture and page lines');
+      ok(!/[A-Za-z]:\\|\/home\/|\/Users\//.test(text), 'report has no paths');
+      ok((await page.$$('.perf-tile')).length === 6, 'six tiles');
+      await page.click('.perf-actions >> text=重新量');
+      await settled(page, 300);
+      ok((await api(page, '/api/perf')).perf.frames.processed < 30, 'reset starts counting again');
+      await page.click('.perf-actions >> text=複製效能報告');
+      await waitToast(page, /複製/);
+      ok(true, 'copy says what happened');
+      await page.click('#set-close');
+    });
+
     await step('custom recorder: record a pose, finish, refused as too similar to a built-in', async () => {
       await clearToasts(page);
       await openSettings(page);
