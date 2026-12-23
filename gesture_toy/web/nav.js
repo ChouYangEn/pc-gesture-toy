@@ -5,7 +5,7 @@
 // 焦點怎麼動一律交給 layout 的 nav()（orbs.js：跟鍵盤同一套 ↑ ↓ ← → Enter），這裡只畫：
 //   - 焦點圈更亮、每走一格「喀」一下（.nav-tick）
 //   - 一個小小的捏的指示（跟著焦點那一格；捏住時收緊）
-//   - 提示「捏住上下選・放開進入・左右換頁」＋現在停在哪一個
+//   - 提示「捏住上下選・快速捏一下進入・左右換頁」＋現在停在哪一個（放開本身什麼都不做：navigator.py）
 // 空中滑鼠開著時：最上面一條很明顯的橫幅（Esc／快捷鍵／雙手張開停住都能停），收成一條時那一條也變色。
 // 這支不執行任何動作；設定檔來的字（球、選項的名字）一律 textContent。
 'use strict';
@@ -35,7 +35,7 @@
       hintLabel = el('b', 'nav-hint-label');
       top.append(hintWhere, hintLabel);
       const how = el('div', 'nav-hint-how');
-      [['pinch', '捏住上下選'], ['check', '放開進入'], ['arrow-left', '左右換頁']].forEach(([icon, text], i) => {
+      [['pinch', '捏住上下選'], ['check', '快速捏一下進入'], ['arrow-left', '左右換頁']].forEach(([icon, text], i) => {
         if (i) how.append(el('span', 'nav-hint-dot', '・'));
         const s = el('span', 'nav-hint-step');
         s.innerHTML = ICON(icon);
@@ -144,7 +144,6 @@
           showHint(L.navInfo());
           break;
         }
-        case 'cancel': core.toast('info', '捏太久了：這次不算（放開之前移動一下才會選）'); break;
         case 'end': finish(); break;
         default: break; // summon：server 自己把視窗叫出來
       }

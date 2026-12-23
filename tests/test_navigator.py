@@ -1,4 +1,4 @@
-"""用手操作工具列（gestures/navigator.py）：捏住上下選、放開進入、左右換頁、加速、點一下、捏太久取消、食指模式。
+"""用手操作工具列（gestures/navigator.py）：捏住上下選、快速捏一下進入、左右換頁、加速、放開什麼都不做、食指模式。
 
 軌跡是合成的（手掌大小 0.15 個畫面高度、每秒 30 格）。規矩照 test_detector.py：每條規則都有「該做」與「不該做」。
 """
@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from gesture_toy.gestures.navigator import (
-    HandSample, NavConfig, Navigator, accel_gain, sample, samples_from,
+    HandSample, NavConfig, Navigator, accel_gain, is_snap, sample, samples_from,
 )
 from gesture_toy.gestures.hands import HandTracker
 from gesture_toy.gestures.landmarks import HandFrame
@@ -69,9 +69,8 @@ def test_pinch_and_move_down_steps_through_items_with_detents():
     assert [e.op for e in evs][0] == "start"
     assert moves(evs) == 2  # 1.0 個手掌 ÷ 0.35 ＝ 2 格（第三格要再 0.05）
     assert all(e.data["delta"] == 1 for e in ops(evs, "move"))  # 慢慢動：一次一格
-    act = ops(evs, "activate")
-    assert len(act) == 1 and act[0].data["how"] == "release"  # 放開＝進入焦點那一個
-    assert evs[-1].op == "end"
+    assert not ops(evs, "activate")  # 選完放開：只是結束，焦點留在那裡（進入要另外快速捏一下）
+    assert evs[-1].op == "end" and evs[-1].data["reason"] == "move"
 
 
 def test_moving_the_hand_up_moves_the_highlight_up():
@@ -112,20 +111,87 @@ def test_fast_flick_moves_more_items_with_acceleration():
     assert moves(feed(Navigator(NavConfig(acceleration="high")), script(slow))) == got["off"]
 
 
-# ---------------------------------------------------------------- 放開、點一下、取消
+# ---------------------------------------------------------------- 快速捏一下＝進入；放開本身什麼都不做
 
-def test_quick_pinch_without_moving_is_a_click():
-    nav = Navigator()
-    evs = feed(nav, script(ready() + [(0.2, (3, 3), None, True), (0.2, (3, 3), None, False)]))
+def snap_frames(dur=0.2, a=(3, 3), b=None, settle=0.5):
+    """手先停在畫面裡 → 捏 ``dur`` 秒（從 a 到 b）→ 放開。"""
+    return script(ready(*a, dur=settle) + [(dur, a, b, True), (0.2, b or a, None, False)])
+
+
+def test_is_snap_is_quick_still_and_settled():
+    c = NavConfig()
+    assert (c.tap_max, c.tap_move) == (0.4, 0.25)
+    assert is_snap(c, 0.2, 0.0) and is_snap(c, 0.4, 0.24, settled=0.3)
+    assert not is_snap(c, 0.41, 0.0)          # 捏住一陣子了
+    assert not is_snap(c, 0.2, 0.25)          # 捏著動了
+    assert not is_snap(c, 0.2, 0.0, settled=0.1)  # 手剛伸進畫面
+    assert is_snap(NavConfig(tap_max=0.6, tap_move=0.4), 0.55, 0.3)  # 設定檔可以放寬
+
+
+def test_quick_still_snap_enters():
+    evs = feed(Navigator(), snap_frames(0.2))
     act = ops(evs, "activate")
-    assert len(act) == 1 and act[0].data["how"] == "tap"
-    assert not ops(evs, "move")
+    assert len(act) == 1 and act[0].data["how"] == "snap"
+    assert not ops(evs, "move") and ops(evs, "end")[0].data["reason"] == "done"
+
+
+def test_a_slower_but_still_quick_snap_enters():
+    assert ops(feed(Navigator(), snap_frames(0.35)), "activate")  # 0.35 秒：還在 tap_max（0.4）裡
+
+
+def test_snap_with_small_jitter_under_tap_move_enters():
+    import random
+
+    for seed in range(5):
+        rng = random.Random(seed)
+        nav = Navigator()
+        frames = script(ready())
+        t = frames[-1][0]
+        for _ in range(7):  # 0.23 秒，手抖 ±0.08 個手掌
+            t += 1 / FPS
+            frames.append((t, {"right": smp((3 + rng.uniform(-0.08, 0.08)) * PALM, (3 + rng.uniform(-0.08, 0.08)) * PALM, True)}))
+        frames.append((t + 1 / FPS, {"right": smp(3 * PALM, 3 * PALM, False)}))
+        assert len(ops(feed(nav, frames), "activate")) == 1, seed
+
+
+def test_snap_that_moves_more_than_tap_move_is_a_move_not_an_entry():
+    for b in ((3, 3.32), (3, 2.68), (3.32, 3), (2.7, 3.15)):  # 0.3 個手掌：還不到一格（0.35）也不到換頁
+        evs = feed(Navigator(), snap_frames(0.25, b=b))
+        assert not ops(evs, "move") and not ops(evs, "page"), b
+        assert not ops(evs, "activate"), b
+        assert ops(evs, "end")[0].data["reason"] == "drag", b
+    # 捏著調一下位置就放開（再快、再短都一樣）：從來不進入。量的是原始的手掌中心，濾波的延遲不會把它吃掉
+    for dur in (0.12, 0.25, 0.38):
+        for dist in (0.27, 0.5, 0.8):
+            for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0), (0.7, 0.7)):
+                b = (3 + dx * dist, 3 + dy * dist)
+                assert not ops(feed(Navigator(), snap_frames(dur, b=b)), "activate"), (dur, dist, dx, dy)
+
+
+def test_releasing_after_holding_longer_than_tap_max_does_nothing():
+    for held in (0.5, 1.2, 3.3):
+        evs = feed(Navigator(), snap_frames(held))
+        assert not ops(evs, "activate"), held
+        assert not ops(evs, "cancel")  # 沒有「取消」了：放開本來就什麼都不做
+        assert ops(evs, "end")[0].data["reason"] == "held", held
+
+
+def test_releasing_after_moving_does_nothing_even_when_moved_back():
+    nav = Navigator(NavConfig(acceleration="off"))
+    # 往下選一格、又回到原處：一樣不進入（選過就是在選，不是快速捏一下）
+    evs = feed(nav, script(ready() + [(0.5, (3, 3), (3, 4), True), (0.5, (3, 4), (3, 3), True), (0.1, (3, 3), None, False)]))
+    assert [e.data["delta"] for e in ops(evs, "move")] == [1, -1] and not ops(evs, "activate")
+    assert ops(evs, "end")[0].data["reason"] == "move"
 
 
 def test_pinch_as_the_hand_enters_the_frame_is_not_a_click():
     nav = Navigator()
     evs = feed(nav, script([(0.3, None, None, False), (0.2, (3, 3), None, True), (0.2, (3, 3), None, False)]))
     assert not ops(evs, "activate")
+    assert ops(evs, "end")[0].data["reason"] == "settle"
+    # 一樣的捏，手已經在畫面裡一下了：進入
+    assert ops(feed(Navigator(), script([(0.4, (3, 3), None, False), (0.2, (3, 3), None, True), (0.2, (3, 3), None, False)])),
+               "activate")
 
 
 def test_a_one_frame_pinch_is_ignored():
@@ -134,19 +200,14 @@ def test_a_one_frame_pinch_is_ignored():
     assert not evs
 
 
-def test_holding_still_then_releasing_still_enters():
+def test_snap_after_a_long_hold_works_again():
     nav = Navigator()
-    evs = feed(nav, script(ready() + [(1.2, (3, 3), None, True), (0.2, (3, 3), None, False)]))
-    act = ops(evs, "activate")
-    assert len(act) == 1 and act[0].data["how"] == "release"
-
-
-def test_holding_still_for_more_than_three_seconds_cancels():
-    nav = Navigator()
-    evs = feed(nav, script(ready() + [(3.3, (3, 3), None, True), (0.2, (3, 3), None, False)]))
+    frames = snap_frames(1.2)
+    evs = feed(nav, frames)
     assert not ops(evs, "activate")
-    assert [e.data for e in ops(evs, "cancel")] == [{"reason": "held"}]
-    assert ops(evs, "end")[0].data["reason"] == "cancel"
+    evs = feed(nav, script([(0.5, (3, 3), None, False), (0.2, (3, 3), None, True), (0.2, (3, 3), None, False)],
+                           t0=frames[-1][0] + 1 / FPS))
+    assert len(ops(evs, "activate")) == 1  # 想好了再快速捏一下：進入
 
 
 def test_losing_the_hand_while_pinching_never_enters():
@@ -162,7 +223,11 @@ def test_a_dropped_frame_does_not_end_the_pinch():
     frames = script(ready() + [(0.2, (3, 3), None, True), (0.1, None, None, False), (0.4, (3, 3), (3, 4.0), True),
                                (0.3, (3, 4.0), None, True), (0.1, (3, 4.0), None, False)])
     evs = feed(nav, frames)
-    assert len(ops(evs, "start")) == 1 and ops(evs, "end")[0].data["reason"] == "done"
+    assert len(ops(evs, "start")) == 1 and ops(evs, "end")[0].data["reason"] == "move"
+    assert moves(evs) == 2 and not ops(evs, "activate")
+    # 快速捏一下的中間掉一格：照樣是快速捏一下
+    evs = feed(Navigator(), script(ready() + [(0.1, (3, 3), None, True), (1 / FPS, None, None, False),
+                                              (0.1, (3, 3), None, True), (0.1, (3, 3), None, False)]))
     assert len(ops(evs, "activate")) == 1
 
 
@@ -174,20 +239,31 @@ def test_pinch_and_move_left_goes_in_and_right_goes_back_out():
                                        (0.2, (1.8, 3.05), None, False)]))
     assert [e.data["dir"] for e in ops(evs, "page")] == ["in"]  # 往左＝往裡面一頁（跟 ← 一樣）
     assert not ops(evs, "move")
-    assert not ops(evs, "activate")  # 最後做的是換頁：放開不再進入
+    assert not ops(evs, "activate")  # 換頁之後放開：只是結束
     assert ops(evs, "end")[0].data["reason"] == "page"
     evs = feed(nav, script(ready(1.8, 3.05) + [(0.2, (1.8, 3), None, True), (0.4, (1.8, 3), (3.0, 3), True), (0.2, (3, 3), None, False)],
                            t0=10))
     assert [e.data["dir"] for e in ops(evs, "page")] == ["out"]  # 往右＝退回（跟 → Esc 一樣）
 
 
-def test_two_pages_in_one_pinch_and_select_after_paging_enters():
+def test_two_pages_in_one_pinch_then_select_then_snap_to_enter():
     nav = Navigator(NavConfig(acceleration="off"))
-    evs = feed(nav, script(ready(5, 3) + [(0.2, (5, 3), None, True), (0.3, (5, 3), (3.9, 3), True), (0.3, (3.9, 3), (2.8, 3), True),
-                                          (0.6, (2.8, 3), (2.8, 3.8), True), (0.3, (2.8, 3.8), None, True), (0.1, (2.8, 3.8), None, False)]))
+    frames = script(ready(5, 3) + [(0.2, (5, 3), None, True), (0.3, (5, 3), (3.9, 3), True), (0.3, (3.9, 3), (2.8, 3), True),
+                                   (0.6, (2.8, 3), (2.8, 3.8), True), (0.3, (2.8, 3.8), None, True), (0.1, (2.8, 3.8), None, False)])
+    evs = feed(nav, frames)
     assert [e.data["dir"] for e in ops(evs, "page")] == ["in", "in"]
     assert moves(evs) == 2
-    assert len(ops(evs, "activate")) == 1  # 換頁之後又選了：放開＝進入
+    assert not ops(evs, "activate")  # 換頁、選好之後放開：焦點留在那裡
+    evs = feed(nav, script([(0.5, (2.8, 3.8), None, False), (0.2, (2.8, 3.8), None, True), (0.2, (2.8, 3.8), None, False)],
+                           t0=frames[-1][0] + 1 / FPS))
+    assert [e.op for e in evs] == ["start", "activate", "end"]  # 再快速捏一下：進入
+
+
+def test_paging_then_releasing_quickly_still_does_not_enter():
+    # 往左一撥就馬上放開：那一下是換頁，不是快速捏一下
+    evs = feed(Navigator(), script(ready() + [(0.4, (3, 3), (1.2, 3), True), (0.1, (1.2, 3), None, False)]))
+    assert [e.data["dir"] for e in ops(evs, "page")] == ["in"]
+    assert not ops(evs, "activate") and ops(evs, "end")[0].data["reason"] == "page"
 
 
 def test_diagonal_wobble_is_neither_a_page_nor_a_step():
@@ -236,6 +312,14 @@ def test_collapsed_pinch_and_hold_summons_once_and_does_nothing_else():
                visible=False)
     assert len(ops(evs, "summon")) == 1
     assert not ops(evs, "move") and not ops(evs, "activate")
+    assert ops(evs, "end")[0].data["reason"] == "summoned"
+    # 展開之後馬上變成看得到的：同一次捏放開還是什麼都不做（不會順手進入）
+    nav = Navigator()
+    frames = script(ready() + [(0.9, (3, 3), None, True)])
+    evs = feed(nav, frames, visible=False)
+    assert len(ops(evs, "summon")) == 1
+    evs = feed(nav, script([(0.1, (3, 3), None, True), (0.2, (3, 3), None, False)], t0=frames[-1][0] + 1 / FPS))
+    assert [e.op for e in evs] == ["end"] and evs[0].data["reason"] == "summoned"
     # 收起時隨手捏一下、或一邊動一邊捏：不展開
     evs = feed(Navigator(), script(ready() + [(0.3, (3, 3), None, True), (0.2, (3, 3), None, False)]), visible=False)
     assert not ops(evs, "summon") and not ops(evs, "activate")
@@ -288,7 +372,7 @@ def test_pointer_mode_pinch_rewinds_then_clicks():
     evs = feed(nav, frames)
     pts = ops(evs, "point")
     assert pts[-1].data.get("rewind") and abs(pts[-1].data["y"] - 0.5) < 0.02  # 捏的那一下被拖走的位置退回去
-    assert [e.data["how"] for e in ops(evs, "activate")] == ["tap"]
+    assert [e.data["how"] for e in ops(evs, "activate")] == ["snap"]
 
 
 def test_pointer_mode_respects_the_hand_setting():

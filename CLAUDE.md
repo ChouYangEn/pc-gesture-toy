@@ -76,7 +76,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   （設定畫面、驗證器、模擬都讀它）；手勢庫不是執行緒安全的：鏡頭執行緒與 server 執行緒共用 `runtime._det_lock`；
   查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
-  **用手操作工具列**（捏住上下選、放開進入、左右換頁）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
+  **用手操作工具列**（捏住上下選、快速捏一下進入、左右換頁；放開本身什麼都不做）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
   網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
@@ -171,7 +171,8 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
   用手操作工具列（nav 事件從頁面的 EventSource 注入）、實驗室；**主控台錯誤一律算失敗**（故意要 409／422 的那一步用 `allow()`）。
   改網頁就跑它；畫面疊層的順序另外有 `test_web.py` 的靜態檢查。
 - 外殼：`tests/test_shell.py` 用假的時鐘、假的游標測滑鼠碰邊的狀態機，用 dry-run 平台測展開／收起的順序。
-- 用手操作工具列：`tests/test_navigator.py`（合成的捏的軌跡：段落、加速、放開、點一下、取消、換頁、哪隻手、食指模式）；
+- 用手操作工具列：`tests/test_navigator.py`（合成的捏的軌跡：段落、加速、快速捏一下＝進入、放開不進入、換頁、哪隻手、食指模式）；
+  「快速捏一下」的規則只在 `navigator.is_snap`（工具列與手勢盒共用；手勢盒的放開由 `hands.py` 量、runtime 在 `pinch` 事件帶 `snap`）；
   空中滑鼠：`tests/test_air_mouse.py`（DryRunMouse、SendInput 的結構與座標）；接上 runtime、端點、預設的啟動狀態：`tests/test_nav_runtime.py`。
 - 設定：`tests/test_settings.py`（保留註解、同一個驗證器、版本衝突、備份、匯入匯出、圖示路徑、端點都要 token）。
 - 平台：測試一律 `DryRunPlatform`；`win32.py` 只驗結構大小與按鍵序列。真的 SendInput、視窗聚焦、鏡頭只能在 Windows 上手動驗。

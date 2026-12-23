@@ -8,7 +8,9 @@
 - **哪隻手**：MediaPipe 的 handedness（camera.py 已經照 mirror 換成你的手）；兩隻手說成同一邊、或沒說的話，
   用畫面上的左右位置分（鏡像的畫面：你的左手在左邊）。
 - **捏**：拇指尖到食指尖的距離（手掌大小的倍數，平滑過）低於 ``pinch_on`` 算捏住、高於 ``pinch_off`` 才算放開，
-  中間不變（hysteresis：不會在門檻上抖）。事件 ``pinch_start``／``pinch_end``。
+  中間不變（hysteresis：不會在門檻上抖）。事件 ``pinch_start``／``pinch_end``；``pinch_end`` 帶這一次捏的量測
+  （``held`` 捏了幾秒、``moved`` 手掌中心最遠動了幾個手掌、``settled`` 捏之前手在畫面裡幾秒），
+  runtime 拿它們問 ``navigator.is_snap``：手勢盒只在「快速捏一下」的放開時執行（跟工具列同一條規則）。
 - **指標**：食指尖（平滑過）。手指開始往拇指靠（比 ``pinch_off`` 近）時指標先定住，捏的那一下才不會把指標拖走。
 - **雙手張開停住**（``both_palms``）：兩隻手都張開、都停住 ``both_hold`` 秒＝一次；兩隻手要先放下（不是張開）
   才會有下一次。觸發後兩隻手的偵測器都重來，不會接著變成滑動。
@@ -49,6 +51,10 @@ class HandState:
     pointer: tuple[float, float] | None = None
     seen: bool = False
     open: bool = False
+    seen_since: float = 0.0             # 這隻手這一次進畫面的時間（消失不到 lost_grace 秒的不算離開）
+    last_seen: float = -math.inf
+    press: tuple[float, tuple[float, float], float] | None = None  # 這一次捏：(開始時間, 手掌中心, 捏之前在畫面裡幾秒)
+    moved: float = 0.0                  # 這一次捏，手掌中心離開始的地方最遠幾個手掌
 
 
 @dataclass
@@ -119,10 +125,13 @@ class HandTracker:
         if frame is None:
             if st.pinching:
                 st.pinching = False
-                events.append(Event("pinch_end", t, data={"hand": name, "reason": "lost"}))
+                events.append(Event("pinch_end", t, data={"hand": name, "reason": "lost", **self._measure(t, st)}))
             st.ratio = None
             st.pointer = None
             return
+        if t - st.last_seen > c.lost_grace:
+            st.seen_since = t  # 剛進畫面（或離開夠久又回來）
+        st.last_seen = t
         r = frame.pinch_ratio
         st.ratio = r if st.ratio is None else 0.5 * r + 0.5 * st.ratio
         closing = min(r, st.ratio) < c.pinch_off  # 看原始值：平滑過的會慢一拍，指標會先被拖走
@@ -132,12 +141,26 @@ class HandTracker:
         elif not closing:  # 手指往拇指靠的時候先定住指標
             a = c.pointer_smoothing
             st.pointer = (a * tip[0] + (1 - a) * st.pointer[0], a * tip[1] + (1 - a) * st.pointer[1])
+        hub, size = frame.palm_center, max(frame.palm_size, 1e-4)
+        if st.pinching and st.press is not None:
+            ax, ay = st.press[1]
+            st.moved = max(st.moved, math.hypot(hub[0] - ax, hub[1] - ay) / size)
         if not st.pinching and st.ratio < c.pinch_on:
             st.pinching = True
+            st.press, st.moved = (t, hub, t - st.seen_since), 0.0
             events.append(Event("pinch_start", t, data={"hand": name, "pointer": st.pointer}))
         elif st.pinching and st.ratio > c.pinch_off:
             st.pinching = False
-            events.append(Event("pinch_end", t, data={"hand": name}))
+            events.append(Event("pinch_end", t, data={"hand": name, **self._measure(t, st)}))
+
+    @staticmethod
+    def _measure(t: float, st: HandState) -> dict:
+        """這一次捏的量測（給 ``navigator.is_snap``）：捏了幾秒、手掌中心最遠動了幾個手掌、捏之前手在畫面裡幾秒。"""
+        if st.press is None:
+            return {}
+        t0, _, settled = st.press
+        st.press = None
+        return {"held": round(t - t0, 4), "moved": round(st.moved, 4), "settled": round(settled, 4)}
 
     # ------------------------------------------------------------ 雙手
 

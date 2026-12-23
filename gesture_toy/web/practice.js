@@ -11,7 +11,8 @@
 //   跟要的比；沒滑成時停在那一次）、沒滑成的原因用白話說（太慢、差幾公分、斜掉、手太早出畫面、還沒解鎖、手掌合起來）。
 //   練習場開著時 server 會評估所有手勢，但只回報、不執行任何動作（runtime.handle_gesture）。
 //   沒有鏡頭也能用「模擬一次」學流程。
-// - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行
+// - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，快速捏一下＝執行
+//   （放開的 pinch 事件帶 snap：server 用跟工具列同一條規則判斷，navigator.is_snap；捏住一陣子、捏著拖動都不算）
 //   （跟用滑鼠點一樣，走 POST /api/actions/{id}）。
 //
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -25,8 +26,8 @@
       how: '先解鎖，再把手往上滑一段（不用很快）。手指放鬆、滑出畫面上緣都沒關係。' },
     { key: 'motion.swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先解鎖，再往左揮一段。' },
     { key: 'motion.swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先解鎖，再往右揮一段。' },
-    { key: 'pinch', title: '捏一下', icon: 'pinch', anim: 'pinch', need: 3,
-      how: '拇指尖碰一下食指尖再放開。這是手勢盒裡的「點」。' },
+    { key: 'pinch', title: '快速捏一下', icon: 'pinch', anim: 'pinch', need: 3,
+      how: '拇指尖很快碰一下食指尖就放開，手不要動。這是工具列的「進入」、手勢盒的「執行」；捏住不放、捏著移動都不算。' },
     { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1,
       how: '兩隻手都張開、一起停住 1 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
   ];
@@ -68,7 +69,7 @@
     let viaFingers = false;    // 任選：是不是用手指組合的選擇器挑的
     let fpick = { mask: '1100', dir: 'up' };
     let catalog = null;        // GET /api/gestures 的 gestures
-    let box = null;            // {tiles: [{a, el}], hover, hand}
+    let box = null;            // {tiles: [{a, el}], hover, hand, press: {hand, tile}｜null（捏住時指著哪一格）}
     let lastPinch = 0;
     let live = null;           // 「手勢庫看到的」那一塊的節點
     let meter = null;          // 滑動的量表：{dir, el, dist, time, text}
@@ -497,7 +498,7 @@
     }
     function simulate(s) {
       if (s.key === 'arm') { count('arm', null, '解鎖', true); return; }
-      if (s.key === 'pinch') { count('pinch', 'right', '捏', true); return; }
+      if (s.key === 'pinch') { count('pinch', 'right', '快速捏一下', true); return; }
       api('/api/gestures/' + encodeURIComponent(s.key) + '/simulate', {}).catch((e) => toast('err', e.message));
     }
     function count(key, hand, text, simulated) {
@@ -537,7 +538,7 @@
       const menuId = (cfg.gesture_box || {}).menu;
       const menu = cfg.actions[menuId];
       const head = el('div', 'box-head');
-      const sub = el('p', 'box-sub', '用食指指、捏一下（拇指碰食指）就執行；滑鼠點也可以。');
+      const sub = el('p', 'box-sub', '用食指指、快速捏一下（拇指碰食指）就執行；捏住不放、捏著移動都不算。滑鼠點也可以。');
       const menus = cfg.launcher.map((id) => cfg.actions[id]).filter((a) => a && a.type === 'menu');
       const pick = el('select', 'set-input box-pick');
       pick.setAttribute('aria-label', '盒子裡放哪一顆球');
@@ -575,7 +576,7 @@
       cursor.setAttribute('aria-hidden', 'true');
       area.append(grid, cursor);
       body.append(area);
-      box = { tiles, hover: null, hand: null };
+      box = { tiles, hover: null, hand: null, press: null };
     }
     function fire(tileEl, a) {
       tileEl.classList.remove('is-fired'); void tileEl.offsetWidth; tileEl.classList.add('is-fired');
@@ -622,8 +623,8 @@
           count(ev.gesture, ev.hand || null, ev.name || gname(ev.gesture), ev.source === 'simulate');
         } else if (ev.type === 'detector') {
           (ev.hand_events || []).forEach((h) => { if (h.kind === 'armed' && how === 'drill') count('arm', h.hand, '已解鎖', false); });
-        } else if (ev.type === 'pinch' && ev.down && how === 'drill') {
-          count('pinch', ev.hand, '捏', false);
+        } else if (ev.type === 'pinch' && !ev.down && ev.snap && how === 'drill') {
+          count('pinch', ev.hand, '快速捏一下', false); // 跟工具列、手勢盒同一條規則（server 的 snap）
         } else if (ev.type === 'miss') {
           const f = MISS_TIP[ev.reason];
           tip = (ev.hand ? HAND_NAME[ev.hand] + ' · ' : '') + (f ? f(ev) : '再試一次');
@@ -631,13 +632,16 @@
           const tb = $('#pr-tip');
           if (tb) { tb.textContent = tip; tb.hidden = false; tb.classList.remove('go'); void tb.offsetWidth; tb.classList.add('go'); }
         }
-      } else if (mode === 'box' && ev.type === 'pinch' && ev.down && box) {
-        box.hand = ev.hand;
+      } else if (mode === 'box' && ev.type === 'pinch' && box) {
+        // 捏住：記下指著哪一格（捏著的時候指標是定住的）；放開：只有快速捏一下（ev.snap）才執行那一格
+        if (ev.down) { box.hand = ev.hand; boxFrame(); box.press = { hand: ev.hand, tile: box.hover }; return; }
+        const press = box.press;
+        box.press = null;
+        if (!press || press.hand !== ev.hand || !ev.snap || !press.tile || S.locked) return; // 手勢鎖著不執行
         const now = performance.now();
-        if (now - lastPinch < 450 || S.locked) return; // 一次捏只算一下；手勢鎖著不執行
+        if (now - lastPinch < 450) return; // 一次捏只算一下
         lastPinch = now;
-        boxFrame();
-        if (box.hover) fire(box.hover.el, box.hover.a);
+        fire(press.tile.el, press.tile.a);
         const c = $('#box-cursor');
         if (c) { c.classList.remove('is-click'); void c.offsetWidth; c.classList.add('is-click'); }
       }
