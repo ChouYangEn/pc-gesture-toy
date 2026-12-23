@@ -539,3 +539,22 @@ def test_usage_and_log_switches_have_one_answer():
     assert not history.usage_allowed(P(usage=False))
     assert history.logs_actions(P()) and not history.logs_actions(P(log_actions=False))
     assert not history.logs_actions(P(history="off"))
+
+
+def test_redaction_keeps_ids_and_whole_words_only(tmp_path):
+    """參數 ``log``、``status`` 只換掉整個字（``catalog``、``repo-status`` 照寫）；動作 id 就算跟參數同一個字也照寫。"""
+    text = MINI + '''
+[[actions]]
+id = "repo-log"
+type = "command"
+label = "最近的提交"
+argv = ["git", "log", "--oneline"]
+'''
+    rt = make(tmp_path, text=text)
+    r = history.REDACTOR
+    assert r.scrub("catalog dialog git log --oneline repo-status") == "catalog dialog git ‹參數› ‹參數› repo-status"
+    rec = logging.LogRecord("gesture_toy.actions", logging.INFO, __file__, 1, "動作 %s（%s）", ("status", "command"), None)
+    assert r.filter(rec) and rec.getMessage() == "動作 status（command）"
+    rec = logging.LogRecord("gesture_toy.x", logging.INFO, __file__, 1, "%s", ("最近的提交 在 C:/work/sandbox-app",), None)
+    assert r.filter(rec) and rec.getMessage() == "‹名字› 在 ‹路徑›"
+    rt.shutdown()
