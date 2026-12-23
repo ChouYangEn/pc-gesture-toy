@@ -30,6 +30,21 @@ def isolated_home(tmp_path_factory, monkeypatch):
     return home
 
 
+@pytest.fixture(autouse=True)
+def restore_logging():
+    """``main()`` 會在 root logger 上加 handler（主控台＝capsys 的串流、log 檔）：測完拿掉、關掉，
+    免得之後的測試寫到已經關掉的串流（pytest 會印一堆「--- Logging error ---」）。"""
+    import logging
+
+    root = logging.getLogger()
+    before, level = list(root.handlers), root.level
+    yield
+    for h in [h for h in root.handlers if h not in before]:
+        root.removeHandler(h)
+        h.close()
+    root.setLevel(level)
+
+
 @pytest.fixture
 def example_config():
     return configmod.load(configmod.CONFIG_DIR / "actions.example.toml")
