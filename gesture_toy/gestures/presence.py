@@ -654,17 +654,19 @@ class Presence:
         if smp is not None and not tr.occupied:
             tr.good = smp
             if air is not None and tr.verdict == "regrab":
-                _air_regrab(air, smp)
+                _air_regrab(air, smp, t)
             elif air is not None and tr.rebase:
                 _air_rebase(air, smp, t)
             tr.rebase = False
-            if tr.phase == "settling" or tr.need_release:
+            if tr.phase == "settling":  # 對位中：空中滑鼠不動、不點（它自己不再數對位，P2）
+                return {o: replace(smp, pinching=False, middle_pinch=False, paused="settling")}
+            if tr.need_release:
                 return {o: replace(smp, pinching=False, middle_pinch=False)}
             return {o: smp}
         # 看不到手（寬限內）或手在忙：凍住
         lapse, last = tr.lapse, tr.good
-        if lapse is None or last is None:
-            return {}
+        if lapse is None or last is None or (tr.phase == "grace" and tr.prev == "settling"):
+            return {}  # 對位中跟丟：還沒接手，沒有東西要凍住
         if holding:
             if lapse.expired(t):
                 tr.released = True
@@ -740,39 +742,24 @@ class Presence:
 
 
 def _frozen(smp: Any, pinching: bool) -> Any:
-    """凍住的手：位置不變、手指「正在靠近」（空中滑鼠看到就定住游標）、拖曳中照樣捏著；不會右鍵、不會捲。"""
-    return replace(smp, pinching=pinching, closing=True, middle_pinch=False, two_up=False)
+    """凍住的手（``paused = "frozen"``）：位置不變、空中滑鼠什麼都不動（游標定住、拖曳中照樣按著、不開始新的按）；不會右鍵、不會捲。"""
+    return replace(smp, pinching=pinching, closing=True, middle_pinch=False, two_up=False, paused="frozen")
 
 
-def _air_regrab(air: Any, smp: Any) -> None:
-    """拖曳中跟丟、寬限內捏著回來、離得不遠（4.3「接著拖」）：空中滑鼠從**回來的位置、現在的游標**重新算拖曳的位移，不跳。
-
-    這是 P1 跟 ``lab/air_mouse.py``（P2 的檔）之間唯一會寫的接點：只碰它拖曳時記的起點（``press["drag_tip"]``、
-    ``press["drag_cursor"]``）與 1€ 濾波（重來）。P2 改空中滑鼠的時候換成一個方法（例如 ``AirMouse.regrab()``），這裡改叫它。"""
+def _air_regrab(air: Any, smp: Any, t: float) -> None:
+    """拖曳中跟丟、寬限內捏著回來、離得不遠（4.3「接著拖」）：空中滑鼠從**回來的位置、現在的游標**重新算拖曳的位移，不跳
+    （``AirMouse.regrab``，P2）。"""
     try:
-        p = getattr(air, "press", None)
-        if isinstance(p, dict) and getattr(air, "dragging", False):
-            p["drag_tip"] = smp.tip
-            if getattr(air, "cursor", None) is not None:
-                p["drag_cursor"] = air.cursor
-        f = getattr(air, "filter", None)
-        if f is not None:
-            f.reset()
+        air.regrab(smp, t)
     except Exception:  # noqa: BLE001 — 接不上就照原本的（最多跳一下），不能拖垮鏡頭執行緒
         log.debug("接著拖：空中滑鼠的接點不對", exc_info=True)
 
 
 def _air_rebase(air: Any, smp: Any, t: float) -> None:
     """手在忙（碰臉、看不清楚、鏡頭被動到…）的那一段結束了：空中滑鼠的相對位移從**這一格的手**重新算，游標留在定住的地方
-    （不追手在忙的時候走的路；相對接續，§11.5）。跟 :func:`_air_regrab` 一樣是跟 ``lab/air_mouse.py`` 的接點：
-    1€ 濾波重來、``prev_uv`` 換成這一格的位置（用它自己的 ``region_raw``）。P2 換錨點、換對應的時候換成一個方法。"""
+    （不追手在忙的時候走的路；相對接續，§11.5；``AirMouse.rebase``，P2）。"""
     try:
-        from ..lab.air_mouse import region_raw  # 這裡才 import：air_mouse → navigator → presence
-
-        cfg = air.cfg
-        u, v = region_raw(smp.tip, cfg.margin_x, cfg.margin_y)
-        air.filter.reset()
-        air.prev_uv, air.prev_t = (min(1.0, max(0.0, u)), min(1.0, max(0.0, v))), t
+        air.rebase(smp, t)
     except Exception:  # noqa: BLE001 — 接不上就照原本的（最多跳一下），不能拖垮鏡頭執行緒
         log.debug("在忙結束：空中滑鼠的接點不對", exc_info=True)
 

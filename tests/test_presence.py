@@ -37,7 +37,8 @@ type = "hotkey"
 label = "播放"
 keys = ["playpause"]
 """
-AIR = MINI + "\n[air_mouse]\nenabled = true\n"
+# 固定增益（約 0.3.0 的手感：一個鏡頭畫面寬≈一個螢幕寬）：這裡測的是手的狀態，軌跡的幅度照舊（增益曲線是 P2 的 test_cursor_realism）
+AIR = MINI + "\n[air_mouse]\nenabled = true\ngain = [0.02, 0.02, 10.0, 3.5]\n"
 
 
 # ---------------------------------------------------------------- 共用
@@ -266,7 +267,8 @@ def test_6_fist_is_a_clutch(air):
 
 def test_7_a_short_fist_is_not_leaving_and_a_pinch_is_not_a_fist(air):
     seq = frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.2, {R: ((0.5, 0.5), None, "fist")}),
-                   (0.3, {R: ((0.5, 0.5), None, "open")}), (0.8, {R: ((0.5, 0.5), None, "pinch")})])
+                   (0.3, {R: ((0.5, 0.5), None, "open")}), (0.4, {R: ((0.5, 0.5), None, "pinch")}),
+                   (0.4, {R: ((0.5, 0.5), (0.55, 0.5), "pinch")})])  # P2：延後按下，捏住移出死區才是拖曳
     watch: list = []
     feed(air, seq, watch)
     assert all(w[1]["state"] == "engaged" for w in watch if w[0] >= 0.45)
