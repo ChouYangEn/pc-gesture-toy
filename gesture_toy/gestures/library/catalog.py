@@ -21,11 +21,6 @@ RISKS = {"low": "低", "medium": "中", "high": "高"}
 _DET = DetectorConfig()
 
 
-def _det(name: str, default: float) -> float:
-    # 滑動的門檻跟舊的偵測器（gestures/detector.py）一致：直接讀它的預設值
-    return float(getattr(_DET, name, default))
-
-
 @dataclass(frozen=True)
 class GestureSpec:
     id: str
@@ -58,21 +53,22 @@ def _pose(gid, name, how, hold=0.6, risk="low", note="", uses="", cooldown=1.0) 
                        risk=risk, risk_note=note, uses=uses)
 
 
-_SWIPE = {
-    "distance": _det("swipe_distance", 1.6),
-    "min_distance": _det("min_swipe_distance", 0.12),
-    "time": _det("swipe_time", 0.45),
-    "axis_ratio": _det("axis_ratio", 1.6),
-    "blur_ratio": _det("blur_ratio", 0.6),
-    "cooldown": _det("cooldown", 0.8),
-}
+def _swipe(direction: str) -> dict:
+    """滑動的門檻跟偵測器（gestures/detector.py）一致：直接讀它的預設值（往上的距離打 up_scale 折）。"""
+    sp = _DET.swipe_params(direction)
+    return {"distance": sp.distance, "min_distance": sp.min_distance, "time": sp.time, "axis_ratio": sp.axis_ratio,
+            "blur_ratio": sp.blur_ratio, "stroke_distance": sp.stroke_distance, "stroke_time": sp.stroke_time,
+            "stroke_speed": sp.stroke_speed, "exit_ratio": sp.exit_ratio, "cooldown": _DET.cooldown}
+
+
+_SWIPE = _swipe("right")  # 舊名字：不分方向的滑動參數（左右；往上的另外打 up_scale 折，用 _swipe("up")）
 
 _ARM = "先張開手掌停住 0.5 秒（武裝），"
 
 SPECS: tuple[GestureSpec, ...] = (
     # ------------------------------------------------------------ 靜態手勢
     _pose("open_palm", "張開手掌", "五指張開、掌心朝鏡頭，停住", hold=1.5, risk="medium",
-          note="跟武裝（離合器）是同一個手勢：停 0.5 秒先武裝（之後 1 秒內可以滑動、推、拉），停滿 1.5 秒才算這個",
+          note="跟武裝（離合器）是同一個手勢：停 0.5 秒先武裝（之後幾秒內可以滑動、推、拉），停滿 1.5 秒才算這個",
           uses="叫出／收起啟動器"),
     _pose("fist", "握拳", "四指握起、大拇指收在外側，停住", hold=0.8, risk="medium",
           note="拿東西、托腮時手常常是握著的；停住時間別設太短", uses="暫停、確認"),
@@ -94,15 +90,15 @@ SPECS: tuple[GestureSpec, ...] = (
     _pose("l_shape", "L 形", "伸出食指與大拇指成直角，其他收起", uses="開瀏覽器、上一頁"),
 
     # ------------------------------------------------------------ 動態手勢（武裝後的滑動，跟舊偵測器一樣）
-    GestureSpec("motion.swipe_up", "向上滑", _ARM + "快速往上滑", "motion", params=dict(_SWIPE),
+    GestureSpec("motion.swipe_up", "向上滑", _ARM + "往上滑（滑出畫面上緣也算）", "motion", params=_swipe("up"),
                 clutch=True, uses="叫出啟動器、上一個"),
-    GestureSpec("motion.swipe_down", "向下滑", _ARM + "快速往下滑", "motion", params=dict(_SWIPE),
+    GestureSpec("motion.swipe_down", "向下滑", _ARM + "往下滑", "motion", params=_swipe("down"),
                 clutch=True, risk="medium", risk_note="放下手的動作很像下滑；預設不建議綁重要的動作",
                 uses="收起、下一個"),
-    GestureSpec("motion.swipe_left", "向左滑", _ARM + "快速往左滑（畫面上的左）", "motion",
-                params=dict(_SWIPE), clutch=True, uses="切到左邊的虛擬桌面、上一首"),
-    GestureSpec("motion.swipe_right", "向右滑", _ARM + "快速往右滑（畫面上的右）", "motion",
-                params=dict(_SWIPE), clutch=True, uses="切到右邊的虛擬桌面、下一首"),
+    GestureSpec("motion.swipe_left", "向左滑", _ARM + "往左滑（畫面上的左）", "motion",
+                params=_swipe("left"), clutch=True, uses="切到左邊的虛擬桌面、上一首"),
+    GestureSpec("motion.swipe_right", "向右滑", _ARM + "往右滑（畫面上的右）", "motion",
+                params=_swipe("right"), clutch=True, uses="切到右邊的虛擬桌面、下一首"),
     GestureSpec("motion.push", "往前推", _ARM + "手掌朝鏡頭推近", "motion",
                 params={"ratio": 1.3, "time": 0.6, "max_shift": 0.8, "cooldown": 0.8}, clutch=True,
                 risk="medium", risk_note="前後只能從手變大變小看出來；手往前傾也會變大",
@@ -173,6 +169,7 @@ PARAM_LIMITS: dict[str, tuple[float, float]] = {
     "min_time": (0.0, 2.0), "max_time": (0.3, 6.0), "amplitude": (0.2, 5.0), "reversals": (2, 8),
     "window": (0.5, 5.0), "confirm": (0.0, 1.0), "release": (0.0, 1.0), "min_cutoff": (0.01, 10.0),
     "beta": (0.0, 50.0), "min_change": (0.0, 5.0),
+    "stroke_distance": (0.5, 10.0), "stroke_time": (0.2, 2.0), "stroke_speed": (0.3, 10.0), "exit_ratio": (0.3, 1.0),
 }
 
 

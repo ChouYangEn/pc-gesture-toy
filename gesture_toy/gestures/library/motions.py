@@ -16,6 +16,7 @@ import math
 import statistics
 from collections import deque
 
+from ..strokes import SwipeJudge, SwipeParams, Verdict, margins_of
 from .tracking import OneEuro, Slot, dist2
 
 SWIPES = ("motion.swipe_up", "motion.swipe_down", "motion.swipe_left", "motion.swipe_right")
@@ -64,12 +65,28 @@ def _blur_ok(track, gid: str, thr: float, tmax: float) -> bool:
 
 # ---------------------------------------------------------------- 武裝（離合器）＋滑動／推／拉
 
+def swipe_params(ctx) -> dict[str, SwipeParams]:
+    """四個滑動方向的門檻（``up``／``down``／``left``／``right`` → :class:`SwipeParams`）。"""
+    return {gid[len("motion.swipe_"):]: SwipeParams.from_mapping(ctx.p(gid)) for gid in SWIPES}
+
+
+def hand_margins(g) -> dict[str, float]:
+    """這隻手離畫面四個邊多遠（``HandGeometry`` 的 x 乘過寬高比，換回正規化座標再算）。"""
+    a = g.aspect or 1.0
+    return margins_of(((p[0] / a, p[1]) for p in g.pts), a)
+
+
 class ClutchMotions:
     """跟舊偵測器（gestures/detector.py）同一套規則的武裝：張開手掌、停住 ``arm_hold`` 秒＝武裝，
     之後 ``arm_window`` 秒內的滑動、推、拉才算；觸發一次就解除武裝、冷卻。
 
+    滑動算不算由 :class:`~gesture_toy.gestures.strokes.SwipeJudge` 判（偵測器也用它，練習場說的原因跟這裡一致）：
+    快的一下、完整的一筆（慢一點、短一點也行）、滑出畫面、動態模糊。武裝之後手指可以放鬆（只有武裝那一刻要張開）；
+    武裝時間到的那一刻還在滑的那一筆，可以滑完。有在試卻沒滑成的一筆也會用掉這次武裝（收手不會變成反方向）。
+
     武裝狀態也送事件（名稱 ``clutch``，不在目錄裡、不能綁）：start＝開始停住、
-    hold（``data.state == "armed"``）＝武裝好了、end（``data.reason``）＝解除。"""
+    hold（``data.state == "armed"``）＝武裝好了、end（``data.reason``）＝解除
+    （``missed``＝滑了但沒成，``data.miss`` 是原因：too_slow／too_short／diagonal／exited_early）。"""
 
     names = (*SWIPES, "motion.push", "motion.pull")
 
@@ -82,22 +99,23 @@ class ClutchMotions:
         self.sizes: list[float] = []
         self.palm_ref = 0.0
         self.armed_until = 0.0
-        self.track: deque = deque()     # (t, x, y)：滑動用沒平滑的位置
+        self.judge: SwipeJudge | None = None
         self.sizes_track: deque = deque()  # (t, x, y, palm)：推／拉
         self.smooth: tuple[float, float] | None = None
         self.blocked_until = -math.inf
         self.not_open_since: float | None = None
         self.first_missing = True
+        self.restart_judge = False
 
-    def _to_idle(self, t: float, slot: Slot, ctx, reason: str, notify: bool = True) -> None:
+    def _to_idle(self, t: float, slot: Slot, ctx, reason: str, notify: bool = True, **extra) -> None:
         was = self.state
         self.state = "idle"
         self.hold.clear()
         self.sizes.clear()
-        self.track.clear()
+        self.judge = None
         self.sizes_track.clear()
         if notify and was != "idle":
-            ctx.emit("clutch", slot.name, 1.0, "end", {"reason": reason, "was": was}, t)
+            ctx.emit("clutch", slot.name, 1.0, "end", {"reason": reason, "was": was, **extra}, t)
 
     def consumed_by_fire(self, t: float, slot: Slot, ctx, own: bool) -> None:
         self._to_idle(t, slot, ctx, "fired" if own else "consumed")
@@ -109,6 +127,8 @@ class ClutchMotions:
             snap["progress"] = round(min(1.0, (t - self.hold[0][0]) / ctx.cfg.arm_hold), 3)
         if self.state == "armed":
             snap["remaining"] = round(max(0.0, self.armed_until - t), 3)
+            if self.judge is not None:
+                snap["stroke"] = self.judge.meter(t)
         return snap
 
     def _is_open(self, slot: Slot, ctx) -> bool:
@@ -117,12 +137,24 @@ class ClutchMotions:
             return False
         return st["thumb"] == "ext" if ctx.cfg.require_thumb else True
 
+    def _finishing(self, t: float) -> bool:
+        """武裝時間到了，但這一筆已經開始在滑：給它滑完（最多 stroke_time 秒）。"""
+        j = self.judge
+        if j is None or not j.mid_stroke:
+            return False
+        return t - j.anchor[0] <= max(p.stroke_time for p in j.params.values())
+
+    def _timeout(self, t: float, slot: Slot, ctx) -> None:
+        miss = self.judge.timeout_miss() if self.judge is not None else None
+        extra = {"miss": miss.reason, "direction": miss.direction, **miss.data} if miss else {}
+        self._to_idle(t, slot, ctx, "timeout", **extra)
+
     def update(self, t: float, slot: Slot, ctx) -> None:
         cfg = ctx.cfg
         g = slot.geom
         self.first_missing = True
-        if self.state == "armed" and t > self.armed_until:
-            self._to_idle(t, slot, ctx, "timeout")
+        if self.state == "armed" and t > self.armed_until and not self._finishing(t):
+            self._timeout(t, slot, ctx)
         raw = g.center
         if self.smooth is None or slot.gap_before > cfg.lost_grace or slot.teleport:
             self.smooth = raw
@@ -132,38 +164,37 @@ class ClutchMotions:
         if t < self.blocked_until:
             return
         if slot.teleport:
-            self.track.clear()
             self.sizes_track.clear()
             if self.state == "arming":
                 self._start_hold(t, g)
-            if self.state == "armed":
-                self.track.append((t, raw[0], raw[1]))
+            if self.state == "armed" and self.judge is not None:
+                self.judge.restart(t, raw[0], raw[1])
             return
         if self.state in ("idle", "arming"):
             self._arming(t, slot, ctx, raw)
             return
         # armed
-        self.track.append((t, raw[0], raw[1]))
+        if self.restart_judge and self.judge is not None:
+            self.judge.restart(t, raw[0], raw[1])  # 手離開又回來：從回來的地方重新算
+            self.restart_judge = False
         self.sizes_track.append((t, raw[0], raw[1], g.palm))
-        horizon = max(ctx.p("motion.swipe_up")["time"], ctx.p("motion.push")["time"]) + 0.5
-        while self.track and t - self.track[0][0] > horizon:
-            self.track.popleft()
+        horizon = ctx.p("motion.push")["time"] + 0.5
         while self.sizes_track and t - self.sizes_track[0][0] > horizon:
             self.sizes_track.popleft()
-        if any(ctx.on(s) for s in SWIPES):
-            hit = _find_swipe(self.track, t, raw[0], raw[1], self._rules(ctx), 1.0)
-            if hit:
-                self._fire(t, slot, ctx, hit[0], {"blur": False, "distance": round(hit[1] / self.palm_ref, 2)})
+        if self.judge is not None and any(ctx.on(s) for s in SWIPES):
+            v = self.judge.update(t, raw[0], raw[1], hand_margins(g))
+            if v is not None:
+                self._verdict(t, slot, ctx, v)
                 return
         if ctx.on("motion.push") or ctx.on("motion.pull"):
             self._push_pull(t, slot, ctx, raw, g.palm)
 
-    def _rules(self, ctx) -> list:
-        rules = []
-        for gid in SWIPES:
-            p = ctx.p(gid)
-            rules.append((gid, max(p["distance"] * self.palm_ref, p["min_distance"]), p["time"], p["axis_ratio"]))
-        return rules
+    def _verdict(self, t: float, slot: Slot, ctx, v: Verdict) -> None:
+        if v.kind == "fire":
+            self._fire(t, slot, ctx, "motion.swipe_" + v.direction, {"blur": v.rule == "blur", "rule": v.rule, **v.data})
+        else:
+            # 有在試、沒滑成：這次武裝用掉了（手收回來的那一下不會被算成反方向）
+            self._to_idle(t, slot, ctx, "missed", miss=v.reason, direction=v.direction, **v.data)
 
     def _fire(self, t: float, slot: Slot, ctx, gid: str, data: dict) -> None:
         if not ctx.on(gid) or not ctx.fire(t, gid, slot.name, 0.9, data, owner=self):
@@ -222,39 +253,36 @@ class ClutchMotions:
             self.state = "armed"
             self.armed_until = t + cfg.arm_window
             self.hold.clear()
-            self.track = deque([(t, raw[0], raw[1])])
+            self.judge = SwipeJudge(swipe_params(ctx), self.palm_ref, t, raw[0], raw[1])
+            self.restart_judge = False
             self.sizes_track = deque([(t, raw[0], raw[1], g.palm)])
             ctx.emit("clutch", slot.name, 1.0, "hold",
                      {"state": "armed", "palm": round(self.palm_ref, 4), "window": cfg.arm_window}, t)
 
     def missing(self, t: float, slot: Slot, ctx) -> None:
         cfg = ctx.cfg
-        if self.state == "armed" and t > self.armed_until:
-            self._to_idle(t, slot, ctx, "timeout")
+        if self.state == "armed" and t > self.armed_until and not self._finishing(t):
+            self._timeout(t, slot, ctx)
         first = self.first_missing
         self.first_missing = False
         gap = slot.gap(t)
-        if self.state == "armed" and first and len(self.track) >= 2 and t >= self.blocked_until \
+        if self.state == "armed" and self.judge is not None and first and t >= self.blocked_until \
                 and any(ctx.on(s) for s in SWIPES):
-            t1, x1, y1 = self.track[-1]
-            rules = self._rules(ctx)
-            hit = None
-            for gid, thr, tmax, axis in rules:
-                p = ctx.p(gid)
-                h = _find_swipe(self.track, t1, x1, y1, [(gid, thr, tmax, axis)], p["blur_ratio"])
-                if h and _blur_ok(self.track, gid, thr, tmax) and (hit is None or h[1] > hit[1]):
-                    hit = h
-            if hit:
-                self._fire(t, slot, ctx, hit[0], {"blur": True, "distance": round(hit[1] / self.palm_ref, 2)})
+            v = self.judge.missing(t, first=True)
+            if v is not None:
+                self._verdict(t, slot, ctx, v)
                 return
         if gap > cfg.lost_grace:
             self.smooth = None
             if self.state == "arming":
                 self._to_idle(t, slot, ctx, "lost")
-            elif self.state == "armed":
+            elif self.state == "armed" and not self.restart_judge:
                 # 手離開畫面：軌跡作廢，免得從旁邊再進來被當成滑動（武裝本身留到時間到）
-                self.track.clear()
                 self.sizes_track.clear()
+                v = self.judge.lost() if self.judge is not None else None
+                self.restart_judge = True
+                if v is not None:
+                    self._verdict(t, slot, ctx, v)
 
 
 # ---------------------------------------------------------------- 比食指畫圈

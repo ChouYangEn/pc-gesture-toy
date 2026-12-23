@@ -265,7 +265,8 @@ both_hold = 1.5
     try:
         p = rt.engine.p
         assert p("pose.thumbs_up")["hold"] == 1.1 and p("pose.fist")["hold"] == 0.8      # 沒寫的用目錄的預設
-        assert p("motion.swipe_up")["distance"] == 1.2                                   # 舊的 [gestures] 數字
+        assert p("motion.swipe_down")["distance"] == 1.2                                 # 舊的 [gestures] 數字
+        assert p("motion.swipe_up")["distance"] == pytest.approx(1.2 * rt.config.detector.up_scale)  # 往上打折
         assert p("motion.swipe_left")["distance"] == 2.0                                 # 逐個手勢的優先
         assert p("two.both_open")["hold"] == 1.5
         assert rt.engine.cfg.arm_hold == rt.config.detector.arm_hold

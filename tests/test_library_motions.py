@@ -35,8 +35,11 @@ def test_swipe_thresholds_match_the_old_detector():
     d = DetectorConfig()
     for g in ("motion.swipe_up", "motion.swipe_down", "motion.swipe_left", "motion.swipe_right"):
         p = BY_ID[g].params
+        k = d.up_scale if g == "motion.swipe_up" else 1.0   # 往上的距離打折（前臂繞手肘轉）
         assert (p["distance"], p["min_distance"], p["time"], p["axis_ratio"], p["blur_ratio"]) == \
-               (d.swipe_distance, d.min_swipe_distance, d.swipe_time, d.axis_ratio, d.blur_ratio)
+               (d.swipe_distance * k, d.min_swipe_distance * k, d.swipe_time, d.axis_ratio, d.blur_ratio)
+        assert (p["stroke_distance"], p["stroke_time"], p["stroke_speed"], p["exit_ratio"]) == \
+               (d.stroke_distance * k, d.stroke_time, d.stroke_speed, d.exit_ratio)
     cfg = EngineConfig()
     assert (cfg.arm_hold, cfg.arm_window, cfg.clutch_still, cfg.lost_grace) == \
            (d.arm_hold, d.arm_window, d.still_tolerance, d.lost_grace)
@@ -150,7 +153,9 @@ def test_disabled_direction_still_uses_up_the_arm():
 
 
 def test_arming_times_out():
-    frames = Script(seed=1).add(0.6, still("open_palm")).gone(2.3).add(0.2, move("fist", (0.5, 0.7), (0.5, 0.2))).build()
+    window = EngineConfig().arm_window
+    frames = (Script(seed=1).add(0.6, still("open_palm")).gone(window + 0.3)
+              .add(0.2, move("fist", (0.5, 0.7), (0.5, 0.2))).build())
     _, ev = play(frames, enabled={"motion.swipe_up"})
     assert fired(ev) == []
     assert [e.data.get("reason") for e in ev if e.name == "clutch" and e.phase == "end"] == ["timeout"]

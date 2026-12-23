@@ -78,8 +78,15 @@ def test_moving_open_palm_does_not_arm():
 def test_closing_hand_cancels_arming():
     seq = frames([(0.3, (0.5, 0.5), None, "open"), (0.3, (0.5, 0.5), None, "fist")])
     det, ev = run(seq)
-    assert kinds(ev) == ["arming", "cancel"]
+    assert kinds(ev) == ["arming", "cancel", "miss"]
+    assert ev[-1].reason == "closed"  # 練習場的提示：手掌合起來了（停了 0.3 秒，還沒解鎖）
     assert det.state == "idle"
+
+
+def test_a_quick_open_close_is_not_reported_as_closed():
+    # 手張開一下下就握起來（不是在試著解鎖）：不報原因
+    _, ev = run(frames([(0.1, (0.5, 0.5), None, "open"), (0.3, (0.5, 0.5), None, "fist")]))
+    assert kinds(ev) == ["arming", "cancel"]
 
 
 def test_jittery_hold_still_arms():
@@ -88,8 +95,11 @@ def test_jittery_hold_still_arms():
     assert "armed" in kinds(ev)
 
 
+WINDOW = DetectorConfig().arm_window
+
+
 def test_arming_times_out():
-    seq = frames([(0.6, (0.5, 0.5), None, "open"), (2.2, None, None, "open")])
+    seq = frames([(0.6, (0.5, 0.5), None, "open"), (WINDOW + 0.2, None, None, "open")])
     det, ev = run(seq)
     assert kinds(ev) == ["arming", "armed", "disarmed"]
     assert ev[-1].reason == "timeout"
@@ -99,7 +109,7 @@ def test_arming_times_out():
 def test_swipe_after_arm_window_does_not_count():
     seq = frames([
         (0.6, (0.5, 0.5), None, "open"),     # 武裝
-        (2.3, None, None, "open"),           # 手放下、等到過期
+        (WINDOW + 0.3, None, None, "open"),  # 手放下、等到過期
         (0.2, (0.5, 0.7), (0.5, 0.2), "fist"),  # 握拳往上（不是張開的手，不會重新武裝）
     ])
     _, ev = run(seq)
@@ -298,5 +308,5 @@ def test_snapshot_reports_progress_and_remaining():
         det.update(t, h)
     snap = det.snapshot(t)
     assert snap["state"] == "armed"
-    assert 0 < snap["remaining"] <= 2.0
+    assert 0 < snap["remaining"] <= WINDOW
     assert snap["hand"] is True

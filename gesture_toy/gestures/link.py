@@ -7,6 +7,7 @@
 一個動作只會有一個手勢事件（``tests/test_gesture_link.py::test_one_swipe_fires_once``）。
 
 舊設定的數字照樣有效：``[gestures]`` 的 ``arm_hold``、``swipe_distance``…（``DetectorConfig``）是武裝與四個滑動的預設，
+``sensitivity``（easy｜normal｜strict）決定這些數字的起點（``detector.PRESETS``），往上滑的距離打 ``up_scale`` 折；
 ``both_hold`` 是雙手張開停住（``two.both_open``）的時間；``[gestures.params]`` 裡逐個手勢寫的值再蓋過它們。
 """
 
@@ -24,7 +25,15 @@ from .library.motions import SWIPES
 SWIPE_FROM_DETECTOR = {
     "distance": "swipe_distance", "min_distance": "min_swipe_distance", "time": "swipe_time",
     "axis_ratio": "axis_ratio", "blur_ratio": "blur_ratio", "cooldown": "cooldown",
+    "stroke_distance": "stroke_distance", "stroke_time": "stroke_time", "stroke_speed": "stroke_speed",
+    "exit_ratio": "exit_ratio",
 }
+
+
+def swipe_overrides(det: DetectorConfig, gid: str) -> dict[str, float]:
+    """一個滑動方向的參數（手勢庫的名字）：``[gestures]`` 的數字，往上的距離打 ``up_scale`` 折。"""
+    sp = det.swipe_params(gid.rsplit("_", 1)[-1])
+    return {k: float(getattr(sp, k)) if k != "cooldown" else float(det.cooldown) for k in SWIPE_FROM_DETECTOR}
 
 
 def to_frame(t: float, assigned: Mapping[str, HandFrame], aspect: float = 4 / 3) -> Frame:
@@ -47,7 +56,7 @@ def overrides(det: DetectorConfig, params: Mapping[str, Mapping[str, float]]) ->
     """手勢庫的逐個手勢參數：舊的 [gestures] 數字（滑動、雙手張開）＋ [gestures.params]（優先）。"""
     out: dict[str, dict[str, float]] = {}
     for gid in SWIPES:
-        out[gid] = {k: float(getattr(det, attr)) for k, attr in SWIPE_FROM_DETECTOR.items()}
+        out[gid] = swipe_overrides(det, gid)
     out["two.both_open"] = {"hold": float(det.both_hold)}
     for gid, table in params.items():
         out.setdefault(registry.canonical(gid), {}).update({k: float(v) for k, v in table.items()})
