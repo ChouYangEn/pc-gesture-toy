@@ -257,12 +257,19 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/dry-run|git/i.test(await page.textContent('#drawer-output')), 'drawer shows the (dry-run) output');
       await page.keyboard.press('Escape');
       ok(!(await page.$('#drawer.open')), 'Esc closes the drawer');
-      // 一下收起子選單、再一下收起那一疊（不靠固定的等待：機器忙的時候動畫會慢）
+      // 一下收起子選單、再一下收起那一疊；每一下都等畫面真的變了再按下一下（不靠固定的等待：機器忙的時候動畫會慢），
+      // 失敗時說得出是哪一下沒反應、那時候畫面是什麼樣子
+      const state = () => page.evaluate(() => JSON.stringify({ drawer: !!document.querySelector('#drawer.open'),
+        stack: document.querySelector('#orbs-root').classList.contains('has-stack'),
+        sub: !!document.querySelector('.o-row[data-id="repo-status"]'), focus: (document.activeElement || {}).id || '' }));
       await page.keyboard.press('Escape');
+      const folded = await page.waitForFunction(() => !document.querySelector('.o-row[data-id="repo-status"]'),
+        null, { timeout: 5000 }).then(() => true, () => false);
+      ok(folded, 'Esc folds the submenu (' + await state() + ')');
       await page.keyboard.press('Escape');
       const closed = await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'),
         null, { timeout: 5000 }).then(() => true, () => false);
-      ok(closed, 'Esc closes the stack');
+      ok(closed, 'Esc closes the stack (' + await state() + ')');
     });
 
     await step('orbs: mouse opens a menu, a row runs, the veil closes it', async () => {
