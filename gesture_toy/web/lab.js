@@ -3,7 +3,8 @@
 //
 // 寫入一律是 settings.js 的 save（set_section → server 用讀檔同一個驗證器，不合格整批不寫）；
 // 空中滑鼠的開始／停止是 POST /api/lab/air-mouse {"on": bool}，而且要先在這裡打開。
-// 預覽只畫 21 個點（跟練習場一樣），沒有影像：鏡頭畫面中間那一塊（扣掉邊）對到整個主螢幕。
+// 預覽只畫 21 個點（跟練習場一樣），沒有影像：鏡頭畫面中間那一塊（扣掉邊）＝整個主螢幕那麼大。
+// 手離開鏡頭＝暫停（不會關掉）；「接著移」（relative，預設）手回來從游標現在的位置走，「指哪到哪」（absolute）跳到指的地方。
 'use strict';
 (function () {
   // 手的骨架（跟 MediaPipe 的 HAND_CONNECTIONS 一樣）
@@ -76,7 +77,7 @@
       const errs = errBox();
       const put = (values, msg) => save([{ op: 'set_section', section: 'air_mouse', values }], msg, errs).then(() => h.render());
       const warn = note('測試中。開著的時候你的食指就是滑鼠，它可以點到任何東西。停下來：Esc、' + hotkeyText(air)
-        + '、雙手張開停住、按「停止」，或手離開鏡頭 ' + num(air.lost_stop, 3) + ' 秒。', 'warn');
+        + '、雙手張開停住、按「停止」。手離開鏡頭只是暫停：按著的鍵馬上放開，手回來就接著用。', 'warn');
       warn.classList.add('lab-warn');
       body.append(warn);
       body.append(toggle('打開空中滑鼠（實驗室）', enabled, (on) => put({ enabled: on },
@@ -90,7 +91,14 @@
       live.append(state, go);
       body.append(live);
 
-      body.append(section('對到螢幕的範圍', el('span', 'set-count', '綠框＝整個主螢幕')));
+      const absolute = air.mapping === 'absolute';
+      body.append(section('怎麼對到螢幕'));
+      body.append(segmented([['relative', '接著移（像滑鼠）'], ['absolute', '指哪到哪']], absolute ? 'absolute' : 'relative',
+        (k) => put({ mapping: k, lost_stop: null }, k === 'absolute' ? '指哪到哪：手指在哪、游標就在哪' : '接著移：手回來從游標現在的位置走'), '怎麼對到螢幕'));
+      body.append(el('small', 'set-help', absolute
+        ? '手指在哪、游標就在哪。手離開再回來，游標會跳到你指的地方。'
+        : '像滑鼠：看手移動了多少。手放下再回來，從游標現在的位置接著走（不會跳）。手到綠框的邊、游標還沒到螢幕邊，會提示「到邊了」：放下手、回到中間再來，像把滑鼠拿起來放回滑鼠墊中間。'));
+      body.append(section('移動的範圍', el('span', 'set-count', absolute ? '綠框＝整個主螢幕' : '綠框＝整個主螢幕那麼大')));
       const cv = el('canvas', 'lab-preview');
       cv.id = 'lab-preview';
       cv.setAttribute('role', 'img');
@@ -107,16 +115,16 @@
       const r2 = el('div', 'set-row set-row-2');
       r2.append(field('穩定（min_cutoff）', mc, '越小越穩、但越黏'), field('跟手（beta）', beta, '越大，快的時候越跟手'));
       body.append(r2);
-      const lost = numInput(num(air.lost_stop, 3), 0.5, 0.5, 30);
-      body.append(field('手不見幾秒自動停', lost));
+      const idle = numInput(num(air.idle_off, 0), 1, 0, 240);
+      body.append(field('很久沒看到手就關掉（分鐘）', idle, '0＝不關：手不見只是暫停，回來就接著用'));
       body.append(btn('儲存範圍與平滑', 'btn-small btn-primary lab-save', () => put({
         margin_x: Number(mx.value), margin_y: Number(my.value), min_cutoff: Number(mc.value), beta: Number(beta.value),
-        lost_stop: Number(lost.value),
+        idle_off: Number(idle.value), lost_stop: null, // lost_stop：舊的欄位（手不見幾秒自動停），存檔時順手拿掉
       }, '已儲存'), 'check'));
       body.append(section('加速'));
       body.append(segmented([['off', '不加速'], ['low', '一點'], ['high', '很多']], air.acceleration || 'off',
         (k) => put({ acceleration: k }, '已儲存'), '加速'));
-      body.append(el('small', 'set-help', '不加速＝手指在哪、游標就在哪。加速＝像滑鼠：慢慢動很準、動得快走得遠。'));
+      body.append(el('small', 'set-help', '像滑鼠的指標加速：慢慢動很準、動得快走得遠。只在「接著移」有用（「指哪到哪」不加速）。'));
       body.append(section('點擊'));
       body.append(el('small', 'set-help', '捏一下（大拇指碰食指）＝左鍵、捏住＝按住拖曳。手剛伸進來、手在畫面邊上時不會點；兩次點擊至少隔 0.35 秒。'));
       body.append(toggle('大拇指碰中指＝右鍵', air.right_click !== false, (on) => put({ right_click: on }, '已儲存')));
@@ -125,7 +133,7 @@
       body.append(segmented([['any', '哪隻都可以'], ['left', '左手'], ['right', '右手']], air.hand || 'any',
         (k) => put({ hand: k }, '已儲存'), '哪隻手'));
       body.append(errs);
-      lab = { go, state, mx, my, enabled, shown: null }; // 預覽每一格都讀輸入框：改了還沒存也馬上看得到
+      lab = { go, state, mx, my, enabled, absolute, shown: null }; // 預覽每一格都讀輸入框：改了還沒存也馬上看得到
       paintState();
     }
 
@@ -141,13 +149,15 @@
     function paintState() {
       if (!lab) return;
       const a = S.air || {};
-      const key = [!!a.active, lab.enabled, !!a.dry_run].join();
+      const paused = !!(a.active && a.paused);
+      const key = [!!a.active, paused, lab.enabled, !!a.dry_run].join();
       if (key === lab.shown) return;
       lab.shown = key;
       lab.state.textContent = '';
-      lab.state.append(el('b', '', a.active ? '開著：你的食指在控制游標' : lab.enabled ? '關著' : '還沒打開（上面的開關）'),
+      lab.state.append(el('b', '', paused ? '暫停中：手回到鏡頭前就繼續' : a.active ? '開著：你的食指在控制游標' : lab.enabled ? '關著' : '還沒打開（上面的開關）'),
         el('small', '', a.dry_run ? '這台不是 Windows：只記錄、不會真的動游標' : '只用主螢幕'));
-      lab.state.classList.toggle('is-on', !!a.active);
+      lab.state.classList.toggle('is-on', !!a.active && !paused);
+      lab.state.classList.toggle('is-paused', paused);
       lab.go.textContent = '';
       lab.go.insertAdjacentHTML('afterbegin', core.ICON(a.active ? 'stop' : 'cursor'));
       lab.go.append(a.active ? '停止' : '開始');
@@ -200,11 +210,11 @@
       ctx.font = '600 11px ' + getComputedStyle(document.body).fontFamily;
       ctx.textAlign = 'left';
       ctx.fillText('主螢幕', sx, sy - 6);
-      if (uv) {
+      if (uv && lab.absolute) { // 接著移：游標在哪看的是位移，不是指尖在框裡的位置，就不畫了
         const cx = sx + uv[0] * sw, cy = sy + uv[1] * sh;
         ctx.fillStyle = (S.air && S.air.active) ? '#fbbf24' : '#fff';
         ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + 9, cy + 4); ctx.lineTo(cx + 4, cy + 5); ctx.lineTo(cx + 2, cy + 10); ctx.closePath(); ctx.fill();
-      } else {
+      } else if (!uv) {
         ctx.fillStyle = 'rgba(141,146,184,.9)';
         ctx.fillText(core.camOn() ? '把手舉到鏡頭前' : '鏡頭關著', ox + 10, oy + 18);
       }

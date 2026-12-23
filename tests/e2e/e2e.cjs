@@ -801,6 +801,27 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.click('#set-close');
     });
 
+    await step('air-mouse banner: paused, moving, hints, stop (injected events)', async () => {
+      const text = () => page.textContent('#air-banner');
+      await inject(page, { type: 'air_mouse', op: 'start', active: true, source: 'e2e',
+        state: { active: true, paused: true, status: 'paused', hint: '', hotkey: 'ctrl + alt + m', dry_run: true } });
+      await page.waitForSelector('#air-banner.is-paused');
+      ok(/暫停中：手回到鏡頭前就繼續/.test(await text()), 'paused banner says how to continue');
+      await inject(page, { type: 'air_mouse', op: 'resume', active: true, paused: false, hint: '' });
+      ok(!(await page.$('#air-banner.is-paused')) && /空中滑鼠開啟中/.test(await text()), 'moving banner');
+      await inject(page, { type: 'air_mouse', op: 'hint', hint: 'region', active: true, paused: false });
+      ok(/到邊了：放下手再回來可以接著移/.test(await text()), 'region-edge hint');
+      await inject(page, { type: 'air_mouse', op: 'hint', hint: 'frame', active: true, paused: false });
+      ok(/快出畫面了/.test(await text()), 'frame-edge hint');
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'lost', active: true, paused: true, hint: '' });
+      ok(await page.isVisible('#air-banner.is-paused') && /Esc/.test(await text()), 'losing the hand pauses (still on, stop keys listed)');
+      await inject(page, { type: 'air_mouse', op: 'stop', active: false, reason: 'idle',
+        state: { active: false, paused: false, status: 'off', hint: '' } });
+      await page.waitForSelector('#air-banner', { state: 'hidden' });
+      ok(/很久沒看到手/.test(await toastText(page)), 'idle stop says why');
+      await clearToasts(page);
+    });
+
     await step('camera install dialog (simulated: no camera packages)', async () => {
       const p2 = await open(browser, null, SIDEBAR);
       let phase = 'ask';

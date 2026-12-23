@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import codecs
 import difflib
+import logging
 import os
 import re
 import tomllib
@@ -22,10 +23,12 @@ from . import paths
 from .gestures import registry
 from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
 from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
-from .lab.air_mouse import AirMouseConfig
+from .lab.air_mouse import MAPPINGS, AirMouseConfig
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
+
+log = logging.getLogger(__name__)
 
 REPO_ROOT = paths.REPO_ROOT
 CONFIG_DIR = paths.bundle_root() / "config"  # 範例設定（種子）在這裡；你的設定在 paths.config_dir()
@@ -261,6 +264,7 @@ class Config:
             "navigation": {"enabled": self.navigation.enabled, "hand": self.navigation.hand,
                            "pointer": self.navigation.pointer, "acceleration": self.navigation.acceleration},
             "air_mouse": {"enabled": self.air_mouse.enabled, "hand": self.air_mouse.hand,
+                          "mapping": self.air_mouse.mapping, "idle_off": self.air_mouse.idle_off,
                           "margin_x": self.air_mouse.margin_x, "margin_y": self.air_mouse.margin_y,
                           "right_click": self.air_mouse.right_click, "scroll": self.air_mouse.scroll,
                           "hotkey": [keymod.display(k) for k in self.air_mouse.hotkey]},
@@ -418,8 +422,20 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
 
 # [navigation]／[air_mouse] 給人調的欄位（其他是程式裡的固定數字：tap、取消、點擊頻率…調錯了會變危險）
 NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "summon_hold")
-AIR_FIELDS = ("enabled", "hand", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration", "right_click",
-              "scroll", "lost_stop", "hotkey")
+AIR_FIELDS = ("enabled", "hand", "mapping", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration",
+              "right_click", "scroll", "idle_off", "hotkey")
+# 舊的欄位：還收（不報錯），但不用了。[air_mouse] lost_stop（手不見幾秒自動停）→ 現在手不見＝暫停。
+# 不換成 idle_off：以前的範例設定一律寫了 lost_stop = 3.0（第一次啟動就複製進你的設定），分不出是你寫的還是範例的；
+# 照搬就是「手放下 3 秒就關掉」——正是要改掉的行為。要很久沒手就關，寫 idle_off（分鐘）。設定畫面存檔時順手拿掉它。
+AIR_OBSOLETE = ("lost_stop",)
+_noted: set[str] = set()
+
+
+def _note_once(key: str, msg: str) -> None:
+    """讀檔、每次存檔都會驗證一次：同一句話一個行程只記一次。"""
+    if key not in _noted:
+        _noted.add(key)
+        log.info("%s", msg)
 
 
 def _navigation(tbl: dict, p: _P) -> NavConfig:
@@ -443,7 +459,10 @@ def _navigation(tbl: dict, p: _P) -> NavConfig:
 
 def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     w = "[air_mouse]"
-    _unknown(tbl, AIR_FIELDS, w, p)
+    _unknown(tbl, AIR_FIELDS + AIR_OBSOLETE, w, p)
+    if "lost_stop" in tbl:
+        _note_once("air_mouse.lost_stop", "[air_mouse] lost_stop 已經不用了（忽略）：手不見＝暫停、手回來接著用；"
+                   "要很久沒看到手就關掉，改寫 idle_off（分鐘，0＝不關）")
     d = AirMouseConfig()
     hotkey = _str_list(tbl, "hotkey", w, p, d.hotkey)
     if hotkey:
@@ -451,6 +470,7 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     return AirMouseConfig(
         enabled=_get(tbl, "enabled", bool, d.enabled, w, p),
         hand=_get(tbl, "hand", str, d.hand, w, p, choices=HAND_CHOICES),
+        mapping=_get(tbl, "mapping", str, d.mapping, w, p, choices=MAPPINGS),
         margin_x=_get(tbl, "margin_x", float, d.margin_x, w, p, lo=0.0, hi=0.4),
         margin_y=_get(tbl, "margin_y", float, d.margin_y, w, p, lo=0.0, hi=0.4),
         min_cutoff=_get(tbl, "min_cutoff", float, d.min_cutoff, w, p, lo=0.05, hi=10.0),
@@ -458,7 +478,7 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
         acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
         right_click=_get(tbl, "right_click", bool, d.right_click, w, p),
         scroll=_get(tbl, "scroll", bool, d.scroll, w, p),
-        lost_stop=_get(tbl, "lost_stop", float, d.lost_stop, w, p, lo=0.5, hi=30.0),
+        idle_off=_get(tbl, "idle_off", float, d.idle_off, w, p, lo=0.0, hi=240.0),
         hotkey=hotkey,
     )
 

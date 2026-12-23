@@ -1,4 +1,4 @@
-"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動。
+"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動、讀游標在哪。
 
 座標一律是**主螢幕**上的 0～1（左上 (0, 0)、右下 (1, 1)）；換成像素是這一層的事。
 
@@ -66,6 +66,11 @@ class Mouse(ABC):
         self.button(which, True)
         self.button(which, False)
 
+    def position(self) -> tuple[float, float] | None:
+        """游標現在在主螢幕的哪裡（0～1；在別的螢幕上會超出 0～1）。不知道回 None。
+        空中滑鼠暫停後「接著移」用它：暫停時用真的滑鼠移過，也從游標現在的位置接著走。"""
+        return None
+
 
 def _check_button(which: str) -> None:
     if which not in BUTTONS:
@@ -105,6 +110,9 @@ class DryRunMouse(Mouse):
 
     def scroll(self, notches: int) -> None:
         self._log("scroll", int(notches))
+
+    def position(self) -> tuple[float, float] | None:
+        return self.pos
 
 
 class MacMouse(Mouse):
@@ -198,6 +206,13 @@ class WindowsMouse(Mouse):
     def move(self, u: float, v: float) -> None:
         primary, virtual = self._metrics()
         self._send([move_event(u, v, primary, virtual)])
+
+    def position(self) -> tuple[float, float] | None:
+        pos = self.platform.cursor_pos()  # 實體像素；鎖定畫面、UAC 的安全桌面時拿不到
+        if pos is None:
+            return None
+        (w, h), _virtual = self._metrics()
+        return pos[0] / max(1, w - 1), pos[1] / max(1, h - 1)  # primary_pixel 反過來
 
     def button(self, which: str, down: bool) -> None:
         self._send([button_event(which, down)])
