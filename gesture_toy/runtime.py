@@ -453,9 +453,10 @@ class Runtime:
                     self._air_event(ev)
         if t < self._air_both_until:
             fired = [e for e in fired if e.name != "two.both_open"]
-        # 2) 工具列：鎖著、開著別的畫面（設定、練習場、手勢盒）、錄手勢、空中滑鼠開著時都不導覽
+        # 2) 工具列：鎖著、開著別的畫面（設定、練習場、手勢盒）、錄手勢、空中滑鼠開著時都不導覽；
+        #    --fake-camera 的合成手也不導覽（示範裡的捏會把焦點亂點、甚至把鏡頭關掉）
         nav_on = (self.config.navigation.enabled and not self.locked and not recording and self.panel == "none"
-                  and not self.air.active)
+                  and not self.air.active and not self.fake_camera)
         nav = self.navigator.update(t, samples, self._ui_visible()) if nav_on else self.navigator.abort(t, "off")
         for ev in nav:
             if ev.op == "summon":

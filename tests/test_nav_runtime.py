@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from gesture_toy import config as configmod
@@ -347,3 +349,34 @@ def test_settings_screen_can_write_the_new_sections(tmp_path):
     with pytest.raises(SettingsError) as exc:  # 同一個驗證器：不合格的整批不寫
         store.apply([{"op": "set_section", "section": "air_mouse", "values": {"margin_x": 0.9}}], store.rev())
     assert any("margin_x" in p for p in exc.value.problems)
+
+
+def test_fake_camera_demo_never_drives_the_toolbar(tmp_path, platform):
+    """--fake-camera 的示範裡有捏：不能拿它來點工具列（會把焦點亂點、甚至把鏡頭關掉）。"""
+    cfg = configmod.parse(MINI)
+    r = Runtime(cfg, platform, token=TOKEN, port=PORT, home=tmp_path, fake_camera=True)
+    try:
+        got = capture(r)
+        feed(r, pinch_down())
+        assert not nav(got)
+    finally:
+        r.shutdown()
+
+
+# ---------------------------------------------------------------- 網頁：跟鍵盤同一套、只呼叫存在的端點
+
+def test_the_page_maps_nav_events_onto_the_keyboard_model(client):
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parent.parent / "gesture_toy" / "web"
+    orbs = (web / "orbs.js").read_text(encoding="utf-8")
+    # 往左＝←（往裡面一頁）、往右＝→（退回）、放開＝Enter、上下＝↑↓：跟鍵盤是同一條路
+    assert "key(arg === 'in' ? 'ArrowLeft' : 'ArrowRight')" in orbs
+    assert "key(arg > 0 ? 'ArrowDown' : 'ArrowUp')" in orbs and "key('Enter')" in orbs
+    assert "navGuard === 'camera'" in orbs  # 用手關不了鏡頭
+    text = "".join(p.read_text(encoding="utf-8") for p in web.glob("*.js"))
+    called = set(re.findall(r"'(/api/lab/[\w-]+)'", text))
+    routes = {r.path for r in client.app.app.routes}
+    assert called == {"/api/lab/air-mouse"} and called <= routes
+    nav_js = (web / "nav.js").read_text(encoding="utf-8")
+    assert "fetch(" not in nav_js and "/api/actions" not in nav_js  # 畫面不自己執行動作：一律走 layout 的鍵盤那一套

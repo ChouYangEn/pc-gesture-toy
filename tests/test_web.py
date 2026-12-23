@@ -22,9 +22,11 @@ HTML = (WEB / "index.html").read_text(encoding="utf-8")
 def test_index_has_both_layouts_and_loads_layouts_before_the_core():
     assert 'id="orbs-root"' in HTML and 'id="grid-root"' in HTML
     scripts = re.findall(r'<script src="/static/([\w.]+)"', HTML)
-    assert scripts == ["icons.js", "grid.js", "orbs.js", "settings.js", "practice.js", "app.js"]  # defer 照順序：layout 先登記
+    assert scripts == ["icons.js", "grid.js", "orbs.js", "settings.js", "practice.js", "nav.js", "lab.js",
+                       "app.js"]  # defer 照順序：layout 先登記
     assert all(re.search(r"<script [^>]*\bdefer\b", tag) for tag in re.findall(r"<script [^>]*>", HTML))
-    assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css"]
+    assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css",
+                                                                "nav.css"]
 
 
 def test_every_static_file_is_served(client):

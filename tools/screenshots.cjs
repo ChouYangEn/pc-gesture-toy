@@ -284,7 +284,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
   await page.waitForTimeout(1200);
-  await page.click('#o-status');
+  if (!await page.$('#o-cam')) await page.click('#o-status');  // 啟動時狀態那一疊本來就開著（[app] start_view）
   // 「已武裝」只有 0.6～1.4 秒，而這麼多模糊的玻璃，截一張就要半秒以上：
   // 先截，截完再確認還是「已武裝」（中間不可能跳走又跳回來），不是的話等下一輪
   const armed = '#o-cam[data-state="armed"].has-hand';
@@ -420,6 +420,90 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   }, null, { timeout: 60000, polling: 30 });
   await shot(page, 'practice-pose.jpg');
   await page.context().close();
+  app.child.kill();
+  }
+
+  // 9) 用手操作工具列（捏住上下選、左右換頁）與實驗室的空中滑鼠。真的手勢要真的鏡頭：這裡把 server 會送的
+  //    nav／air_mouse 事件直接從 /api/events 送給頁面（跟 5) 一樣攔截），手是合成的 21 個點（--fake-camera 同一個產生器）
+  if (anyOf('sidebar-nav.jpg', 'settings-lab.jpg', 'settings-nav.jpg')) {
+  app = await startApp(8851, ['--camera', 'off']);
+  const pinchHand = (x, y, pose) => JSON.parse(require('child_process').execFileSync(PY, ['-c',
+    'import json, sys; from gesture_toy.gestures.synthetic import hand; '
+    + 'print(json.dumps([[round(a, 4), round(b, 4)] for a, b in hand(float(sys.argv[1]), float(sys.argv[2]), 0.16, '
+    + 'pose=sys.argv[3], handedness="right").points]))', String(x), String(y), pose], { cwd: ROOT, encoding: 'utf8' }));
+  const watching = (st, extra) => Object.assign(st, { camera: { state: 'watching', message: '' }, camera_supported: true }, extra || {});
+  const scripted = async (page, extra, events) => {
+    await page.route('**/api/state', async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: watching(await r.json(), extra) });
+    });
+    let served = false;
+    await page.route('**/api/events*', async (route) => {
+      if (served) return route.abort();  // 只送一次：不要重播
+      served = true;
+      const token = new URL(route.request().url()).searchParams.get('token');
+      const r = await route.fetch({ url: route.request().url().replace(/\/api\/events.*/, '/api/state'), headers: { 'X-GestureToy-Token': token } });
+      const evs = [{ type: 'hello', state: watching(await r.json(), extra) }, ...events];
+      await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' },
+        body: 'retry: 600000\n\n' + evs.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join('') });
+    });
+  };
+  const hands = (pts, pinch) => ({ type: 'landmarks', points: pts, aspect: 1.3333,
+    hands: [{ hand: 'right', points: pts, pointer: pts[8], pinch, open: false }] });
+
+  if (wanted('sidebar-nav.jpg')) {
+    page = await open(browser, null, SIDEBAR);
+    // 狀態那一疊開著（啟動的樣子）→ 捏住往下三格（到「工具」）→ 往左（進到它的選項）→ 再往下一格
+    await scripted(page, {}, [hands(pinchHand(0.58, 0.55, 'pinch'), true),
+      { type: 'detector', state: 'idle', hand: true, lib: { hands: [{ hand: 'right', present: true, pose: 'pose.ok' }] } },
+      { type: 'nav', op: 'start', hand: 'right', visible: true }, { type: 'nav', op: 'move', hand: 'right', delta: 1 },
+      { type: 'nav', op: 'move', hand: 'right', delta: 1 }, { type: 'nav', op: 'move', hand: 'right', delta: 1 },
+      { type: 'nav', op: 'page', hand: 'right', dir: 'in' }, { type: 'nav', op: 'move', hand: 'right', delta: 1 }]);
+    await page.goto(app.url);
+    await page.waitForSelector('#nav-hint:not([hidden])', { timeout: 10000 });
+    await page.waitForTimeout(1300);
+    await page.evaluate(() => {
+      document.querySelectorAll('.toast').forEach((t) => t.remove());  // 第一次啟動的提示
+      document.querySelectorAll('[data-conn]').forEach((e) => { e.dataset.ok = 'true'; });  // 事件只送一次：不是斷線
+    });
+    await shot(page, 'sidebar-nav.jpg');
+    await page.context().close();
+  }
+
+  if (anyOf('settings-lab.jpg', 'settings-nav.jpg')) {
+    page = await open(browser, app.url, SIDEBAR);  // 先打開實驗室（跟設定畫面同一條路寫設定檔）
+    await page.waitForSelector('.o-slot');
+    await page.evaluate(() => {
+      const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
+      return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
+        method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_section', section: 'air_mouse',
+          values: { enabled: true, margin_x: 0.18 } }] }) }));
+    });
+    await page.context().close();
+    page = await open(browser, null, SIDEBAR);
+    await scripted(page, { air_mouse: { active: true, enabled: true, hotkey: 'ctrl + alt + m', dry_run: false } },
+      [hands(pinchHand(0.62, 0.42, 'open'), false)]);
+    await page.goto(app.url);
+    await page.waitForSelector('.o-slot');
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.keyboard.press(',');
+    await page.waitForSelector('.set-link');
+    await page.click('.set-link >> text=實驗室');
+    await page.waitForSelector('#lab-preview');
+    await page.waitForTimeout(900);
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await shot(page, 'settings-lab.jpg');
+    if (wanted('settings-nav.jpg')) {
+      await page.click('#set-back');
+      await page.waitForTimeout(300);
+      await page.click('.set-link >> text=用手操作工具列');
+      await page.waitForSelector('.lab-map');
+      await page.waitForTimeout(700);
+      await page.evaluate(() => { document.body.classList.remove('is-airmouse'); document.querySelector('#air-banner').hidden = true; });
+      await shot(page, 'settings-nav.jpg');
+    }
+    await page.context().close();
+  }
   app.child.kill();
   }
 

@@ -15,6 +15,8 @@
 //   layout.gesture(ev, meta)         手勢觸發了
 //   layout.actionStart(id) / actionDone(id, ok)
 //   layout.drawer(open)              輸出抽屜開關了
+//   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
+//   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
 //
 // 動畫：CSS transform ＋ 這裡算出來的彈簧曲線（CSS linear()，沒有函式庫）；prefers-reduced-motion 一律不播。
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -537,6 +539,7 @@
       const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
         : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
       const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
+      camRow.dataset.navGuard = 'camera'; // 用手捏「進入」關不了鏡頭（關了就沒有手勢能把它開回來）
       camRow.setAttribute('role', 'switch');
       camRow.setAttribute('aria-checked', st.on ? 'true' : 'false');
       if (!st.supported && !inst.available) camRow.classList.add('is-disabled');
@@ -762,6 +765,7 @@
 
       show(opts) {
         if (opts.menu && S.config.actions[opts.menu]) openMenuById(opts.menu);
+        else if (opts.status && !open) openStatus('boot'); // 啟動時：鏡頭狀態、手勢清單、「鏡頭開啟中」一眼看得到
         if (opts.animate) rise(); else { cancelAnims(); rootEl().classList.remove('is-sunk'); }
         setTimeout(() => {
           if (zone === 'stack' && rows[sel]) rows[sel].el.focus({ preventScroll: true });
@@ -915,6 +919,46 @@
       drawer(isOpen) {
         $('#o-out').hidden = !S.lastOutput;
         $('#o-out').classList.toggle('is-active', isOpen);
+      },
+
+      // ---------------------------------------------------------------- 用手操作（nav.js，server 的 nav 事件）
+      // 跟鍵盤是同一套，所以行為一定一樣：move ±n＝↑↓ 按 n 下、page in＝←（打開選項、展開子選單）、
+      // page out＝→（退回一層）、activate＝Enter、point y＝（食指模式）直接移到清單的那個位置（0～1）。
+      nav(op, arg) {
+        const key = (k) => this.onKey({ key: k, preventDefault() {} });
+        if (op === 'move') {
+          for (let i = 0; i < Math.abs(arg); i++) key(arg > 0 ? 'ArrowDown' : 'ArrowUp');
+        } else if (op === 'page') {
+          key(arg === 'in' ? 'ArrowLeft' : 'ArrowRight');
+        } else if (op === 'activate') {
+          const r = zone === 'stack' && open ? rows[sel] : null;
+          if (r && r.el.dataset.navGuard === 'camera' && core.camOn()) {
+            core.toast('info', '用手關不了鏡頭（關了就沒辦法用手開回來）：按 C 或用滑鼠點');
+            return this.navInfo();
+          }
+          key('Enter');
+        } else if (op === 'point') {
+          const info = this.navInfo();
+          const target = Math.min(info.count - 1, Math.max(0, Math.floor(arg * info.count)));
+          if (target !== info.index) this.nav('move', target - info.index);
+        }
+        return this.navInfo();
+      },
+      // 現在焦點在哪一排、第幾個、叫什麼（給提示那一行）；狀態球算 rail 的第 0 個
+      navInfo() {
+        if (zone === 'stack' && open && rows.length) {
+          const r = rows[sel];
+          const b = r && r.el.querySelector('b');
+          return { zone: 'stack', index: sel, count: rows.length, label: b ? b.textContent : '',
+            kind: r && r.a ? r.a.type : 'status' };
+        }
+        const o = orbs[focusOrb];
+        return { zone: 'rail', index: focusOrb + 1, count: orbs.length + 1,
+          label: focusOrb === -1 ? '鏡頭與手勢' : o ? o.a.label : '', kind: focusOrb === -1 ? 'status' : o ? o.a.type : '' };
+      },
+      navTarget() {
+        if (zone === 'stack' && open && rows[sel]) return rows[sel].el;
+        return focusOrb === -1 ? $('#o-status-orb') : orbs[focusOrb] && orbs[focusOrb].btn;
       },
     };
   };
