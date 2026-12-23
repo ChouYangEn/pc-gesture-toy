@@ -127,9 +127,9 @@ class HotkeysConfig:
 
 def effective(cfg: Any) -> dict[str, tuple[str, ...]]:
     """生效的全域快捷鍵（含沒設的空格）。舊的兩格以 ``cfg.app``／``cfg.air_mouse``（讀檔時已經換成生效的那一組）為準。"""
-    out = {**cfg.hotkeys.keys, **cfg.hotkeys.table}
-    out["ui.toggle"] = tuple(cfg.app.summon_hotkey)
-    out["lab.air_mouse"] = tuple(cfg.air_mouse.hotkey)
+    out = {"ui.toggle": tuple(cfg.app.summon_hotkey), "lab.air_mouse": tuple(cfg.air_mouse.hotkey)}  # 舊的兩格在最前面
+    for t, ks in {**cfg.hotkeys.keys, **cfg.hotkeys.table}.items():
+        out.setdefault(t, tuple(ks))
     return out
 
 
@@ -711,9 +711,10 @@ MOUSE_SHEET: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _row(how: str, what: str, keys: Iterable[str] = (), note: str = "") -> dict:
+def _row(how: str, what: str, keys: Iterable[Iterable[str]] = (), note: str = "") -> dict:
+    """小抄的一列。``keys``：幾組鍵（一組＝同時按，例如 ``[["Ctrl","Alt","Space"]]``；好幾組＝任一個，例如 ``[["↑"],["↓"]]``）。"""
     d: dict[str, Any] = {"how": how, "what": what}
-    keys = list(keys)
+    keys = [list(k) for k in keys]
     if keys:
         d["keys"] = keys
     if note:
@@ -748,8 +749,8 @@ def cheatsheet(cfg: Any, catalog: dict, camera_on: bool, errors: dict | None = N
         sections.append({"id": "favorites", "title": "你的最愛（直接比就做）", "rows": fav})
 
     sections.append({"id": "keys", "title": "鍵盤（啟動器裡）", "rows": [
-        _row("", "選", ["↑", "↓"]), _row("", "打開／執行", ["←", "Enter"]), _row("", "退回／收起", ["Esc", "→"]),
-        _row("", "直接執行第幾個", ["1–9"]), _row("", "設定", [","]), _row("", "鏡頭", ["C"]), _row("", "這一頁", ["?"]),
+        _row("", "選", [["↑"], ["↓"]]), _row("", "打開／執行", [["←"], ["Enter"]]), _row("", "退回／收起", [["Esc"], ["→"]]),
+        _row("", "直接執行第幾個", [["1–9"]]), _row("", "設定", [[","]]), _row("", "鏡頭", [["C"]]), _row("", "這一頁", [["?"]]),
         _row("打字（中文先按 /）", "搜尋全部的工具與設定")]})
 
     anytime = []
@@ -758,7 +759,7 @@ def cheatsheet(cfg: Any, catalog: dict, camera_on: bool, errors: dict | None = N
             continue
         if target not in LEGACY and target not in cfg.actions:
             continue
-        anytime.append(_row("", target_label(cfg, target), [keymod.display(k) for k in _ordered(ks)],
+        anytime.append(_row("", target_label(cfg, target), [[keymod.display(k) for k in _ordered(ks)]],
                             note=errors.get(target, "")))
     if edge and cfg.app.edge_reveal:
         anytime.append(_row("🖱 滑鼠推到螢幕最右邊", "叫出"))

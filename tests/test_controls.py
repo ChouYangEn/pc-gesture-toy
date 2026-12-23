@@ -381,7 +381,8 @@ def test_the_cheat_sheet_lists_only_what_is_on():
     cat = {e["id"]: e for e in registry.describe(catalog())}
 
     def text(sheet) -> str:
-        return " ".join(f"{s['title']} " + " ".join(r["how"] + r["what"] + "".join(r.get("keys", [])) for r in s["rows"])
+        return " ".join(f"{s['title']} " + " ".join(r["how"] + r["what"] + "".join("".join(k) for k in r.get("keys", []))
+                                                     for r in s["rows"])
                         for s in sheet["sections"])
 
     on = controls.cheatsheet(load('[hotkeys]\n"ui.lock" = ["ctrl", "alt", "p"]\n[air_mouse]\nenabled = true'), cat, True)
