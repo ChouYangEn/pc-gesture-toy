@@ -58,7 +58,7 @@ NAV_END_TAKES = ("move", "page", "done", "summoned", "held", "drag")
 SKIP_WHY = {
     "practice": "練習場開著：只練習、不執行",
     "settings": "設定開著：手勢只顯示、不執行",
-    "lock": "手勢鎖著：只有解鎖的手勢會執行",
+    "lock": "暫停手勢中：只有「繼續」的那個手勢會執行",
     "nav": "這隻手正在操作工具列",
     "cooldown": "剛觸發過，還在冷卻",
     # S-A：執行完讓開之後，選球的最後一下、收手不會又把啟動器叫出來（handoff.SUMMON_QUIET）
@@ -948,7 +948,7 @@ class Runtime:
         if not self.config.air_mouse.enabled:
             raise GestureError("空中滑鼠是實驗室功能：先到「設定 → 實驗室」打開它", 409)
         if self.locked:
-            raise GestureError("手勢鎖著：先解開（雙手張開停住，或狀態球裡的開關）", 409)
+            raise GestureError("暫停手勢中：先繼續（雙手張開停住，或狀態球裡的開關）", 409)
         if self.camera_state.get("state") in ("off", "error", "unavailable"):
             state = self.camera_on()
             if state.get("state") in ("off", "error", "unavailable"):

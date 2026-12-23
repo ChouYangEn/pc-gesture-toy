@@ -50,8 +50,8 @@ window.GTNum = function (v) {
   const HAND_NAME = { left: '左手', right: '右手' };
   const CAM_LABEL = {
     off: '鏡頭關閉', starting: '鏡頭啟動中', watching: '偵測中', idle: '偵測中',
-    arming: '停住…', armed: '已武裝', cooldown: '觸發！', fired: '觸發！',
-    error: '鏡頭錯誤', unavailable: '鏡頭套件未安裝', locked: '手勢鎖著',
+    arming: '停住…', armed: '準備好', cooldown: '觸發！', fired: '觸發！',
+    error: '鏡頭錯誤', unavailable: '鏡頭套件未安裝', locked: '暫停手勢中',
   };
   const CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11],
     [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
@@ -68,7 +68,7 @@ window.GTNum = function (v) {
     feed: [],
     points: null,
     hands: [],          // 每隻手：{hand: left|right, points, pointer, pinch, open}（只有座標）
-    locked: false,      // 手勢鎖（雙手張開停住）
+    locked: false,      // 暫停手勢（雙手張開停住；ui.lock）
     aspect: 4 / 3,
     lastOutput: null,   // 最後一次指令輸出（抽屜關掉之後還叫得回來）
     replayUntil: 0,
@@ -222,13 +222,13 @@ window.GTNum = function (v) {
     return h ? gestureMeta(h.pose).text : '';
   }
 
-  // 給 layout 的一份狀態：哪一種、標題、小字、進度（0–1，武裝圈）
+  // 給 layout 的一份狀態：哪一種、標題、小字、進度（0–1，準備的圈）
   function status() {
     const vs = visualState();
     let label = CAM_LABEL[vs] || vs;
     if (vs === 'armed' && S.det.remaining !== undefined) {
       const left = Math.max(0, S.det.remaining - (performance.now() - S.detAt) / 1000);
-      label = '已武裝 ' + left.toFixed(1) + 's';
+      label = '準備好 ' + left.toFixed(1) + 's';
     }
     let sub = '';
     if (vs === 'off') sub = S.camera.message || '滑鼠鍵盤照樣能用'; // 有原因＝開不到、在等重試（P13）
@@ -250,7 +250,7 @@ window.GTNum = function (v) {
       privacy: camOn() && !(S.state || {}).fake_camera, hand: !!S.points && vs !== 'fired' };
   }
 
-  // 暫停（手勢鎖）怎麼解開：一句話只在 nav.js 的 GTIndicator.pauseHow（狀態球、[hotkeys] 的 ui.lock、兩隻手時才說雙手張開）
+  // 暫停手勢怎麼繼續：一句話只在 nav.js 的 GTIndicator.pauseHow（狀態球、[hotkeys] 的 ui.lock、兩隻手時才說雙手張開）
   function unlockHow() {
     if (window.GTIndicator) return window.GTIndicator.pauseHow(S.config, true);
     return '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
@@ -754,7 +754,7 @@ window.GTNum = function (v) {
     if (practice) practice.onEvent(ev);
     if (ev.practice) return; // 練習場：只是練習，不進紀錄
     if (ev.hand && !replaying()) meta.text = (ev.hand === 'left' ? '左手' : '右手') + meta.text;
-    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（手勢鎖著，沒有執行）'); flashStrip(ev.why); return; }
+    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（暫停手勢中，沒有執行）'); flashStrip(ev.why); return; }
     // 觸發了、綁的動作沒執行（設定開著、這隻手正在操作工具列）：紀錄寫原因（server 的 log 也有一行）
     if (ev.suppressed && ev.action && !replaying()) {
       pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || ev.action), '沒有執行：' + (ev.why || ev.suppressed));
@@ -778,7 +778,7 @@ window.GTNum = function (v) {
     renderStatus();
   }
 
-  // 收成一條時看不到紀錄：手勢看到了、卻沒執行（手勢鎖著、這隻手正在操作工具列…），那一條閃黃光，滑鼠停上去看得到原因
+  // 收成一條時看不到紀錄：手勢看到了、卻沒執行（暫停手勢中、這隻手正在操作工具列…），那一條閃黃光，滑鼠停上去看得到原因
   function flashStrip(why) {
     const s = $('#edge-strip');
     if (!s || !document.body.classList.contains('is-strip')) return;
@@ -870,8 +870,8 @@ window.GTNum = function (v) {
       case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
       case 'lock':
         S.locked = !!ev.locked;
-        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（' + unlockHow() + '）' : '手勢鎖解開了');
-        pushFeed('info', 'lock', S.locked ? '手勢鎖上了' : '手勢鎖解開了');
+        toast(S.locked ? 'info' : 'ok', S.locked ? '暫停手勢：手勢不會做任何事（' + unlockHow() + '）' : '手勢繼續了');
+        pushFeed('info', 'lock', S.locked ? '暫停手勢' : '手勢繼續了');
         renderStatus();
         if (layout && layout.render) { layout.render(); }
         break;

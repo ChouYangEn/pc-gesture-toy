@@ -378,7 +378,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
-  // 6) 模擬鏡頭（合成的手）：狀態球「已武裝」、手勢盒（指標＋捏）、練習場（兩隻手）
+  // 6) 模擬鏡頭（合成的手）：狀態球「準備好」、手勢盒（指標＋捏）、練習場（兩隻手）
   if (anyOf('sidebar-camera.jpg', 'gesture-box.jpg', 'practice.jpg')) {
   app = await startApp(8797, ['--fake-camera']);
   page = await open(browser, app.url, SIDEBAR);
@@ -387,8 +387,8 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   if (!await page.$('#o-cam')) await page.click('#o-status');  // 啟動時狀態那一疊本來就開著（[app] start_view）
   await page.waitForTimeout(1200);  // 第一次啟動的提示 0.9 秒後才出來：等它出來再拿掉（這一張不經過 shot()）
   await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
-  // 「已武裝」只有 0.6～1.4 秒，而這麼多模糊的玻璃，截一張就要半秒以上：
-  // 先截，截完再確認還是「已武裝」（中間不可能跳走又跳回來），不是的話等下一輪
+  // 「準備好」只有 0.6～1.4 秒，而這麼多模糊的玻璃，截一張就要半秒以上：
+  // 先截，截完再確認還是「準備好」（中間不可能跳走又跳回來），不是的話等下一輪
   const armed = '#o-cam[data-state="armed"].has-hand';
   for (let tries = 0; ; tries++) {
     await page.waitForSelector(armed, { timeout: 40000 });
@@ -404,7 +404,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
     const steady = await page.evaluate(() => { window.__camObs.disconnect(); return !window.__camChanged; });
     if (!wanted('sidebar-camera.jpg')) break;
     if (steady && await page.$(armed)) { fs.writeFileSync(path.join(OUT, 'sidebar-camera.jpg'), buf); console.log('saved sidebar-camera.jpg'); break; }
-    if (tries > 20) throw new Error('沒拍到「已武裝」');
+    if (tries > 20) throw new Error('沒拍到「準備好」');
     await page.waitForFunction((sel) => !document.querySelector(sel), armed);
   }
   await page.keyboard.press('Escape');

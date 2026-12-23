@@ -798,14 +798,14 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     await step('lock: both palms (simulated) lock and unlock, the status says so', async () => {
       await clearToasts(page);
       await api(page, '/api/gestures/two.both_open/simulate', {});
-      await waitToast(page, /手勢鎖上了/);
+      await waitToast(page, /暫停手勢：/);
       ok((await api(page, '/api/state')).locked === true, 'server is locked');
       // 暫停中：狀態球點一下是「繼續」（P4），那一疊從旁邊的小箭頭打開；「暫停手勢」那一列說暫停中
       if (!(await page.isVisible('#o-cam'))) await page.click('#o-status-more');
       await page.waitForSelector('#o-stack >> text=暫停中：手勢不做任何事');
       ok(true, 'the status stack says locked');
       await api(page, '/api/gestures/two.both_open/simulate', {});
-      await waitToast(page, /手勢鎖解開了/);
+      await waitToast(page, /手勢繼續了/);
     });
 
     await step('edge strip: collapsing and clicking the strip expands it', async () => {
@@ -1539,7 +1539,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await watching();
       await clearToasts(page);
       await page.click('#o-status');
-      await waitToast(page, /手勢鎖上了/);
+      await waitToast(page, /暫停手勢：/);
       const t = await toastText(page);
       ok(!/雙手/.test(t) && /點狀態球/.test(t), 'one hand: the pause toast says how to resume without both palms (' + t + ')');
       ok(/點狀態球就繼續/.test(await page.textContent('#o-hero-cam')), 'and so does the clock row');
@@ -2891,7 +2891,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await link(page, '剛剛發生什麼');
       await page.waitForSelector('.gd-log-item[data-kind="gesture"]', { timeout: 5000 });
       const row = '.gd-log-item[data-kind="gesture"][data-result="suppressed"]';
-      ok(/沒有執行：手勢鎖著/.test(await page.textContent(row)), 'the reason in 中文: ' + await page.textContent(row));
+      ok(/沒有執行：暫停手勢中/.test(await page.textContent(row)), 'the reason in 中文: ' + await page.textContent(row));
       ok(!(await unnamed(page, '#set-body')).length, 'every control on the log page has a name: ' + (await unnamed(page, '#set-body')).join(' | '));
       await page.click(row + ' .gd-log-fix');
       await page.waitForSelector(row + ' .gd-fix [data-fix="hand:right"]');

@@ -252,7 +252,7 @@ def test_rejected_gesture_settings_are_explained_with_the_chinese_names():
               "const core = { gestureMeta: (id) => ({ text: id === 'motion.swipe_left' ? '左揮' : id }) };\n" + fn
               + "console.log(JSON.stringify(" + json.dumps(exc.value.problems) + ".map(plainProblem)))")
     out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
-    assert any(o.startswith("手勢的「解鎖後幾秒內要滑」：") for o in out), out
+    assert any(o.startswith("手勢的「準備好後幾秒內要滑」：") for o in out), out
     assert any(o.startswith("「左揮」的「快的一下至少滑多遠（手掌）」＝99：") for o in out), out
     assert not any("arm_window" in o or ".distance" in o for o in out), out
 

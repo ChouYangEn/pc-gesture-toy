@@ -89,7 +89,7 @@
     let resizer = null;
 
     let glyphName = '';
-    let lockShown = false;  // 狀態那一疊畫的時候手勢鎖是什麼（變了就重畫）
+    let lockShown = false;  // 狀態那一疊畫的時候是不是暫停手勢（變了就重畫）
     let airShown = false;   // 空中滑鼠是不是開著（一樣：變了就重畫）
     let airWord = '';       // 那一列的小字（開著／暫停中／點太快了）：變了也重畫
     // 空中滑鼠那一列的小字：跟 nav.js 的橫幅同一套說法（暫停＝手不見了或剛回來還沒穩住；burst＝點太快了）
@@ -109,7 +109,7 @@
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
       off: '鏡頭關', starting: '啟動中', watching: '偵測中', idle: '偵測中', arming: '停住…',
-      armed: '已武裝', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '暫停中',
+      armed: '準備好', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '暫停中',
       waiting: '等鏡頭',
     };
     const IND_ = () => window.GTIndicator || { camWaiting: () => false, pauseHow: () => '' };
@@ -652,7 +652,7 @@
     }
 
     // ---------------------------------------------------------------- 狀態球的那一疊
-    // 進度圈（武裝時跑滿、已武裝時倒數）：track ＋ arc 兩個圓，周長 2π·46
+    // 進度圈（準備時跑滿、準備好時倒數）：track ＋ arc 兩個圓，周長 2π·46
     const RING_C = 2 * Math.PI * 46;
     function ringSvg(cls) {
       const NS = 'http://www.w3.org/2000/svg';
@@ -759,7 +759,7 @@
             : (meta.glyph ? meta.glyph + ' ' : '') + '比出來停住就觸發';
           add(meta.icon, meta.text + ' → ' + bd.label, sub, t, () => core.simulate(bd.gesture), '#f472b6');
         });
-      // 暫停全部手勢（以前叫「手勢鎖」）：狀態球點一下也是它；暫停時狀態球、那條光都是琥珀色＋⏸
+      // 暫停全部手勢（0.3.0 的名字改掉了）：狀態球點一下也是它；暫停時狀態球、那條光都是琥珀色＋⏸
       lockShown = S.locked;
       const lk = el('span', 'o-switch');
       lk.setAttribute('aria-hidden', 'true');
