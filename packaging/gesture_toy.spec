@@ -79,6 +79,12 @@ for module, names in OPTIONAL.items():
         print(f"[gesture_toy.spec] optional: bundling {module}")
     else:
         print(f"[gesture_toy.spec] optional: {module} not installed, skipped")
+if _have("webview"):
+    # pywebview 自己的 hook 也會做；明寫一次，換版本時 hook 沒跟上也不會少：js/ 是注入網頁的腳本、lib/ 是 WebView2 組件
+    datas += collect_data_files("webview", subdir="js")
+    if sys.platform == "win32":
+        datas += collect_data_files("webview", subdir="lib")
+        binaries += collect_dynamic_libs("webview")
 
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "launcher.py")],

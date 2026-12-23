@@ -304,6 +304,34 @@ def check_optional(r: Report) -> None:
             r.add(FAIL, f"{package} is included but does not import: {exc!r}")
             continue
         r.add(OK, f"{package} {_version(mod, package)} imports")
+        if module == "webview":
+            check_webview_runtime(r, mod)
+
+
+def check_webview_runtime(r: Report, webview) -> None:
+    """pywebview 在 Windows 上靠 pythonnet（.NET）＋ WebView2 的組件開視窗：打包最容易漏的就是這兩樣。
+
+    不開視窗：只確認檔案在、``clr`` 載得起來（會把 .NET 載進這個行程，沒有別的副作用）。
+    ``webview/js/`` 是它注入每個網頁的腳本，每個系統都要有。
+    """
+    js = Path(webview.__file__).resolve().parent / "js"
+    if not (js / "api.js").is_file():
+        r.add(FAIL, f"pywebview's JavaScript files are missing (looked in {js}).",
+              "The native window would open without its bridge; the build must collect webview/js.")
+        return
+    if os.name != "nt":
+        return
+    lib = Path(webview.__file__).resolve().parent / "lib"
+    if not any(lib.rglob("Microsoft.Web.WebView2.Core.dll")):
+        r.add(FAIL, f"pywebview's WebView2 assemblies are missing (looked in {lib}).",
+              "The native window cannot open; the build must collect webview/lib (PyInstaller hook-webview).")
+        return
+    try:
+        importlib.import_module("clr")
+    except Exception as exc:  # noqa: BLE001
+        r.add(FAIL, f"pythonnet (clr) does not load: {exc!r}", "The native window cannot open without it.")
+        return
+    r.add(OK, "pywebview's Windows runtime: WebView2 assemblies present, pythonnet loads")
 
 
 # ---------------------------------------------------------------- 全部
