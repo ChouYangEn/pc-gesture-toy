@@ -89,22 +89,32 @@ summon_hold = 0.8           # 收起來時捏住不動幾秒展開（0＝不用�
 # tap_move = 0.25           # 快速捏一下：捏著的時候手最多動幾個「手掌」（0.05～0.6）
 
 [air_mouse]
-# 實驗室（測試中）：食指尖移動電腦的滑鼠游標，捏一下＝左鍵、捏住＝拖曳、大拇指碰中指＝右鍵。
+# 實驗室（測試中）：手移動電腦的滑鼠游標。拇指碰食指一下＝左鍵（兩下／三下＝雙擊／選一整段）、捏住移動＝拖；
+# 拇指碰中指一下＝右鍵、捏住上下左右移動＝捲（甩一下會繼續滑）。兩根手指分不清楚的時候什麼都不送（寧可漏、不可錯鍵）。
 # 它可以點到任何東西：預設關。打開之後用 hotkey 開始／停止；開著的時候 Esc、雙手張開停住也會停
 # （docs/security.md「實驗室：空中滑鼠」）。手離開鏡頭只是「暫停」（不會關掉）：鍵馬上放開、游標留在原地，
-# 手回來等一下下（0.4 秒）就從游標現在的位置接著移。（舊的 lost_stop 不用了，留著也沒關係）
+# 手回來等一下下（0.4 秒）就從游標現在的位置接著移。（舊的 lost_stop、acceleration 不用改，照樣讀得懂）
 enabled = false
 hand = "any"                # any | left | right
 mapping = "relative"        # relative＝接著移（像滑鼠：手放下再回來接著走）| absolute＝指哪到哪
-margin_x = 0.15             # 鏡頭畫面左右各扣多少不用：中間那一塊＝整個主螢幕那麼大（手不用伸到鏡頭邊上）
-margin_y = 0.15
-min_cutoff = 1.0            # 平滑（1€ 濾波）：越小越穩、但越黏
-beta = 2.0                  # 越大，手快的時候越跟手
-acceleration = "off"        # off | low | high（像滑鼠：慢的時候準、快的時候遠；只在 relative 有用）
-right_click = true          # 大拇指碰中指＝右鍵
-scroll = false              # 食指＋中指上下移動＝捲動（還不穩，預設關）
+speed = "normal"            # slow | normal | fast | small（小動作：只轉手腕）：慢慢動很準、動得快走得遠
+right_click = true          # 拇指碰中指一下＝右鍵
+scroll = "middle_drag"      # middle_drag（拇指碰中指捏住拖）| two_finger（舊的：食指＋中指上下）| off
+scroll_direction = "natural"  # natural（內容跟著手走，像觸控板）| wheel（像滾輪）
 idle_off = 0                # 手不見幾「分鐘」就自動關掉；0＝不關（手不見只是暫停）
 hotkey = ["ctrl", "alt", "m"]   # 開始／停止
+# ---- 進階（不寫＝預設）----
+# anchor = "knuckle"        # 游標跟哪裡：knuckle（食指根＋手掌中心，點的時候不會被拖走）| palm | tip（指尖）
+# precision = true          # 停住自動精準（慢慢移的時候更準）
+# margin_x = 0.15           # 鏡頭畫面左右各扣多少（「指哪到哪」的範圍、「到邊了」的提醒）
+# margin_y = 0.15
+# min_cutoff = 0.8          # 平滑（1€ 濾波，手掌單位）：越小越穩、但越黏
+# beta = 1.5                # 越大，手快的時候越跟手
+# d_cutoff = 1.0
+# scroll_speed = 60         # 捲動：像素／公分
+# momentum = true           # 捲動甩一下放開會繼續滑
+# triple_click = true       # 同一個地方很快三下＝三擊（選一整段）
+# overlay = true            # 游標旁的光圈
 
 [media]
 # 媒體控制：控制正在播的 YouTube（Chrome／Edge）、Spotify、媒體播放器……不必切過去，視窗在背景也行（docs/media.md）。

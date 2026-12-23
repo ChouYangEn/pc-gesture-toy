@@ -453,7 +453,7 @@ def test_the_air_mouse_can_say_what_the_halo_shows(air):
 def test_the_halo_can_be_switched_off(air):
     ext = air.ext["system"]
     air.air_mouse_set(True)
-    air.config = replace(air.config, air_mouse=SimpleNamespace(**vars(air.config.air_mouse), overlay=False))
+    air.config = replace(air.config, air_mouse=replace(air.config.air_mouse, overlay=False))  # [air_mouse] overlay（P2）
     ext.on_frame(0.0, {}, True)
     assert not ext.overlay.calls
 

@@ -28,11 +28,15 @@ from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
 from .gestures.presence import DISENGAGE, MAIN_HANDS, PresenceConfig
 from .history import HISTORY_MODES, HISTORY_SIZES, LOCK_SCOPES, LockConfig, PrivacyConfig
 from .kits import AFTER_RUN, ITEM_FIELDS, KIT_FIELDS, KIT_ID_RE, KIT_OPTIONS, KitSettings, KitsConfig
+from .lab import air_mouse as airmod
 from .lab.air_mouse import MAPPINGS, AirMouseConfig
 from .media.common import KEY_OPS as MEDIA_KEY_OPS
 from .media.common import SEEK_LIMITS, SPEED_LIMITS, TARGET_RE, MediaConfig
 from .media.skip import MAX_NAME_LEN as SKIP_NAME_LEN
 from .media.skip import MAX_NAMES as SKIP_MAX_NAMES
+from .myfiles import is_ref as is_files_ref  # 我的東西（P9）：@files/<資料夾>/<檔名>
+from .myfiles import ref_problem as files_ref_problem
+from .myfiles import resolve as resolve_files_ref
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
@@ -130,6 +134,8 @@ class Action:
         if self.type == "url":
             return self.url
         if self.type == "open":
+            if is_files_ref(self.path):  # 我的東西（P9）：不給人看 @files/<id>/ 這種內部的寫法
+                return "我的東西：" + self.path.replace("\\", "/").rsplit("/", 1)[-1]
             return self.path
         if self.type == "menu":
             return f"{len(self.items)} 項"
@@ -552,7 +558,10 @@ NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "sum
 # 不再有作用、但舊設定檔寫了也照樣讀得進來的欄位（讀了就丟掉，log 說一聲可以刪）
 NAV_RETIRED = {"cancel_hold": "捏住不動再放開本來就什麼都不做了（只有快速捏一下會進入），這一行可以刪掉"}
 AIR_FIELDS = ("enabled", "hand", "mapping", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration",
-              "right_click", "scroll", "idle_off", "hotkey")
+              "right_click", "scroll", "idle_off", "hotkey",
+              # v0.4.0（P2）：指向與按鍵（camera-controller.md 4.12、v040-experience.md 9.9）
+              "speed", "gain", "anchor", "precision", "y_boost", "d_cutoff", "scroll_direction", "scroll_speed",
+              "momentum", "triple_click", "more_hold", "overlay")
 # 舊的欄位：還收（不報錯），但不用了。[air_mouse] lost_stop（手不見幾秒自動停）→ 現在手不見＝暫停。
 # 不換成 idle_off：以前的範例設定一律寫了 lost_stop = 3.0（第一次啟動就複製進你的設定），分不出是你寫的還是範例的；
 # 照搬就是「手放下 3 秒就關掉」——正是要改掉的行為。要很久沒手就關，寫 idle_off（分鐘）。設定畫面存檔時順手拿掉它。
@@ -591,6 +600,9 @@ def _navigation(tbl: dict, p: _P) -> NavConfig:
 
 
 def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
+    """[air_mouse]（P2）。舊的設定檔一個字都不用改：``acceleration``（沒寫 ``speed`` 時）換成一組增益——off＝固定增益、
+    low＝中、high＝快；``scroll = true／false``＝食指＋中指上下／關；沒寫 ``d_cutoff`` 的 ``min_cutoff``／``beta`` 是舊的畫面單位
+    （以前的預設 1.0／2.0＝用新的預設；自己調過的 beta 照手掌換算）。"""
     w = "[air_mouse]"
     _unknown(tbl, AIR_FIELDS + AIR_OBSOLETE, w, p)
     if "lost_stop" in tbl:
@@ -600,17 +612,59 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     hotkey = _str_list(tbl, "hotkey", w, p, d.hotkey)
     if hotkey:
         hotkey = _keys(hotkey, f"{w}.hotkey", p)
+    accel = _get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS)
+    speed = _get(tbl, "speed", str, "", w, p, choices=airmod.SPEEDS) or airmod.LEGACY_SPEED.get(accel, d.speed)
+    gain = None
+    if "gain" in tbl:
+        g = tbl["gain"]
+        ok = (isinstance(g, list) and len(g) == 4 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in g)
+              and 0 < g[0] <= g[1] <= 1 and 0 < g[2] <= 100 and 0 < g[3] <= 50)
+        if ok:
+            gain = tuple(float(x) for x in g)
+        else:
+            p.add(f"{w}.gain", "要是四個數字 [g_min, g_max, v_mid, v_w]（螢幕寬／公分、公分／秒；0 < g_min ≤ g_max ≤ 1、"
+                  f"0 < v_mid ≤ 100、0 < v_w ≤ 50），例如 [0.012, 0.08, 10.0, 3.5]，現在是 {g!r}")
+    min_cutoff = _get(tbl, "min_cutoff", float, d.min_cutoff, w, p, lo=0.05, hi=10.0)
+    beta = _get(tbl, "beta", float, d.beta, w, p, lo=0.0, hi=50.0)
+    if "d_cutoff" not in tbl and ("min_cutoff" in tbl or "beta" in tbl):
+        # 舊的平滑數字（畫面單位）：以前的預設＝換成新的預設；自己調過的 beta 照手掌（約 0.2 個畫面高）換成手掌單位
+        min_cutoff = d.min_cutoff if min_cutoff == 1.0 else min_cutoff
+        beta = d.beta if beta == 2.0 else round(beta * airmod.LEGACY_PALM, 4)
+        _note_once("air_mouse.filter_units", "[air_mouse] min_cutoff／beta 是舊的單位（畫面座標）：已經換成手掌單位；"
+                   "在設定的「實驗室」頁按一次「儲存」就會改寫成新的")
+    scroll = tbl.get("scroll", d.scroll)
+    if isinstance(scroll, bool):
+        scroll = "two_finger" if scroll else "off"
+    elif scroll not in airmod.SCROLLS:
+        p.add(f"{w}.scroll", f"只能是 {' | '.join(airmod.SCROLLS)}（舊的 true／false 也可以），現在是 {scroll!r}")
+        scroll = d.scroll
+    more_hold = _get(tbl, "more_hold", float, d.more_hold, w, p, lo=0.0, hi=3.0)
+    if 0 < more_hold < 0.4:
+        p.add(f"{w}.more_hold", f"0（不要「更多」環）或 0.4～3 秒，現在是 {more_hold!r}")
+        more_hold = d.more_hold
     return AirMouseConfig(
         enabled=_get(tbl, "enabled", bool, d.enabled, w, p),
         hand=_get(tbl, "hand", str, d.hand, w, p, choices=HAND_CHOICES),
         mapping=_get(tbl, "mapping", str, d.mapping, w, p, choices=MAPPINGS),
+        speed=speed,
+        gain=gain,
+        anchor=_get(tbl, "anchor", str, d.anchor, w, p, choices=airmod.ANCHORS),
+        precision=_get(tbl, "precision", bool, d.precision, w, p),
+        y_boost=_get(tbl, "y_boost", float, d.y_boost, w, p, lo=0.5, hi=3.0),
         margin_x=_get(tbl, "margin_x", float, d.margin_x, w, p, lo=0.0, hi=0.4),
         margin_y=_get(tbl, "margin_y", float, d.margin_y, w, p, lo=0.0, hi=0.4),
-        min_cutoff=_get(tbl, "min_cutoff", float, d.min_cutoff, w, p, lo=0.05, hi=10.0),
-        beta=_get(tbl, "beta", float, d.beta, w, p, lo=0.0, hi=50.0),
-        acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
+        min_cutoff=min_cutoff,
+        beta=beta,
+        d_cutoff=_get(tbl, "d_cutoff", float, d.d_cutoff, w, p, lo=0.05, hi=10.0),
+        acceleration=accel,
         right_click=_get(tbl, "right_click", bool, d.right_click, w, p),
-        scroll=_get(tbl, "scroll", bool, d.scroll, w, p),
+        scroll=scroll,
+        scroll_direction=_get(tbl, "scroll_direction", str, d.scroll_direction, w, p, choices=airmod.SCROLL_DIRECTIONS),
+        scroll_speed=_get(tbl, "scroll_speed", float, d.scroll_speed, w, p, lo=10.0, hi=300.0),
+        momentum=_get(tbl, "momentum", bool, d.momentum, w, p),
+        triple_click=_get(tbl, "triple_click", bool, d.triple_click, w, p),
+        more_hold=more_hold,
+        overlay=_get(tbl, "overlay", bool, d.overlay, w, p),
         idle_off=_get(tbl, "idle_off", float, d.idle_off, w, p, lo=0.0, hi=240.0),
         hotkey=hotkey,
     )
@@ -1009,6 +1063,8 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
             p.add(f"{where}.path", "必填（檔案、資料夾或程式的路徑）")
         elif len(path) > MAX_TEXT:
             p.add(f"{where}.path", f"太長（最多 {MAX_TEXT} 字）")
+        elif is_files_ref(path) and files_ref_problem(path):  # 我的東西（P9）：一定在 files/ 裡、沒有 ..、檔名乾淨
+            p.add(f"{where}.path", files_ref_problem(path))
         source = _get(tbl, "source", str, "", where, p)
         if len(source) > MAX_TEXT:
             p.add(f"{where}.source", f"太長（最多 {MAX_TEXT} 字）")
@@ -1169,5 +1225,9 @@ def _gesture_params(raw: Any, p: _P) -> dict[str, dict[str, float]]:
 
 
 def expand_path(raw: str) -> str:
-    """``~``、``%USERPROFILE%``／``$HOME`` 展開，斜線方向整理成這台機器的樣子。"""
+    """``~``、``%USERPROFILE%``／``$HOME`` 展開，斜線方向整理成這台機器的樣子。
+
+    ``@files/<資料夾>/<檔名>``＝我的東西（P9）：解析到 ``paths.files_dir()`` 裡（跑出去＝``ValueError``，驗證器先擋了）。"""
+    if is_files_ref(raw):
+        return str(resolve_files_ref(raw))
     return os.path.normpath(os.path.expandvars(os.path.expanduser(raw)))

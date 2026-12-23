@@ -86,6 +86,7 @@ class Bench:
             CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5, CAP_PROP_FOURCC=6, COLOR_BGR2RGB=4,
             VideoCapture=lambda device, api=0: FakeCap(bench, device, api),
             flip=lambda frame, code, dst=None: frame, cvtColor=lambda frame, code, dst=None: frame,
+            INTER_AREA=3, resize=lambda frame, size, interpolation=None, dst=None: frame,
         )
 
 

@@ -899,5 +899,61 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
+  // 14) 我的東西（P9，440 px）：精靈第 2 步的「複製一份到 GestureToy／只連過去」、設定 →「我的東西」一頁。
+  //     假的選檔視窗（GESTURE_TOY_FAKE_PICK：只在 dry-run 有用）選虛構的檔（中文檔名、在暫存資料夾裡）
+  if (anyOf('myfiles-wizard.jpg', 'myfiles-exec.jpg', 'myfiles-settings.jpg')) {
+  const p9dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-p9-'));
+  temps.push(p9dir);
+  const docs = path.join(p9dir, 'Users', 'me', 'Documents');   // 虛構的使用者資料夾（畫面上看得到路徑）
+  fs.mkdirSync(docs, { recursive: true });
+  const pickFile = path.join(p9dir, 'pick.txt');
+  const choose = (p) => fs.writeFileSync(pickFile, p + '\n', 'utf8');
+  const report = path.join(docs, '期末報告.docx');
+  fs.writeFileSync(report, Buffer.alloc(1258291, 65));
+  choose(report);
+  process.env.GESTURE_TOY_FAKE_PICK = pickFile;
+  app = await startApp(8859, ['--camera', 'off']);
+  delete process.env.GESTURE_TOY_FAKE_PICK;
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.o-slot');
+  await page.waitForTimeout(900);
+  if (await page.$('.modal .kit-chooser')) await page.click('.modal-actions >> text=開始用');
+  await page.waitForTimeout(400);
+  await post(page, '/api/camera', { on: false });
+  await page.keyboard.press('Escape');
+  const addOne = async (file, shotName, setup) => {
+    choose(file);
+    if (!await page.isVisible('#o-stack-foot .wiz-addrow')) await page.click('.o-slot[data-id="my"] .o-orb');
+    await page.waitForSelector('#o-stack-foot .wiz-addrow');
+    await page.click('#o-stack-foot .wiz-addrow');
+    await page.waitForSelector('.wiz-kind');
+    await page.click('.wiz-kind >> text=選檔案或資料夾');
+    await page.waitForSelector('.wiz[data-step="2"] .mf-opt');
+    if (setup) await setup();
+    await page.mouse.move(10, 10);
+    await page.waitForTimeout(400);
+    if (shotName) await shot(page, shotName);
+    await page.click('.wiz-foot .btn >> text=只要放進球，不要手勢');
+    await page.waitForSelector('.wiz-undo');
+    await page.click('.wiz-undo .wiz-x');
+    await page.waitForTimeout(300);
+  };
+  await addOne(report, 'myfiles-wizard.jpg');
+  const sheet = path.join(docs, '家計簿.xlsx');
+  fs.writeFileSync(sheet, Buffer.alloc(48000, 66));
+  await addOne(sheet);
+  const exe = path.join(docs, '小工具.exe');
+  fs.writeFileSync(exe, 'MZ');
+  await addOne(exe, 'myfiles-exec.jpg', async () => { await page.click('.mf-opt[data-mode="copy"]'); await page.check('.mf-exec-ok input'); });
+  await page.keyboard.press(',');
+  await page.waitForSelector('.set-link');
+  await page.click('.set-link >> text=我的東西');
+  await page.waitForSelector('.mf-item');
+  await page.waitForTimeout(400);
+  await shot(page, 'myfiles-settings.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
+
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

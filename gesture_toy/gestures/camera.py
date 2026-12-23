@@ -175,6 +175,16 @@ def base_options(model: Path, BaseOptions) -> object:
     return BaseOptions(**kw)
 
 
+INFER_WIDTH = 640  # 送進 MediaPipe 的畫面最寬幾像素（等比例縮小整個畫面，不裁切；座標是 0～1，不受影響）
+
+
+def infer_size(width: int, height: int) -> tuple[int, int]:
+    """送進 MediaPipe 的大小：寬超過 :data:`INFER_WIDTH` 就等比例縮小（整個視野），否則原樣。"""
+    if width <= INFER_WIDTH or width <= 0 or height <= 0:
+        return width, height
+    return INFER_WIDTH, max(2, round(height * INFER_WIDTH / width))
+
+
 def hands_from_result(result, width: int, height: int, mirror: bool) -> list[HandFrame]:
     """MediaPipe 的結果（只看 ``hand_landmarks``、``handedness``，duck typing）→ 最多兩隻 :class:`HandFrame`。
 
@@ -867,7 +877,10 @@ class CameraWorker(threading.Thread):
                 self.perf.camera_closed()
 
     def _processor(self, hands):
-        """推論執行緒每一格做的事：鏡像＋換色（寫進重複使用的緩衝區）→ MediaPipe → 交給 sink。整張畫面送進去：不裁切、不縮小。"""
+        """推論執行緒每一格做的事：縮小（整個畫面、不裁切）→ 換色 → 鏡像（寫進重複使用的緩衝區）→ MediaPipe → 交給 sink。
+
+        鏡頭給 1280×720 時整張送進 MediaPipe 要多花約 3 倍時間；手部模型本來就把畫面縮到 192／224 來找手，
+        所以先縮到 :data:`INFER_WIDTH` 寬：視野一樣寬，偵測範圍不變，每一格快很多（2026-12-23 使用者實測變慢）。"""
         cv2, s = self._cv2, self.settings
         perf = self.perf
         clock = time.monotonic
@@ -877,7 +890,11 @@ class CameraWorker(threading.Thread):
             t_start = clock()
             h, w = frame.shape[:2]
             if bufs.get("shape") != frame.shape:  # 第一格、或鏡頭換了大小：重新配緩衝區（之後每一格重複用，省掉配記憶體）
-                bufs.update(shape=frame.shape, rgb=frame.copy(), out=frame.copy())
+                size = infer_size(w, h)
+                small = frame if size == (w, h) else cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+                bufs.update(shape=frame.shape, size=size, small=small.copy(), rgb=small.copy(), out=small.copy())
+            if bufs["size"] != (w, h):
+                frame = cv2.resize(frame, bufs["size"], interpolation=cv2.INTER_AREA, dst=bufs["small"])
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB, dst=bufs["rgb"])
             if s.mirror:
                 rgb = cv2.flip(rgb, 1, dst=bufs["out"])  # 自拍視角：你往右，畫面上也往右

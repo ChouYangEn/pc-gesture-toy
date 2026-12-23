@@ -1,1 +1,91 @@
-/* 我的東西（**P9** 負責；P0 只放了空殼）。只寫自己的 class（前綴 .mf-），不改別的檔的樣式。 */
+/* 我的東西（P9，web/myfiles.js）。只寫自己的 class（前綴 .mf-），不改別的檔的樣式。
+   440 px 放得下：精靈第 2 步的兩個選項、設定「我的東西」一頁的每一列；按鈕用設定畫面的那一套（.btn、.set-row、.set-card）。 */
+
+.mf-ico { display: inline-flex; flex: none; width: 15px; height: 15px; }
+.mf-ico svg { width: 100%; height: 100%; }
+
+.mf-note { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 7px 10px; border-radius: 12px; font-size: 12px; line-height: 1.55;
+  color: #cfe9ff; border: 1px solid rgba(34, 211, 238, .28); background: rgba(34, 211, 238, .06); overflow-wrap: anywhere; }
+.mf-note .mf-ico { margin-top: 2px; width: 13px; height: 13px; color: var(--cyan); }
+.mf-note.is-warn { color: #fde6a8; border-color: rgba(251, 191, 36, .35); background: rgba(251, 191, 36, .07); }
+.mf-note.is-warn .mf-ico { color: var(--amber); }
+
+/* ---- 精靈第 2 步：複製一份還是只連過去 ---- */
+/* 選項裡已經寫了原本的位置：精靈自己那一行路徑（.wiz-path）在有我們的選項時不重複一次（只在 .mf-opts 出現時） */
+.wiz-file:has(.mf-opts) > .wiz-path { display: none; }
+.mf-wiz { display: grid; gap: 8px; margin-top: 6px; }
+.mf-file { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; color: var(--text); }
+.mf-file-ico { display: inline-flex; flex: none; width: 18px; height: 18px; color: var(--cyan); }
+.mf-file-ico svg { width: 100%; height: 100%; }
+.mf-file-text { min-width: 0; overflow-wrap: anywhere; }
+.mf-opts { display: grid; gap: 6px; }
+.mf-opt {
+  display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 9px 11px; text-align: left; cursor: pointer;
+  border-radius: 12px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, .03); color: var(--text); font: inherit;
+  transition: border-color .15s, background .15s;
+}
+.mf-opt:hover:not(:disabled) { border-color: rgba(34, 211, 238, .45); }
+.mf-opt:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
+.mf-opt[aria-checked="true"] { border-color: var(--cyan); background: rgba(34, 211, 238, .08); }
+.mf-opt:disabled { opacity: .5; cursor: not-allowed; }
+.mf-opt-dot { flex: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; border: 2px solid var(--muted); }
+.mf-opt[aria-checked="true"] .mf-opt-dot { border-color: var(--cyan); box-shadow: inset 0 0 0 3px var(--panel-strong, #10121f); background: var(--cyan); }
+.mf-opt-text { display: grid; gap: 2px; min-width: 0; }
+.mf-opt-text b { font-size: 13.5px; font-weight: 600; }
+.mf-opt-text small { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.mf-opt-text small.mf-path { color: var(--text); opacity: .8; overflow-wrap: anywhere; font-size: 11.5px; }
+.mf-exec-ok { display: flex; gap: 8px; align-items: center; padding: 4px 2px; font-size: 13px; color: var(--text); cursor: pointer; }
+.mf-exec-ok input { width: 16px; height: 16px; accent-color: var(--amber); }
+.mf-exec-ok[hidden] { display: none; }
+
+/* ---- 複製的進度（#parts-layer 本身不擋滑鼠，這一條自己擋） ---- */
+.mf-job {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); width: min(400px, calc(100vw - 24px));
+  display: grid; grid-template-columns: auto 1fr auto; gap: 6px 8px; align-items: center; padding: 10px 12px;
+  border-radius: 14px; background: var(--panel-strong, #10121f); border: 1px solid var(--line-strong); pointer-events: auto;
+  box-shadow: 0 20px 40px -20px rgba(0, 0, 0, .9); font-size: 12.5px; color: var(--text);
+}
+.mf-job[hidden] { display: none; }
+.mf-job > .mf-ico { color: var(--cyan); }
+.mf-job-text { min-width: 0; overflow-wrap: anywhere; }
+.mf-job-track { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.mf-job-bar { height: 100%; background: var(--cyan); transform: scaleX(0); transform-origin: left; transition: transform .2s linear; }
+
+/* ---- 找不到檔案的那一列（球的一疊；orbs.js 畫的列，我們只加一個屬性） ---- */
+.o-row[data-mf-missing] .o-row-text::after {
+  content: "找不到檔案"; display: inline-block; margin-top: 2px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+  color: #fde6a8; border: 1px solid rgba(251, 191, 36, .45); background: rgba(251, 191, 36, .1); width: max-content;
+}
+
+/* ---- 設定 →「我的東西」 ---- */
+.mf-intro { display: grid; gap: 6px; }
+.mf-intro small, .mf-io small { color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.mf-list { display: grid; gap: 8px; }
+.mf-item { display: grid; gap: 6px; padding: 10px 12px; cursor: default; }
+.mf-item.is-missing { border-color: rgba(251, 191, 36, .4); }
+.mf-item-top { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.mf-item-top .set-orb { flex: none; }
+.mf-item-top .set-orb .mf-ico { width: 18px; height: 18px; }
+.mf-item-text { display: grid; gap: 1px; min-width: 0; }
+.mf-item-text b { font-size: 14px; overflow-wrap: anywhere; }
+.mf-item-what { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mf-where { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.mf-acts { margin-top: 2px; }
+.mf-acts .btn-small, .mf-intro .btn-small, .mf-io .btn-small, .mf-tidy .btn-small, .mf-edit .btn-small { display: inline-flex; gap: 5px; align-items: center; }
+.mf-tidy { display: grid; gap: 2px; }
+.mf-tidy .set-row { justify-content: space-between; }
+.mf-tidy-text { flex: 1 1 160px; min-width: 0; font-size: 12.5px; color: var(--text); }
+.mf-io { display: grid; gap: 4px; }
+.mf-edit { display: grid; gap: 4px; margin-top: 10px; }
+
+/* ---- 匯入的 .zip（對話框裡） ---- */
+.mf-imp-sum, .mf-imp-total { margin: 0 0 6px; font-size: 13px; }
+.mf-imp-files { margin: 0 0 6px; padding: 0; list-style: none; max-height: 40vh; overflow: auto; display: grid; gap: 2px; }
+.mf-imp-file { display: flex; gap: 8px; align-items: center; font-size: 12.5px; cursor: pointer; overflow-wrap: anywhere; }
+.mf-imp-files li.is-exec .mf-imp-file { color: var(--red); font-weight: 600; }
+.mf-problems { margin: 0 0 6px; padding: 6px 10px 6px 26px; border-radius: 10px; font-size: 12px; color: #ffd2da;
+  border: 1px solid rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .08); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mf-opt, .mf-job-bar { transition: none; }
+}

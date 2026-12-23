@@ -53,8 +53,18 @@ def test_camera_feeds_the_whole_frame():
     src = Path(camera.__file__).read_text(encoding="utf-8")
     loop = src[src.index("def _run"):]
     assert not re.search(r"\b(frame|rgb)\[", loop)                 # 沒有切一塊出來
-    assert not re.search(r"\bresize\b|\bcrop\b|\broi\b", loop, re.I)  # 沒有縮小、裁切
+    assert not re.search(r"\bcrop\b|\broi\b", loop, re.I)          # 沒有裁切
     assert "num_hands=" not in loop or "num_hands=MAX_HANDS" in loop
+
+
+def test_inference_size_scales_the_whole_view_down_and_keeps_its_shape():
+    """縮小是等比例縮整個畫面（視野不變，只是像素少），寬最多 INFER_WIDTH；本來就小的不放大。"""
+    assert camera.infer_size(1280, 720) == (640, 360)
+    assert camera.infer_size(1920, 1080) == (640, 360)
+    assert camera.infer_size(640, 480) == (640, 480)
+    assert camera.infer_size(320, 240) == (320, 240)
+    w, h = camera.infer_size(1280, 960)
+    assert w == camera.INFER_WIDTH and abs(w / h - 1280 / 960) < 0.01
 
 
 def _fake_result(hands):
