@@ -177,7 +177,6 @@ class GestureEngine:
         self._two_active = [d for d in self._two if any(self.on(n) for n in d.names)]
         self._suppress = {pose: gid for gid, pose in TWO_HOLDS.items() if self.on(gid)}
         self._zoom_on = any(self.on(n) for n in ZOOM)
-        self._need_pose = bool(self._active or self._two_active)
 
     # ------------------------------------------------------------ 自訂手勢
 
@@ -317,21 +316,21 @@ class GestureEngine:
         slot.missing_since = None
         slot.last_center = c
         slot.score = hand.score
-        if self._need_pose or self.recorder is not None:
-            label, conf = slot.classifier.classify(g)
-            slot.rule_label = label
-            if label is None and self.pose_models:
-                left = slot.name == "left"
-                v = g.canonical(left)
-                best = None
-                for m in self.pose_models:
-                    d = m.distance(v)
-                    if d <= m.threshold and (best is None or d / m.threshold < best[1]):
-                        best = (m, d / m.threshold)
-                if best is not None:
-                    label, conf = best[0].g.gesture_id, max(0.5, 1.0 - 0.5 * best[1])
-            slot.label, slot.conf = label, conf
-            slot.pinched = slot.classifier.pinched
+        # 姿勢一律分類（約 20 µs）：沒綁任何手勢時，手勢盒／練習模式的快照也看得到現在比的是什麼
+        label, conf = slot.classifier.classify(g)
+        slot.rule_label = label
+        if label is None and self.pose_models:
+            left = slot.name == "left"
+            v = g.canonical(left)
+            best = None
+            for m in self.pose_models:
+                d = m.distance(v)
+                if d <= m.threshold and (best is None or d / m.threshold < best[1]):
+                    best = (m, d / m.threshold)
+            if best is not None:
+                label, conf = best[0].g.gesture_id, max(0.5, 1.0 - 0.5 * best[1])
+        slot.label, slot.conf = label, conf
+        slot.pinched = slot.classifier.pinched
 
     def _missing(self, t: float, slot: Slot) -> None:
         slot.present = False

@@ -183,7 +183,8 @@ for ev in engine.update(frame):
   另外有一個不在目錄裡、不能綁的 `clutch` 事件（武裝：start＝開始停住、hold＋`data.state == "armed"`＝武裝好了、end＝解除），給 UI 動畫用。
   連續的 `motion.pinch_drag`：`data.x／y`（0～1，1€ 濾波過）、`dx／dy`（從開始到現在，手掌單位）、`distance`；
   `two.zoom`：`data.ratio`、`change`。
-- **`engine.snapshot()`**：手勢盒／練習模式用——每隻手的 `present`、`pose`、`confidence`、`center`、`fingers`（五根手指的伸直程度）、
+- **`engine.snapshot()`**：手勢盒／練習模式用（`pose` 一律有，沒綁任何手勢也看得到現在比的是什麼；練習模式要連觸發都看，
+  就 `set_enabled(None)` 或另開一個 `enabled=None` 的引擎）——每隻手的 `present`、`pose`、`confidence`、`center`、`fingers`（五根手指的伸直程度）、
   `pinched`、`hold`（哪個姿勢停到幾成）、`clutch`（武裝狀態）、`drag`；雙手的 `two`、`zoom`；最後一次觸發 `last`；錄製中的 `recording`。JSON 可序列化。
 - **`catalog()`**（或 `engine.catalog()`，含自訂）：`list[dict]`，每筆有 `id`、`name`、`how`、`category`（static／motion／two／custom）、
   `category_label`（靜態手勢／動態手勢／雙手／自訂）、`hands`、`params`、`clutch`、`gate`、`risk`／`risk_label`／`risk_note`、

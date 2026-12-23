@@ -233,3 +233,11 @@ def test_a_different_person_still_works():
         frames = [Frame(i / 30, (make_hand("thumbs_up", who=who, noise=0.02, rng=rng),)) for i in range(45)]
         _, ev = play(frames)
         assert fired(ev) == ["pose.thumbs_up"]
+
+
+def test_snapshot_shows_the_pose_even_when_nothing_is_bound():
+    # 手勢盒／練習模式：沒有綁任何手勢，也要看得到現在比的是什麼（但不送事件）
+    eng, ev = play(hold("rock", 0.5), enabled=set())
+    assert ev == []
+    right = next(h for h in eng.snapshot()["hands"] if h["hand"] == "right")
+    assert right["pose"] == "pose.rock"
