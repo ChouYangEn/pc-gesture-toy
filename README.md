@@ -66,6 +66,19 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
   `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起、`C` 開關鏡頭。
 - 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`）。
 
+### 不想裝 Python：直接下載 GestureToy.exe
+
+GitHub 上 **Actions** → **windows** → 最新一次綠色勾勾的 run → 最下面 **Artifacts** → **GestureToy-windows-x64.zip**。
+解壓後雙擊 `GestureToy\GestureToy.exe`：
+
+- 第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
+- **整個資料夾一起留著**（`_internal\` 是它的 Python 與套件）；鏡頭套件與手部模型都已經在裡面，不用另外裝、不連網。
+- 設定檔在 `%APPDATA%\GestureToy\actions.toml`（第一次執行時從範例建立；跟 start.bat 版用的是同一份）、
+  log 在 `%LOCALAPPDATA%\GestureToy\logs\`——都不在 exe 旁邊，升級不會不見。
+- 沒有黑色主控台；出錯會跳訊息框。自我檢查：`start /wait GestureToy.exe --selftest %TEMP%\gt.txt`。
+
+下載、第一次執行（SmartScreen、防毒誤判）、自己用 `tools\build-exe.bat` 建、CI 做了什麼：[docs/build.md](docs/build.md)。
+
 ### 用 PowerShell 或手動
 
 ```powershell
@@ -324,6 +337,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 gesture_toy/
   __main__.py        python -m gesture_toy：讀設定、起 server、開視窗
   doctor.py          環境檢查（start.bat 呼叫；只用標準庫）
+  selftest.py        --selftest：檢查這一份程式本身（打包好的 exe 建完就跑它）
   config.py          設定檔讀取與驗證（一次列出所有錯誤）
   actions.py         動作分派：只認 id（HTTP、手勢、快捷鍵共用）
   runtime.py         把設定、平台、鏡頭、偵測器、事件綁在一起
@@ -334,9 +348,11 @@ gesture_toy/
   web/               index.html、app.css＋orbs.css、app.js（核心）＋orbs.js（右邊一排球）＋grid.js（方塊格）、icons.js（原生，沒有 build）
 config/actions.example.toml
 tests/               pytest（不需要鏡頭、不送真的按鍵）
-tools/               start.ps1、autostart.ps1、screenshots.cjs
+tools/               start.ps1、autostart.ps1、screenshots.cjs、build-exe.bat（自己建 GestureToy.exe）
 start.bat            雙擊啟動（先檢查環境）；start-camera.bat 連鏡頭一起
-docs/                research.md（參考了誰）、security.md、screenshots/
+packaging/           GestureToy.exe 的 PyInstaller spec、入口、圖示、授權清單（docs/build.md）
+.github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查
+docs/                research.md（參考了誰）、security.md、build.md（exe 與 CI）、screenshots/
 ```
 
 ## 開發
@@ -351,4 +367,5 @@ docs/                research.md（參考了誰）、security.md、screenshots/
 ## 授權
 
 [Apache-2.0](LICENSE)。相依套件：FastAPI（MIT）、Uvicorn（BSD-3-Clause）、選配的 MediaPipe（Apache-2.0）
-與 OpenCV（Apache-2.0）；本專案不重新散布它們，用 pip 安裝。
+與 OpenCV（Apache-2.0）；從原始碼跑時不重新散布它們，用 pip 安裝。GestureToy.exe 例外：它把 Python 與這些套件
+一起打包，每一個的授權全文在 exe 旁邊的 `_internal\THIRD-PARTY-LICENSES.txt`（[docs/build.md](docs/build.md)）。

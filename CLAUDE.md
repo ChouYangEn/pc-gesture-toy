@@ -43,7 +43,9 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - 一個概念一個地方：
   手勢的判斷只在 `gestures/detector.py`（純 Python，不碰鏡頭）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
-  啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它。
+  啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
+  東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
+  **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
 - 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫；改預設值要跑 `test_detector.py`。
 
 ## 結構
@@ -52,6 +54,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 gesture_toy/
   __main__.py   CLI 入口（python -m gesture_toy）
   doctor.py     環境檢查（start.bat 呼叫；只用標準庫，還沒裝套件時也要能跑）
+  selftest.py   --selftest：這一份程式本身（打包好的 exe 建完一定跑）
   config.py     設定檔讀取與驗證
   actions.py    動作分派（只認 id）
   runtime.py    設定＋平台＋鏡頭＋偵測器＋事件
@@ -63,7 +66,9 @@ gesture_toy/
 config/actions.example.toml   範例設定（真的設定 config/actions.toml 不進版控）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF）
-tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）
+tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-exe.bat（自己建 exe）
+packaging/                    GestureToy.exe：PyInstaller spec、入口 launcher.py、圖示、授權清單、CI 報告工具（docs/build.md）
+.github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、上傳 zip
 docs/                         research.md、security.md、screenshots/
 var/                          本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
@@ -75,6 +80,8 @@ python -m gesture_toy                  # 起來（Windows 以外自動 dry-run�
 python -m gesture_toy --doctor         # 檢查環境（start.bat 先跑它；--fix＝需要時在 .venv 裡 pip install）
 python -m gesture_toy --check          # 只檢查設定檔
 python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
+python -m gesture_toy --selftest out.txt  # 檢查這一份程式（exe：GestureToy.exe --selftest out.txt）
+tools\build-exe.bat                    # 在 Windows 上建 dist\GestureToy\GestureToy.exe（docs/build.md）
 python -m pytest                       # 全部測試（不需要鏡頭、不送真的按鍵、幾秒內跑完）
 node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node＋playwright）
 ```
