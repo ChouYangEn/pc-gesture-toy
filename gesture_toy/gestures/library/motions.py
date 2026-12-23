@@ -208,8 +208,9 @@ class ClutchMotions:
 
     def _fire(self, t: float, slot: Slot, ctx, gid: str, data: dict) -> None:
         if not ctx.on(gid) or not ctx.fire(t, gid, slot.name, 0.9, data, owner=self):
-            # 沒開或冷卻中：這一下還是用掉了武裝（跟舊偵測器一樣，收手的反方向不會被算成另一個手勢）
-            self._to_idle(t, slot, ctx, "spent")
+            # 沒開或冷卻中：這一下還是用掉了武裝（跟舊偵測器一樣，收手的反方向不會被算成另一個手勢）。
+            # cooling＝有開、只是冷卻中（runtime 記一行「被略過：還在冷卻」）
+            self._to_idle(t, slot, ctx, "spent", gesture=gid, cooling=ctx.on(gid))
             self.blocked_until = t + ctx.cfg.clutch_cooldown
 
     def _push_pull(self, t: float, slot: Slot, ctx, raw, palm: float) -> None:

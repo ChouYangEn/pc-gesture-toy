@@ -688,7 +688,7 @@
       void root.offsetWidth;
       root.classList.add('is-in');
       document.body.classList.add('has-practice');
-      api('/api/ui/panel', { panel: mode }).catch(() => {});
+      core.syncPanel();
       catalog = null; // 每次打開重讀（可能剛錄了一個新的）
       if (mode === 'practice') {
         step = 0; counts = {}; tip = ''; lastTry = null;
@@ -712,13 +712,14 @@
       root.classList.remove('is-in');
       root.classList.add('is-leaving');
       document.body.classList.remove('has-practice');
-      api('/api/ui/panel', { panel: 'none' }).catch(() => {});
+      core.syncPanel();
       setTimeout(() => { if (!mode) { root.hidden = true; root.classList.remove('is-leaving'); } }, core.reduceMotion.matches ? 0 : 240);
     }
     $('#pr-close').addEventListener('click', close);
     return {
       open, close, frame, onEvent,
       isOpen: () => !!mode,
+      mode: () => mode || 'none',
       refresh() { if (mode === 'box') renderBox(); else if (mode === 'practice') { catalog = null; renderPractice(); } },
       onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } },
     };

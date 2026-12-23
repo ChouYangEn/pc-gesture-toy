@@ -85,14 +85,20 @@ def snap(x=0.6, y=0.5, t0=0.0, pinch=0.2, settle=0.6, to=None, hand_name=R):
                     (0.3, {hand_name: (to or (x, y), None, "open")})], t0=t0)
 
 
+def drag(to, x=0.6, y=0.5, still=0.2, pinch=0.3):
+    """停著捏住（過了 navgate 的試用期，算故意的）→ 捏著拖到 ``to`` → 放開。"""
+    return frames2([(0.6, {R: ((x, y), None, "open")}), (still, {R: ((x, y), None, "pinch")}),
+                    (pinch, {R: ((x, y), to, "pinch")}), (0.3, {R: (to, None, "open")})])
+
+
 def test_a_quick_snap_enters_and_a_held_or_dragged_pinch_does_not(rt):
     got = capture(rt)
     feed(rt, snap())
     assert [e["how"] for e in nav(got, "activate")] == ["snap"]
     for i, frames in enumerate((
         snap(pinch=0.8),                     # 捏住一陣子（想一下、調一下）再放開
-        snap(pinch=0.3, to=(0.6, 0.56)),     # 捏著往下拖了 0.3 個手掌（還不到一格）
-        snap(pinch=0.3, to=(0.645, 0.5)),    # 往旁邊拖一點
+        drag((0.6, 0.56)),                   # 捏著往下拖了 0.3 個手掌（還不到一格）
+        drag((0.645, 0.5)),                  # 往旁邊拖一點
         snap(settle=0.1),                    # 手剛伸進畫面就捏
     )):
         got.clear()
@@ -568,7 +574,8 @@ def test_moving_the_hand_away_after_navigating_is_not_a_swipe(tmp_path, platform
         got = capture(r)
         x1, _ = away
         y = 0.5
-        feed(r, frames2([(0.7, {R: ((0.6, 0.4), None, "open")}), (0.15, {R: ((0.6, 0.4), None, "pinch")}),
+        # 停著捏住 0.25 秒（過了 navgate 的試用期）再往下拉
+        feed(r, frames2([(0.7, {R: ((0.6, 0.4), None, "open")}), (0.25, {R: ((0.6, 0.4), None, "pinch")}),
                          (0.3, {R: ((0.6, 0.4), (0.6, y), "pinch")}), (0.1, {R: ((0.6, y), None, "pinch")}),
                          (pause, {R: ((0.6, y), None, "open")}), (0.2, {R: ((0.6, y), (x1, y), "open")}),
                          (0.5, {R: ((x1, y), None, "open")})]))

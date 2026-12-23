@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +28,7 @@ from .gestures.hands import HANDS, HandTracker
 from .gestures.landmarks import HandFrame
 from .gestures.library import CustomError, GestureEngine, RecordingError
 from .gestures.library.custom import ID_RE as CUSTOM_ID_RE
+from .gestures.navgate import PinchGate
 from .gestures.navigator import Navigator, is_snap, samples_from
 from .lab.air_mouse import AirMouse
 from .platform import Platform, PlatformError
@@ -40,11 +42,29 @@ DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
 CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
 CAMERA_JOIN_TIMEOUT = 3.0        # 關／重開鏡頭時等舊的執行緒放開裝置多久（卡在驅動裡的話，新的會在 DEVICE_GATE 前等它）
-# 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢。
-# end＝一次導覽的捏結束了：選過、換過頁、捏住一陣子、捏著動了一點才放開（放開不進入），都是在操作工具列，
-# 放開之後把手移開不能變成滑動（讓給手勢庫的那一次是 runtime 自己 abort 的，不經過這裡）
-NAV_TAKES_HAND = ("move", "page", "activate", "summon", "end")
+# 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢
+NAV_TAKES_HAND = ("move", "page", "activate", "summon")
+# 一次捏結束（end）的這幾種原因也算操作過工具列：選過、換過頁、進入了、展開了、捏住一陣子、捏著動了一點才放開（放開不進入）——
+# 放開之後把手移開不能變成滑動。收起來時捏一下又放開（hidden）、手剛伸進畫面（settle）、手出了畫面（lost）、
+# 讓給手勢庫（gesture）、被關掉的（off）不算：那不是在操作，不能吃掉接著的上滑（tests/test_summon.py）
+NAV_END_TAKES = ("move", "page", "done", "summoned", "held", "drag")
+# 手勢觸發了、綁的動作卻沒執行：為什麼（記一行 INFO、網頁的紀錄看得到；比 code 不比字）
+SKIP_WHY = {
+    "practice": "練習場開著：只練習、不執行",
+    "settings": "設定開著：手勢只顯示、不執行",
+    "lock": "手勢鎖著：只有解鎖的手勢會執行",
+    "nav": "這隻手正在操作工具列",
+    "cooldown": "剛觸發過，還在冷卻",
+}
 MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
+
+
+def _stroke_tried(ev) -> bool:
+    """手勢庫的事件：這隻手剛滑完一筆（觸發了、沒滑成、或武裝時間到時正在試）。"""
+    if ev.name != "clutch" or ev.phase != "end":
+        return False
+    reason = ev.data.get("reason")
+    return reason in ("fired", "missed", "spent") or (reason in ("timeout", "lost") and "miss" in ev.data)
 
 
 class GestureError(Exception):
@@ -102,6 +122,9 @@ class Runtime:
         self.locked = False  # 手勢鎖：雙手張開停住（ui.lock）切換；鎖著時手勢不執行任何動作
         # 用手操作工具列（捏住上下選、快速捏一下進入）：只送 nav 事件給網頁，不執行動作（gestures/navigator.py）
         self.navigator = Navigator(cfg.navigation)
+        self.pinch_gate = PinchGate()   # 哪一次捏是故意的（滑動途中手指靠在一起的不算；gestures/navgate.py）
+        self._nav_held: list = []       # 捏的試用期裡先扣著的導覽事件
+        self._nav_took: dict[str, float] = {}  # 導覽真的拿走這隻手到什麼時候（inf＝還在這一次捏裡）
         # 實驗室：空中滑鼠（預設關；lab/air_mouse.py）。真的動游標的只有 platform/mouse.py
         self.air = AirMouse(cfg.air_mouse, mousemod.for_platform(platform))
         self._air_hotkey_stop = None
@@ -241,12 +264,21 @@ class Runtime:
             time.sleep(step)
 
     def ui_show(self, menu: str | None = None, source: str = "ui") -> None:
+        # 手勢叫的、可是已經開著（例如上滑）：畫面不會變，網頁要另外給一個「收到了」（球閃一下、紀錄說「選單已經開著」）
+        already = menu is None and source == "gesture" and self._showing()
+        was = self.ui_visible
         self.ui_visible = True
+        if not was:
+            self._panel_visibility_changed()
+        ev = {"type": "ui", "op": "show", "menu": menu, "source": source}
+        if already:
+            ev["already"] = True
+            log.info("叫出選單（來源 %s）：選單已經開著", source)
         if self.shell is not None:
-            self.shell.expand(source)  # 先把視窗擺回來，網頁再播「升起來」
-            self.hub.publish({"type": "ui", "op": "show", "menu": menu, "source": source})
+            self.shell.expand(source)  # 先把視窗擺回來（已經開著也再擺一次、拿前景），網頁再播「升起來」
+            self.hub.publish(ev)
             return
-        self.hub.publish({"type": "ui", "op": "show", "menu": menu, "source": source})
+        self.hub.publish(ev)
         if self.platform.supports_windows:
             if not self.platform.focus_window(WINDOW_TITLE):
                 self.open_window()
@@ -259,8 +291,22 @@ class Runtime:
         elif self.hub.client_count == 0:
             self.open_window()
 
+    def _showing(self) -> bool:
+        """啟動器現在真的看得到（叫出來會不會有變化）。瀏覽器視窗：要在前景才算（縮小、被蓋住的叫出來會變）。"""
+        if self.shell is not None:
+            return self.shell.is_visible()
+        if self.platform.supports_windows:
+            try:
+                return self.platform.is_window_foreground(WINDOW_TITLE)
+            except Exception:  # noqa: BLE001 — 問不到就當作看不到（照常叫出來）
+                return False
+        return self.ui_visible and self.hub.client_count > 0
+
     def ui_hide(self, source: str = "ui") -> None:
+        was = self.ui_visible
         self.ui_visible = False
+        if was:
+            self._panel_visibility_changed()
         self.hub.publish({"type": "ui", "op": "hide", "source": source})
         if self.shell is not None:
             self.shell.collapse(source)  # 網頁先沉下去，外殼再縮成一條／藏到系統匣
@@ -268,11 +314,30 @@ class Runtime:
         self.platform.minimize_window(WINDOW_TITLE)
 
     def set_panel(self, panel: str) -> None:
+        if panel != self.panel:
+            log.info("畫面：%s → %s", self.panel, panel)
         self.panel = panel
         self._sync_engine()  # 練習場：所有手勢都評估（但不執行）；離開就回到只評估有綁的
         shell = getattr(self, "shell", None)
         if shell is not None and hasattr(shell, "set_panel"):
             shell.set_panel(panel)
+
+    def panel_shown(self) -> str:
+        """看得到的大畫面：開著但啟動器收起來了（快捷鍵收的）就不算——收起來的練習場、設定不該擋住叫出來的手勢。"""
+        return self.panel if self.ui_visible else "none"
+
+    def _panel_visibility_changed(self) -> None:
+        if self.panel != "none":
+            self._sync_engine()  # 練習場收起來了：回到只評估有綁的；叫出來：又是全部
+
+    def _skip_reason(self, action_id: str | None, source: str = "gesture") -> str | None:
+        """這個綁定現在為什麼不執行（None＝照常執行）。設定畫面自己的「試試」（source＝simulate）照舊會執行。"""
+        panel = self.panel_shown()
+        if panel == "practice" or (panel == "settings" and source != "simulate"):
+            return panel
+        if self.locked and action_id != "ui.lock":
+            return "lock"
+        return None
 
     def ui_toggle(self, source: str = "ui") -> None:
         if self.shell is not None:
@@ -306,6 +371,8 @@ class Runtime:
 
     def run_action(self, action_id: str, source: str = "ui") -> ActionResult:
         result = self.dispatcher.run(action_id, source)
+        if not result.ok:
+            log.info("動作 %s 沒做成（來源 %s）：%s", action_id, source, result.message)
         ev = result.public()
         if ev.get("output") and len(ev["output"]) > 4000:
             ev["output"] = ev["output"][:4000] + "\n…"
@@ -313,23 +380,33 @@ class Runtime:
         return result
 
     def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False,
-                       hand: str | None = None) -> str | None:
+                       hand: str | None = None, skip: str | None = None) -> str | None:
         """一個手勢（不管是鏡頭看到的還是模擬的）→ 查綁定 → 執行。名字用正式名稱（舊名字 swipe_up 也收）。
 
-        - 練習場開著時：只告訴網頁「看到了什麼」，**不執行**（練習的時候不該真的切桌面）。
+        - 練習場、設定開著（而且看得到）時：只告訴網頁「看到了什麼」，**不執行**（練習、改綁定的時候不該真的切桌面）。
         - 手勢鎖著時：只有綁到 ui.lock 的手勢（預設是雙手張開停住）會執行，其他都不做。
+        - ``skip``：鏡頭那一層已經決定不執行（這隻手正在操作工具列、空中滑鼠）。
+
+        有綁動作卻沒執行的，記一行 INFO（「上滑被略過：這隻手正在操作工具列」），網頁的紀錄也寫原因（``why``）。
         """
         gesture = registry.canonical(gesture)
         action_id = self.config.resolve_binding(gesture, hand)
         action = self.config.action(action_id) if action_id else None
-        practice = self.panel == "practice"
+        why = skip or self._skip_reason(action_id, source)
+        practice = why == "practice"
         locked = self.locked and action_id != "ui.lock"
+        name = self.gesture_name(gesture)
         self.hub.publish({
-            "type": "gesture", "gesture": gesture, "name": self.gesture_name(gesture), "hand": hand,
+            "type": "gesture", "gesture": gesture, "name": name, "hand": hand,
             "action": action_id, "label": action.label if action else "", "source": source, "blur": blur,
-            "practice": practice, "locked": locked,
+            "practice": practice, "locked": locked, "suppressed": why, "why": SKIP_WHY.get(why or "", ""),
         })
-        if action_id and not practice and not locked:
+        if not action_id:
+            return action_id
+        if why:
+            log.info("%s%s被略過：%s（綁的是 %s）", {"left": "左手", "right": "右手"}.get(hand or "", ""), name,
+                     SKIP_WHY.get(why, why), action_id)
+        else:
             self.executor.submit(self.run_action, action_id, source)
         return action_id
 
@@ -435,17 +512,30 @@ class Runtime:
             events = self.detector.update(t, hands)
             snap = self.detector.snapshot(t)
             # 2) 手勢庫：唯一會觸發動作的地方（只評估有綁的手勢；練習場全部；錄自訂手勢時什麼都不觸發）
-            fired = [e for e in self.engine.update(link.to_frame(t, self.detector.last)) if e.phase == "fire"]
+            lib = self.engine.update(link.to_frame(t, self.detector.last))
+            fired = [e for e in lib if e.phase == "fire"]
+            tried = {e.hand for e in lib if _stroke_tried(e)}  # 剛滑完一筆（成或沒成）的手
+            # 滑成了、可是這隻手剛觸發過（冷卻中）：手勢庫不 fire，這裡記下來說為什麼
+            cooling = [e for e in lib if e.name == "clutch" and e.phase == "end" and e.data.get("reason") == "spent"
+                       and e.data.get("cooling")]
             snap["lib"] = self.engine.snapshot()
             info = self.detector.hand_info() if self.config.camera.preview or self.panel != "none" else []
             # 3) 用手操作工具列、空中滑鼠要的每隻手的樣子（只有要用的時候才算）
             samples = samples_from(self.detector) if self.config.navigation.enabled or self.air.active else {}
+            palms = {h: (f.palm_center, f.palm_size) for h, f in self.detector.last.items()} if samples else {}
             recording = self.engine.recorder is not None
         both = any(e.kind == "gesture" and e.gesture == "both_palms" for e in events)
-        fired = self._hands_ui(t, samples, both, fired, recording)
+        fired, skipped = self._hands_ui(t, samples, both, fired, recording, palms, tried)
         for ev in fired:
             self.handle_gesture(ev.name, "gesture", blur=bool(ev.data.get("blur")),
                                 hand=ev.hand if ev.hand in HANDS else None)
+        for ev, why in skipped:
+            self.handle_gesture(ev.name, "gesture", blur=bool(ev.data.get("blur")),
+                                hand=ev.hand if ev.hand in HANDS else None, skip=why)
+        if self.panel_shown() != "practice":  # 練習場把每個 gesture 事件都算成一次 ✓：冷卻中的不送給它
+            for ev in cooling:
+                self.handle_gesture(ev.data["gesture"], "gesture", hand=ev.hand if ev.hand in HANDS else None,
+                                    skip="cooldown")
         for ev in events:
             hand = ev.data.get("hand")
             if ev.kind == "pinch_start":
@@ -487,8 +577,11 @@ class Runtime:
             return self.shell.is_visible()
         return self.ui_visible
 
-    def _hands_ui(self, t: float, samples: dict, both: bool, fired: list, recording: bool) -> list:
-        """鏡頭執行緒每一格：空中滑鼠、工具列導覽；回傳還要執行的手勢（正在操作的那隻手的手勢拿掉）。"""
+    def _hands_ui(self, t: float, samples: dict, both: bool, fired: list, recording: bool,
+                  palms: dict | None = None, tried: set | None = None) -> tuple[list, list]:
+        """鏡頭執行緒每一格：空中滑鼠、工具列導覽。回傳 (還要執行的手勢, [(不執行的手勢, 原因)])：
+        正在操作的那隻手的手勢不執行（原因記下來，網頁的紀錄看得到）。"""
+        skipped: list = []
         # 1) 空中滑鼠（實驗室）：雙手張開停住＝停（那一下不要同時把手勢鎖上）
         if self.air.active:
             if both or any(e.name == "two.both_open" for e in fired):
@@ -500,35 +593,102 @@ class Runtime:
                 for ev in self.air.update(t, samples):
                     self._air_event(ev)
         if t < self._air_both_until:
-            fired = [e for e in fired if e.name != "two.both_open"]
-        # 2) 工具列：鎖著、開著別的畫面（設定、練習場、手勢盒）、錄手勢、空中滑鼠開著時都不導覽；
+            fired = [e for e in fired if e.name != "two.both_open"]  # 那一下是「停空中滑鼠」（自己有 air_mouse stop 事件）
+        # 2) 工具列：鎖著、看得到別的畫面（設定、練習場、手勢盒）、錄手勢、空中滑鼠開著時都不導覽；
         #    --fake-camera 的合成手也不導覽（示範裡的捏會把焦點亂點、甚至把鏡頭關掉）
-        nav_on = (self.config.navigation.enabled and not self.locked and not recording and self.panel == "none"
+        nav_on = (self.config.navigation.enabled and not self.locked and not recording and self.panel_shown() == "none"
                   and not self.air.active and not self.fake_camera)
-        nav = self.navigator.update(t, samples, self._ui_visible()) if nav_on else self.navigator.abort(t, "off")
+        if nav_on:
+            # 只有故意的捏才給導覽（滑動途中手指靠在一起的不算；gestures/navgate.py）。
+            # 剛滑完一筆（成或沒成）的手：收手時手指放鬆的那一下不算捏
+            for hand in tried or ():
+                if self.pinch_gate.fired(hand, t):
+                    self._drop_pinch(hand, "stroke")
+            gated = self.pinch_gate.update(t, samples, palms or {})
+            for hand, why in self.pinch_gate.spoiled_now.items():
+                self._drop_pinch(hand, why)
+            nav = self._nav_pass(self.navigator.update(t, gated, self._ui_visible()))
+        else:
+            self.pinch_gate.reset()
+            self._nav_held.clear()
+            nav = self.navigator.abort(t, "off")
         for ev in nav:
-            if ev.op == "summon":
-                self.executor.submit(self.ui_show, None, "gesture")
-            if ev.op in NAV_TAKES_HAND and ev.hand in HANDS:
-                # 這隻手真的在操作工具列了：它之前的武裝（張開手舉起來自然會武裝）、停住全部作廢，
-                # 放開之後把手移開才不會變成滑動（engine.interrupt；tests/test_nav_runtime.py）
-                with self._det_lock:
-                    self.engine.interrupt(ev.hand, t)
-            self.hub.publish(ev.public())
+            self._nav_event(t, ev)
         # 3) 正在操作的那隻手：它的手勢不觸發（捏著上下移、指著、控制游標）。還沒動過的捏讓給手勢庫：
         #    綁了「OK」「捏」的停住照樣觸發，那一次捏就不算導覽（放開不會進入）
         owner = self.air.owner if self.air.active else None
         kept = []
         for e in fired:
             if owner and e.hand == owner:
-                continue
-            if self.navigator.yields(e.hand):
+                continue  # 控制游標的手：捏＝點、張開＝移動，它的手勢本來就不是手勢（不進紀錄）
+            if self.pinch_gate.pending(e.hand):
+                # 還在試用期的捏碰上這隻手的手勢（多半是滑動途中手指靠在一起）：手勢贏，這次捏作廢
+                self.pinch_gate.spoil(e.hand, "gesture")
+                self._drop_pinch(e.hand, "gesture")
+                kept.append(e)
+            elif self.navigator.yields(e.hand):
                 for ev in self.navigator.abort(t, "gesture"):
-                    self.hub.publish(ev.public())
+                    self._nav_event(t, ev)
                 kept.append(e)
-            elif not self.navigator.busy(e.hand, t):
+            elif self._nav_owns(e.hand, t):
+                skipped.append((e, "nav"))
+            else:
                 kept.append(e)
-        return kept
+        for e in kept:
+            if e.hand in HANDS and self.pinch_gate.fired(e.hand, t):  # 收手時手指放鬆的那一下不算捏
+                self._drop_pinch(e.hand, "gesture")
+        return kept, skipped
+
+    def _drop_pinch(self, hand: str, why: str) -> None:
+        """這次捏不是故意的：導覽那一次靜靜作廢（不進入、不算「剛操作過」），扣著的事件丟掉。"""
+        s = self.navigator.session
+        if s is not None and s.hand == hand:
+            self.navigator.reset()
+        self._nav_held = [ev for ev in self._nav_held if ev.hand != hand]
+        log.debug("這次捏不算導覽（%s 手，%s）", hand, why)
+
+    def _nav_pass(self, events: list) -> list:
+        """捏的試用期裡，那隻手的導覽事件先扣著；試用期過了（或停著放開＝捏一下）一起送出去。"""
+        out = []
+        if self._nav_held and not self.pinch_gate.pending(self._nav_held[0].hand):
+            out, self._nav_held = self._nav_held, []
+        for ev in events:
+            if self.pinch_gate.pending(ev.hand):
+                self._nav_held.append(ev)
+            else:
+                out.append(ev)
+        return out
+
+    def _nav_event(self, t: float, ev) -> None:
+        """一個要送給網頁的導覽事件；真的在操作的（選、換頁、進入、展開、操作過才結束的那一次）把那隻手的武裝作廢。"""
+        if ev.op == "summon":
+            self.executor.submit(self.ui_show, None, "gesture")
+        took = ev.op in NAV_TAKES_HAND or (ev.op == "end" and ev.data.get("reason") in NAV_END_TAKES)
+        if took and ev.hand in HANDS:
+            # 這隻手真的在操作工具列了：它之前的武裝（張開手舉起來自然會武裝）、停住全部作廢，
+            # 放開之後把手移開才不會變成滑動（engine.interrupt；tests/test_nav_runtime.py）
+            with self._det_lock:
+                self.engine.interrupt(ev.hand, t)
+        if ev.op in NAV_TAKES_HAND and ev.hand in HANDS:
+            self._nav_took[ev.hand] = math.inf
+        elif ev.op == "point" and ev.hand in HANDS:
+            self._nav_took[ev.hand] = max(self._nav_took.get(ev.hand, -math.inf), t + self.navigator.cfg.after)
+        elif ev.op == "end" and self._nav_took.get(ev.hand) == math.inf:
+            self._nav_took[ev.hand] = t + self.navigator.cfg.after
+        self.hub.publish(ev.public())
+
+    def _nav_owns(self, hand: str | None, t: float) -> bool:
+        """導覽真的拿走了這隻手：正在捏而且做過事、食指模式正指著、或剛做完事的 ``after`` 秒內。
+        什麼都沒做的捏（收起時捏一下又放開）放開後不算：沒有東西要保護，不能吃掉接著的上滑。"""
+        nv = self.navigator
+        if hand not in HANDS or not nv.busy(hand, t):
+            return False
+        s = nv.session
+        if s is not None and s.hand == hand:
+            return True  # 正在捏，而且不讓給手勢庫（yields 是 False：選過、換過頁、展開了）
+        if nv.point_hand == hand:
+            return True
+        return self._nav_took.get(hand, -math.inf) > t
 
     def air_public(self) -> dict[str, Any]:
         """空中滑鼠給網頁的狀態：``status``＝off｜active｜paused（``active``＝開著，含暫停）、``hint``＝frame｜region｜""。"""
@@ -688,7 +848,7 @@ class Runtime:
         cfg = self.config
         with self._det_lock:
             self.engine.set_config(link.engine_config(cfg.detector, cfg.gesture_params))
-            self.engine.set_enabled(link.enabled_for(cfg.bindings, self.panel))
+            self.engine.set_enabled(link.enabled_for(cfg.bindings, self.panel_shown()))
 
     def _gesture_meta(self) -> dict[str, dict]:
         """每個手勢的名字、圖示（給網頁的紀錄、練習場）；呼叫的人要拿著 ``_det_lock``。"""

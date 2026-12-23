@@ -62,7 +62,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG（`tests/test_web.py` 掃）。
 - 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來
   （`lab.js` 用 `window.GTSettingsExtra` 往設定畫面加「用手操作工具列」「實驗室」兩頁；`nav.js` 畫用手操作的焦點、空中滑鼠的橫幅）；
-  開著時要告訴 server（`POST /api/ui/panel`）：外殼不自動收起、練習場裡手勢不執行。
+  開著時要告訴 server（只經過 `app.js` 的 `core.syncPanel()`：一個接一個送、重新連上時更正）：外殼不自動收起、
+  練習場與設定開著（而且看得到：`runtime.panel_shown()`）時手勢只顯示、不執行（設定自己的「試試」照舊）。
 - 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、對話框、抽屜、顯示／收起），畫面是 layout 的事——
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
   動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
@@ -78,6 +79,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
   **用手操作工具列**（捏住上下選、快速捏一下進入、左右換頁；放開本身什麼都不做）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
   網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
+  **哪一次捏算導覽**（停著捏住才算，滑動途中手指靠在一起的不算）只在 `gestures/navgate.py`（runtime 在 tracker 與 navigator 之間過它）；
+  手勢觸發了卻沒執行的原因只在 `runtime.SKIP_WHY`（記一行 INFO、紀錄看得到）；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
@@ -110,7 +113,7 @@ gesture_toy/
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
-                navigator（用手操作工具列：只送 nav 事件）、camera（選配）、model、
+                navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、camera（選配）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋

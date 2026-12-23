@@ -1752,7 +1752,7 @@
       root.classList.remove('is-leaving');
       void root.offsetWidth;
       root.classList.add('is-in');
-      api('/api/ui/panel', { panel: 'settings' }).catch(() => {});
+      core.syncPanel();
       return load().then(() => {
         stack = [{ view: 'home' }];
         if (opts.edit && byId[opts.edit]) {
@@ -1771,7 +1771,7 @@
       root.classList.remove('is-in');
       root.classList.add('is-leaving');
       document.body.classList.remove('has-settings');
-      api('/api/ui/panel', { panel: 'none' }).catch(() => {});
+      core.syncPanel();
       setTimeout(() => { if (!openNow) { root.hidden = true; root.classList.remove('is-leaving'); } }, core.reduceMotion.matches ? 0 : 260);
     }
 

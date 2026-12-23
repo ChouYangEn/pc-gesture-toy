@@ -55,6 +55,7 @@ DWMWA_EXTENDED_FRAME_BOUNDS = 9
 SWP_NOSIZE = 0x0001
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
+HWND_TOPMOST = -1      # SetWindowPos 的 hWndInsertAfter：放到「永遠在最上層」那一層的最上面
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
 
 MOD_ALT = 0x0001
@@ -508,12 +509,16 @@ class WindowsPlatform(Platform):
         return visible
 
     def place_window(self, title: str, rect) -> bool:
+        """擺到 ``rect``、不搶焦點。縮到工作列的（``dock = "minimize"``、Win+D）先放回來，
+        而且放到最上層那一層的最上面：別的「永遠在最上層」的視窗蓋著時，叫出來也看得到。"""
         hwnd = self.find_window(title)
         if hwnd is None:
             return False
+        u = self.api.user32
         with self._per_monitor_dpi():
-            self.api.user32.SetWindowPos(hwnd, None, rect.left, rect.top, rect.width, rect.height,
-                                         SWP_NOZORDER | SWP_NOACTIVATE)
+            if u.IsIconic(hwnd):
+                u.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+            u.SetWindowPos(hwnd, HWND_TOPMOST, rect.left, rect.top, rect.width, rect.height, SWP_NOACTIVATE)
         return True
 
     def set_tool_window(self, title: str) -> bool:
