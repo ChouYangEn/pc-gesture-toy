@@ -863,7 +863,7 @@ OWNER_SUITES = [
     ("A13", "tests/test_kits.py", ""),   # P5 併回了
     ("A17", "tests/test_mouse_buttons.py", ""),   # P2 併回了
     ("A17", "tests/test_cursor_realism.py", ""),   # P2 併回了
-    ("A18", "tests/test_myfiles.py", "P9"),
+    ("A18", "tests/test_myfiles.py", ""),   # P9 併回了
     ("A18", "tests/test_history.py", ""),   # P11 併回了
 ]
 
