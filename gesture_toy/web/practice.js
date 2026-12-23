@@ -21,7 +21,7 @@
   const FINGERS = [['thumb', '拇'], ['index', '食'], ['middle', '中'], ['ring', '無'], ['pinky', '小']];
   const DRILL = [
     { key: 'arm', title: '解鎖', icon: 'hand', anim: 'arm', need: 3,
-      how: '張開手掌（五指打開），對著鏡頭停住 0.5 秒：圈跑滿、變綠就是解鎖了。解鎖之後 2 秒內的滑動才算數。' },
+      how: (g) => '張開手掌（五指打開），對著鏡頭停住 ' + g.arm_hold + ' 秒：圈跑滿、變綠就是解鎖了。解鎖之後 ' + g.arm_window + ' 秒內的滑動才算數。' },
     { key: 'motion.swipe_up', title: '上滑', icon: 'arrow-up', anim: 'up', need: 3,
       how: '先解鎖，再把手往上滑一段（不用很快）。手指放鬆、滑出畫面上緣都沒關係。' },
     { key: 'motion.swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先解鎖，再往左揮一段。' },
@@ -29,20 +29,20 @@
     { key: 'pinch', title: '快速捏一下', icon: 'pinch', anim: 'pinch', need: 3,
       how: '拇指尖很快碰一下食指尖就放開，手不要動。這是工具列的「進入」、手勢盒的「執行」；捏住不放、捏著移動都不算。' },
     { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1,
-      how: '兩隻手都張開、一起停住 1 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
+      how: (g) => '兩隻手都張開、一起停住 ' + g.both_hold + ' 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
   ];
   const DIR_WORD = { up: '往上', down: '往下', left: '往左', right: '往右' };
   const SWIPE_DIR = { 'motion.swipe_up': 'up', 'motion.swipe_down': 'down', 'motion.swipe_left': 'left', 'motion.swipe_right': 'right' };
   const LEVEL_NAME = { easy: '容易', normal: '一般', strict: '嚴格' };
   // 沒滑成的原因（server 的 miss 事件：reason＋數字），用白話說「怎麼改」
   const MISS_TIP = {
-    too_slow: (d) => '太慢了：' + (d.limit ? d.limit + ' 秒內' : '快一點') + '滑完' + (d.seconds ? '（這次用了 ' + d.seconds + ' 秒）' : '') + '。',
+    too_slow: (d) => '太慢了：' + (d.limit ? window.GTNum(d.limit) + ' 秒內' : '快一點') + '滑完' + (d.seconds ? '（這次用了 ' + window.GTNum(d.seconds) + ' 秒）' : '') + '。',
     too_short: (d) => '距離不夠：再' + (DIR_WORD[d.direction] || '遠') + ' ' + Math.max(1, shortCm(d)) + ' 公分'
       + (d.distance ? '（這次走了要的 ' + Math.round(d.distance * 100) + '%）' : '') + '。',
     diagonal: (d) => '斜掉了：直直地' + (DIR_WORD[d.direction] || '往一個方向') + '，不要斜著滑。',
     exited_early: () => '手跑出畫面太早：從畫面中間開始滑，或坐遠一點（滑出去之前要先走一段）。',
-    too_early: (d) => '還沒解鎖就滑了：先張開手掌停住 ' + (d.need || 0.5) + ' 秒，等圈跑滿、變綠再滑。',
-    closed: (d) => '手掌一動就合起來了：解鎖前要張開停住 ' + (d.need || 0.5) + ' 秒；解鎖後滑的時候手可以放鬆。',
+    too_early: (d) => '還沒解鎖就滑了：先張開手掌停住 ' + window.GTNum(d.need || 0.5) + ' 秒，等圈跑滿、變綠再滑。',
+    closed: (d) => '手掌一動就合起來了：解鎖前要張開停住 ' + window.GTNum(d.need || 0.5) + ' 秒；解鎖後滑的時候手可以放鬆。',
   };
   const FREE_NEED = 3;
   const FOPT = '__fingers';   // 「任選」的下拉選單裡代表「手指組合（用選擇器挑）」的那一項
@@ -76,6 +76,11 @@
     let lastTry = null;        // 上一次滑動的結果（量表停在那一次）：{ok, reason, data, at}
 
     // ---------------------------------------------------------------- 共用
+    // 設定裡實際生效的秒數（說明文字一律用這裡的，不寫死）
+    function timing() {
+      const g = (S.config || {}).gestures || {};
+      return { arm_hold: core.num(g.arm_hold || 0.5), arm_window: core.num(g.arm_window || 2.5), both_hold: core.num(g.both_hold || 1) };
+    }
     function camOff() { return !core.camOn(); }
     function camNote(text) {
       const n = el('div', 'pr-cam');
@@ -93,7 +98,7 @@
     function gname(id) { return core.gestureMeta(id).text; }
     function handState(name) {
       const d = ((S.det || {}).hands || {})[name];
-      const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
+      const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
       const seen = (S.hands || []).find((x) => x.hand === name);
       const lib = libHand(name);
       if (!seen) return { text: '沒看到', tone: 'off' };
@@ -184,11 +189,7 @@
         head.append(el('small', '', '第 ' + (step + 1) + ' 步，共 ' + DRILL.length + ' 步'), el('b', '', s.title), dots(n, s.need));
         const top = el('div', 'pr-card-top');
         top.append(hint, head);
-        let text = s.how;
-        const gc = (S.config || {}).gestures || {};
-        // 說明裡的秒數照設定檔（靈敏度「容易」的武裝時間是 2.5 秒，不是寫死的 2 秒）
-        if (s.key === 'two.both_open') text = text.replace('1 秒', (gc.both_hold || 1) + ' 秒');
-        if (s.key === 'arm') text = text.replace('0.5 秒', (gc.arm_hold || 0.5) + ' 秒').replace('2 秒內', (gc.arm_window || 2.5) + ' 秒內');
+        const text = typeof s.how === 'function' ? s.how(timing()) : s.how;
         card.append(top, el('p', 'pr-how', text));
         const dir = swipeDir(s.key);
         if (dir) card.append(swipeDemo(dir), meterBox(dir), levelLine());
@@ -464,7 +465,7 @@
       // 時間的尺是「一筆最多幾秒」；太慢的提示另外說這個距離要幾秒內滑完
       const secs = d && d.seconds !== undefined ? d.seconds : 0;
       const limit = d && (d.max_time || d.limit) ? (d.max_time || d.limit) : 0;
-      setBar(meter.time, limit ? secs / limit : 0, limit ? secs.toFixed(1) + ' / ' + limit + ' 秒' : '');
+      setBar(meter.time, limit ? secs / limit : 0, limit ? secs.toFixed(1) + ' / ' + core.num(limit) + ' 秒' : '');
       meter.time.fill.dataset.over = limit && secs > limit ? 'true' : 'false';
     }
 
@@ -550,7 +551,7 @@
       });
       head.append(sub, pick);
       body.append(head);
-      if (S.locked) body.append(el('p', 'box-warn', '手勢鎖著：捏不會執行。雙手張開停住 1 秒解開。'));
+      if (S.locked) body.append(el('p', 'box-warn', '手勢鎖著：捏不會執行。雙手張開停住 ' + timing().both_hold + ' 秒解開。'));
       if (camOff()) body.append(camNote('鏡頭關著：開鏡頭就能用手指；現在用滑鼠點。'));
       const area = el('div', 'box-area');
       area.id = 'box-area';
