@@ -14,8 +14,28 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 | 有人改了 HTTP 請求的內容 | 叫 server 執行**任意**指令、網址、路徑 | API 只收「設定檔裡的 id」，沒有收指令的端點 |
 | 鏡頭 | 影像外流 | 影像不落地、不上網、不送給網頁 |
 
-**不在範圍內**：已經能在你電腦上執行程式、或能改 `config/actions.toml` 的人——他本來就能做任何事。
+**不在範圍內**：已經能在你電腦上執行程式、或能改你的設定檔（`%APPDATA%\GestureToy\actions.toml`）的人——他本來就能做任何事。
 設定檔是可信的（它就是「你允許 GestureToy 做什麼」的清單）。
+
+### 有了設定畫面之後：多了什麼風險（老實說）
+
+以前網頁只能「用 id 跑設定檔裡已經有的東西」。現在網頁上的**設定畫面可以改設定檔**，等於可以新增一個 CLI 動作再用 id 跑它。
+所以：**拿到這次啟動的 token 的人，就能在你的電腦上執行任意指令。** token 是唯一的一道鎖，下面說明它為什麼拿不到、
+還有哪些東西在旁邊一起擋：
+
+| 攻擊者想… | 為什麼不行 |
+|---|---|
+| 從他的網頁直接 `fetch` 設定 API | 沒有 token：403。帶自訂 header 的跨來源請求要先過 preflight，我們不回 CORS；有 Origin 而且不是自己就 403；`Sec-Fetch-Site: cross-site` 就 403 |
+| 用 HTML 表單、`text/plain` 偷送 POST | 不是 `application/json`：415（簡單請求送不出這個型別） |
+| DNS rebinding 讓他的網域變成同源 | Host 不是 `127.0.0.1:<port>`／`localhost:<port>`：403（連首頁都拿不到） |
+| 偷 token | token 只在 GestureToy 自己開的視窗網址裡出現一次，頁面一載入就搬進 `sessionStorage`、從網址列拿掉；不寫進 log（access log 關掉）、只印在主控台。別的網站讀不到別的來源的 `sessionStorage`；我們的頁面不載入任何外部腳本（CSP `script-src 'self'`、沒有 inline script），設定檔來的字一律 `textContent`，所以沒有 XSS 的入口把它讀出去 |
+| 上傳一個帶腳本的 SVG 圖示、讓它在我們的來源執行 | 見下面「自己的圖示」：白名單過濾、只用 token 拿（直接打開那個網址是 403）、送出時帶 `sandbox` 的 CSP、只放進 `<img>`（`<img>` 裡的 SVG 不跑腳本） |
+| 塞一個看起來合法、其實危險的設定 | 寫入一律過**讀檔同一個驗證器**（`config.parse`）：argv 一定是 list（`"calc & del"` 這種一整串字串直接拒絕）、不認得的欄位拒絕、網址擋 `javascript:` `data:` `file:`、瀏覽器帳號名擋 `--user-data-dir=` 這種注入、圖示名稱只收 `img:<16 位十六進位>.<副檔名>`、長度與數量都有上限 |
+| 塞一個超大的請求拖垮它 | 請求內容最大 1 MB（`server.MAX_BODY`，看 Content-Length，也數實際收到的位元組）；設定檔最大 512 KB；圖示 256 KB |
+| 趁你用記事本改檔時覆蓋 | 寫入要帶讀到的版本（檔案內容的 SHA-256），對不上就 409，不寫 |
+
+**還是不在範圍內**：已經能在你電腦上跑程式的人（他直接改檔案就好）、你自己把 token 貼給別人。
+「存檔並試跑」**不是**一個執行請求內容的端點：它是「先存檔（過驗證）→ 再用 id 跑」兩個請求，執行的路跟以前一樣只有 `POST /api/actions/{id}`。
 
 ## 本機 server 的規則（`gesture_toy/server.py`）
 
@@ -34,8 +54,9 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 5. **POST 一定要 `Content-Type: application/json`**，否則 415。HTML 表單與 `text/plain` 的「簡單請求」送不出這個型別，
    所以不經 preflight 的跨站 POST 一律進不來。
 6. **沒有 CORS**：不送 `Access-Control-Allow-*`，preflight 不回應（403）。
-7. **只能用 id 觸發設定檔裡的動作**：`POST /api/actions/{id}`。id 不在設定檔 → 404。請求內容就算塞了
+7. **執行只能用 id**：`POST /api/actions/{id}`。id 不在設定檔 → 404。請求內容就算塞了
    `argv`／`url`／`path` 也完全不看（`test_request_body_cannot_smuggle_a_command`）。
+   **寫設定的端點只寫檔、不執行任何東西**（`test_save_then_test_run_by_id_and_saving_never_runs_anything`）。
 8. **端點白名單**：`test_there_is_no_arbitrary_command_endpoint` 列出全部的路由；多加一個端點，測試就會失敗，
    逼你回頭想它安不安全。FastAPI 自動產生的 `/docs`、`/openapi.json` 也關掉了。
 
@@ -48,11 +69,51 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/gestures/{name}/simulate` | 模擬一個**已知名稱**的手勢（跟真的手勢走同一條綁定） |
    | `POST /api/camera` | `{"on": true｜false}` |
    | `POST /api/camera/install` | 一鍵安裝鏡頭套件。**沒有參數**：argv 寫死成 `[這個 python, -m, pip, install, -r, <repo>/requirements-camera.txt]`（`camera_install.pip_argv`、`shell=False`），只在 `.venv` 裡、Python 3.11～3.15、不是 exe 時才提供；請求內容一律不看（`test_endpoint_takes_no_parameters`）。進度用 SSE 的 `camera_install` 事件推 |
-   | `POST /api/ui/hide` | 把啟動器視窗縮小 |
+   | `POST /api/ui/hide` | 收起（原生視窗：縮成右邊一條／藏到系統匣；瀏覽器視窗：縮小） |
+   | `POST /api/ui/show` | 展開（點那一條光）。沒有參數 |
+   | `POST /api/ui/panel` | `{"panel": "none"｜"settings"｜"practice"｜"box"}`：網頁開了哪個大畫面（開著時不自動收起；練習場時手勢不執行） |
+   | `GET /api/gestures` | 能綁的手勢名稱（`gestures/registry.py`，唯一的清單） |
+   | `GET /api/settings` | 設定檔的內容（給設定畫面）、版本、備份清單、自己的圖示清單 |
+   | `POST /api/settings/apply` | `{"rev", "ops": [...]}`：一串修改（新增／改／刪動作、排序、綁定、`[app]` 等表）。過驗證器才寫，寫之前先備份 |
+   | `GET /api/settings/profiles` | 這台電腦上的瀏覽器帳號：**只有資料夾名與顯示名稱，沒有信箱** |
+   | `POST /api/settings/icons` | 上傳一張圖示（base64）。回 `img:<名字>` |
+   | `GET /api/icons/{name}` | 讀自己的圖示。名字要完全合格、檔案要在 `icons/` 裡；帶 `sandbox` CSP |
+   | `GET /api/settings/export` | 匯出整份（原樣）或 `?orb=<id>` 一顆球 |
+   | `POST /api/settings/import/preview`、`/import/apply` | 匯入 TOML／JSON：先算差異與驗證結果，套用時一樣過驗證器、要版本、先備份 |
+   | `POST /api/settings/backups/restore` | `{"name", "rev"}`：名字要符合 `actions-<時間>.toml`，只在 `backups/` 裡找 |
+   | `POST /api/settings/browse` | `{"kind": "file"｜"folder"｜"program"｜"audio"}`：開原生的選檔視窗，回傳**人選的**路徑；不讀、不開、不執行它 |
 
 9. **回應 header**：嚴格的 CSP（`default-src 'self'`、不准 inline script／style、`frame-ancestors 'none'`）、
    `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
    網頁裡設定檔來的文字一律用 `textContent` 放進畫面，不用 `innerHTML`。
+
+## 設定畫面的寫入（`gesture_toy/settings.py`）
+
+- 同一個驗證器：`Store.apply` 把修改套到 tomlkit 文件上，`tomlkit.dumps` 之後交給 `config.parse`，有任何問題就丟出、**一個字都不寫**
+  （`test_the_same_validator_as_the_loader_rejects_everything_bad`）。
+- 原子寫入（`.tmp` → `os.replace`、UTF-8）；寫之前先備份到 `backups/actions-<時間>.toml`，留 10 份
+  （`test_backups_are_kept_pruned_and_restorable`）。
+- 範例檔（`--config` 指到 repo 的 `actions.example.toml`）一律唯讀（`test_the_seed_is_never_written`）。
+- 保留註解：只改那一張表、那一個欄位（`test_edit_keeps_comments_and_layout`）。
+
+## 自己的圖示（`gesture_toy/icons.py`）
+
+- 看檔頭判斷格式（PNG、JPEG、ICO、WebP、SVG），不信副檔名；最大 256 KB；檔名是內容雜湊的前 16 位，上傳的檔名一個字都不用。
+- 讀的時候：名字要完全符合 `^[0-9a-f]{16}\.(png|jpg|svg|ico|webp)$`，解析後的路徑一定要在 `icons/` 裡（`..`、絕對路徑、大寫都 404）。
+- SVG：拒絕 `<!DOCTYPE>`／`<!ENTITY>`；只留畫圖用的元素與屬性，拿掉 `<script>`、`foreignObject`、`on*`、外部的 `href`、
+  `javascript:`／`data:`／外部 `url(...)`（`test_svg_is_sanitized`）。送出時 `Content-Security-Policy: default-src 'none'; sandbox`、`nosniff`。
+- 網頁用 token 把圖拿成 blob，再放進 `<img>`（頁面 CSP 的 `img-src` 加了 `blob:`）。
+
+## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）
+
+- argv 寫死：`[這個 python, -m, pip, install, --disable-pip-version-check, --progress-bar, off, -r, <repo>/requirements-camera.txt]`，
+  `shell=False`；端點沒有參數（`test_endpoint_takes_no_parameters`）。只在 `.venv` 裡、Python 3.11～3.15、不是 exe 時提供。
+- 從 PyPI 下載是 pip 的事（跟 start-camera.bat 一樣）；模型照舊固定版本＋SHA-256。
+
+## 原生視窗（`gesture_toy/shell/`）
+
+- pywebview 載入的是同一個本機網址（含 token），所以上面所有的檢查照樣適用；`private_mode=True`（不留 cookie、快取）。
+- 讀游標（`GetCursorPos`）只拿座標、不記錄；搬視窗只搬我們自己的（找視窗靠標題）。系統匣選單只呼叫 runtime 自己的函式。
 
 ## 執行指令的規則（`gesture_toy/platform/base.py`）
 
@@ -83,7 +144,10 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - 每一格畫面在 `gestures/camera.py` 的迴圈裡：翻轉 → 轉 RGB → 交給 MediaPipe → 拿到 21 個點 → **畫面就丟掉**。
   不寫檔、不編碼成圖片、不送到網路、不送給網頁。`test_camera_frames_never_leave_memory` 確認整個套件沒有
   `imwrite`／`imencode`／`VideoWriter`／`imshow`。
-- 網頁的預覽只拿到 21 個點的座標（`test_landmarks_are_points_only_never_images`），可以用 `[camera] preview = false` 關掉。
+- 網頁的預覽只拿到每隻手 21 個點的座標、指標位置、有沒有捏（`test_landmarks_are_points_only_never_images`），
+  可以用 `[camera] preview = false` 關掉（練習場、手勢盒開著時還是會送座標，它們就是要畫手）。
+- **手勢鎖**（雙手張開停住，或狀態球裡的開關）：鎖著時鏡頭還開著（才看得到解鎖的手勢），但任何手勢都不做事。
+  想讓鏡頭真的放開裝置，用鏡頭開關（關掉＝釋放裝置）。
 - 頁面的 `Permissions-Policy` 是 `camera=()`：網頁本身不能開鏡頭（鏡頭只在 Python 這邊）。
 - MediaPipe 在本機跑，不需要任何雲端服務。
 
@@ -98,9 +162,10 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 
 ## 啟動前的環境檢查（`start.bat`、`gesture_toy/doctor.py`）
 
-- `start.bat` 只做三件事：找 Python（`py -3`／`python`，3.11 以上）、建或修 `.venv`、呼叫
-  `python -m gesture_toy --doctor --fix`。**不裝任何東西到系統、不需要系統管理員**；沒有 Python 時只印出
-  `winget install Python.Python.3.12`，不替你執行。
+- `start.bat` 只做三件事：找 Python（先 `py -3.12`，範圍 3.11～3.15）、建或修 `.venv`、呼叫
+  `python -m gesture_toy --doctor --fix`。**不需要系統管理員**；沒有合適的 Python 時會**問你**（`choice`，Y／N）要不要執行
+  `winget install -e --id Python.Python.3.12 --scope user`，只有按 Y 才裝，而且只裝給這個 Windows 使用者；
+  `GESTURE_TOY_NONINTERACTIVE=1` 時一律不問、不裝。
 - `--fix` 只在 `.venv` 裡（`sys.prefix != sys.base_prefix`）才 `pip install -r requirements*.txt`，而且只在需要時
   （requirements 的雜湊對不上、或套件不見了）；argv list、`shell=False`。從 PyPI 下載套件是 pip 的事，
   第一次安裝與 requirements 改過時才會連網。

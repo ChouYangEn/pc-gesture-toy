@@ -101,8 +101,10 @@
   也不會混進你平常的分頁。`--window-size` 在 app 模式會套到同設定檔的所有視窗
   （[Microsoft Q&A](https://learn.microsoft.com/en-us/answers/questions/789851/how-can-i-make-msedge-in-app-mode-doesnt-rember-wi)），
   反正那個設定檔只有我們。找視窗靠精確的標題（`GestureToy ✦ Launcher`）。
-- **為什麼不用 Electron／WebView2／托盤程式**：要 build、要多裝東西；MVP 先用「本機 server ＋ 瀏覽器 app 模式」，
-  好不好用驗證完再說。
+- **一開始為什麼不用 Electron／WebView2／托盤程式**：要 build、要多裝東西；MVP 先用「本機 server ＋ 瀏覽器 app 模式」。
+  第二輪（擁有者要「永遠浮在旁邊、縮在邊上、系統匣」）改用 **pywebview**：純 Python、Windows 上用系統內建的 WebView2，
+  載入同一個本機網頁，所以前端一行都不用改；系統匣用 **pystray**（純 Python）。瀏覽器 app 模式留著當退路。
+  視窗位置不用 pywebview 的 move／resize（不同縮放下單位不一致），一律用 Win32 的實體像素擺。
 
 ## 本機 server 的安全
 

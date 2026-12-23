@@ -5,9 +5,15 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 快捷鍵、CLI 工具、網址（影片連結、指定瀏覽器帳號、無痕視窗也可以）、資料夾、程式。
 
 - **滑鼠鍵盤就能完整使用**，鏡頭是選配，關掉一樣好用。
-- **鏡頭手勢**（選配）：張開手掌停 0.5 秒＝武裝，之後 2 秒內往上滑叫出啟動器、左右快揮切換虛擬桌面。
-- **全部是資料**：動作、選單、手勢綁定都寫在 `config/actions.toml`，改完存檔幾秒內自動套用，不用改程式。
-- **雙擊 `start.bat` 就能開始**：它會先檢查環境、缺什麼就說怎麼補。
+- **每一顆球、每一個選項都是你的**：右下角的齒輪「設定」可以新增、改名、換圖示與顏色、拖拉排序、搬到別顆球；
+  CLI、網址（哪個瀏覽器、哪個帳號、無痕／有痕）、檔案、快捷鍵、媒體鍵與你自己的音樂都有表單；可以匯入匯出、每次存檔自動備份。
+- **一直都在，但不擋路**（Windows）：原生視窗永遠在最上層，收起時縮成螢幕右邊的一條光，滑鼠碰右邊停一下就展開、離開就收回；
+  也可以整個藏到系統匣。
+- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2 秒內往上滑叫出啟動器、左右快揮切換虛擬桌面；
+  兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、捏一下就執行。
+- **全部是資料**：動作、選單、手勢綁定都在你自己的 `actions.toml`（`%APPDATA%\GestureToy\`），設定畫面寫的就是它，
+  記事本改了存檔幾秒內也會自動套用。
+- **雙擊 `start.bat` 就能開始**：它會先檢查環境、缺什麼就說怎麼補（沒有 Python 會問你要不要幫你裝 3.12）。
 
 這是一個實驗：「這東西用起來到底爽不爽？」成功的定義是——一週後它還開著。
 
@@ -18,6 +24,22 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 | 叫出來的那一下（球彈上來的途中） | 指令輸出 | 寬視窗：球還是在右邊 |
 |---|---|---|
 | ![升起來](docs/screenshots/sidebar-rise.jpg) | ![指令輸出](docs/screenshots/sidebar-output.jpg) | ![寬視窗](docs/screenshots/sidebar-wide.jpg) |
+
+| 設定：右邊的球 | 編輯一個 CLI | 網址：瀏覽器、帳號、無痕 | 圖示 | 匯入前先看差異 |
+|---|---|---|---|---|
+| ![設定](docs/screenshots/settings.jpg) | ![CLI](docs/screenshots/settings-cli.jpg) | ![網址](docs/screenshots/settings-url.jpg) | ![圖示](docs/screenshots/settings-icons.jpg) | ![匯入](docs/screenshots/settings-import.jpg) |
+
+| 選單裡直接改（筆、右鍵） | 一鍵安裝鏡頭套件 | 安裝中 | 手勢盒：指＋捏 |
+|---|---|---|---|
+| ![筆](docs/screenshots/sidebar-pen.jpg) | ![要不要裝](docs/screenshots/camera-install.jpg) | ![安裝中](docs/screenshots/camera-install-progress.jpg) | ![手勢盒](docs/screenshots/gesture-box.jpg) |
+
+收起來縮成右邊一條光、滑鼠碰右邊就展開（原生視窗；示意圖是把兩張截圖放進一個假的桌面）：
+
+![收起與展開](docs/screenshots/edge-strip.jpg)
+
+練習場：兩隻手、每隻手現在的狀態、一步一步練（合成的手）：
+
+![練習場](docs/screenshots/practice.jpg)
 
 舊的方塊格版面還在（`[app] layout = "grid"`）：
 
@@ -31,10 +53,14 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 
 > 第一次試、以及一週的試用紀錄：照 [docs/trial-week.md](docs/trial-week.md) 的順序做。
 
-1. 下載：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`，或在 GitHub 上 **Code → Download ZIP** 解壓縮。
-2. **雙擊 `start.bat`**。要鏡頭手勢的話雙擊 **`start-camera.bat`**。
+兩條路，選一條：
 
-就這樣。它每次都會先檢查環境，一行一個結果，全部過了才啟動：
+- **exe（不用裝 Python）**：GitHub 上的 **Actions** → 最新一次成功的 Windows 建置 → **Artifacts** 下載 zip、解壓縮、
+  雙擊 `GestureToy.exe`。鏡頭套件與手部模型都包在裡面。（建置流程另外維護；名稱以 Actions 頁面上的為準。）
+- **start.bat（從原始碼跑）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），
+  **雙擊 `start.bat`**。要鏡頭手勢的話雙擊 **`start-camera.bat`**，或之後在 GestureToy 裡按鏡頭開關，它會問你要不要一鍵安裝。
+
+start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟動：
 
 | 開頭 | 意思 |
 |---|---|
@@ -54,17 +80,21 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 | 瀏覽器 | 有沒有 Edge／Chrome；網址動作指定的瀏覽器、帳號在不在 |
 | port | 沒人用 → 啟動。**GestureToy 已經在跑** → 不開第二個，直接把在跑的那個叫到前面。被別的程式佔用 → 告訴你改哪裡 |
 
-- 全部裝在 `.venv` 裡：**不需要系統管理員權限、不動系統的 Python**。
+- 全部裝在 `.venv` 裡：**不需要系統管理員權限、不動系統的 Python**（唯一的例外是你按 `Y` 讓它用 winget 裝 Python 3.12，
+  也只裝給你這個 Windows 使用者）。
+- 腳本、CI 用：`set GESTURE_TOY_NONINTERACTIVE=1` 之後跑 `start.bat check`，不會問任何問題、不會停下來等按鍵（問題一律當成「不要」）。
 - `start.bat check`：只檢查、不啟動。
 - 結束：關掉那個黑色視窗，或在裡面按 `Ctrl + C`（cmd 會問「終止批次工作嗎」，按 `Y`）。
 
 起來之後：
 
-- **全域快捷鍵 `Ctrl + Alt + Space`**：隨時叫出／收起啟動器。
+- **全域快捷鍵 `Ctrl + Alt + Space`**：隨時叫出／收起啟動器。收起來時它縮成螢幕右邊中間的一條光（原生視窗），
+  **滑鼠碰螢幕最右邊停 0.25 秒**也會展開，滑鼠離開 0.8 秒後自動收回。
 - 滑鼠：點球＝打開它的選項（一般動作的球＝直接執行）、點選項＝執行、點外面＝收回去。
 - 鍵盤：`↑ ↓` 在球之間移動、`←`／`Enter` 打開選項並走進去、`↑ ↓` 選、`Enter` 執行（選單就往下展開）、
-  `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起、`C` 開關鏡頭。
-- 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`）。
+  `→`／`Esc` 退回一層、`1`–`9` 直接按、`Esc`（什麼都沒開時）收起、`C` 開關鏡頭、`,` 設定。
+- 選單裡任何一列：滑鼠停著右上角會出現一支筆（或按右鍵）＝直接編輯它；網址會直接跳到網址那一格。
+- 第一次開鏡頭會下載 MediaPipe 的手部模型（約 7.8 MB，只有一次，驗過 SHA-256 後存在 `var\models\`；exe 版本已經包好了）。
 
 ### 用 PowerShell 或手動
 
@@ -99,14 +129,37 @@ python run.py                          # 等於 python -m gesture_toy
 
 ---
 
-## 改設定：綁快捷鍵、CLI 工具、網址
+## 讓它變成你的：設定畫面
 
-```powershell
-Copy-Item config\actions.example.toml config\actions.toml
-notepad config\actions.toml
-```
+右邊最下面的**齒輪**（或按 `,`、或狀態球點開 →「設定」）。改完按「儲存」**馬上生效**。
 
-`config/actions.toml` 不進版控，是你自己的。存檔後**幾秒內自動重新載入**；寫錯的話網頁上方會列出
+| 想做 | 在哪裡 |
+|---|---|
+| 加一顆球、改名字、換顏色、換圖示 | 首頁「新增一顆球」（一組選項＝點了往左展開；一個動作＝點了直接執行）；點一顆球 →「外觀」 |
+| 排順序 | 拖左邊的把手，或用每一列的上下箭頭（鍵盤也行） |
+| 球裡放東西、搬到別顆球、拿掉、刪除 | 點一顆球 →「新增項目」；每一列右邊的盒子圖示 →「搬過去／從這顆球拿掉／刪除」（刪除前會告訴你哪些地方會跟著變） |
+| 一個 CLI 工具 | 類型選「CLI／程式」：程式（可以「瀏覽…」）、**參數一格一個**（不會經過 shell）、在哪個資料夾跑、怎麼跑（顯示輸出／開了就不管／新主控台）；「存檔並試跑」 |
+| 一個網址、影片、播放清單 | 類型選「網址」：網址、**哪個瀏覽器**、**哪個帳號**（下拉選單列出這台電腦上的 Chrome／Edge／Firefox 帳號）、**有痕／無痕** |
+| 打開檔案、資料夾、程式 | 類型選「開啟」，「瀏覽…」會開 Windows 的選檔視窗 |
+| 快捷鍵 | 類型選「快捷鍵」→「按下組合鍵」直接錄；Win 鍵的組合瀏覽器錄不到，用打的（`ctrl + win + right`） |
+| 音樂 | 類型選「媒體」：媒體鍵（播放／暫停、上一首、下一首、停止、大小聲、靜音，不要的直接刪）、**我的音樂（網址）**、**我的音樂（檔案）** |
+| 子選單 | 類型選「選單」；選單裡的選單在右邊會原地再往下展開一層 |
+| 圖示 | 內建 70 多個（可以搜尋）、emoji，或**上傳自己的圖**（PNG／JPG／SVG／ICO，最大 256 KB） |
+| 手勢綁哪個動作 | 「手勢綁定」：每個手勢一個下拉選單；「分左右手」可以讓左手、右手做不同的事；「試試」不用開鏡頭 |
+| 分享一整組、搬到另一台 | 「匯入／匯出、備份」：匯出全部（原樣，含註解）或一顆球（連同它裡面所有東西）；匯入 TOML 或 JSON，**先看差異**（新增、取代、首頁多了什麼、手勢、設定）再套用 |
+| 改壞了 | 同一頁的「備份」：每次存檔前自動備份，留最近 10 份，一鍵還原（還原前也會先備份） |
+
+- **你的設定檔在 `%APPDATA%\GestureToy\actions.toml`**（macOS `~/Library/Application Support/GestureToy/`、Linux `~/.config/gesture-toy/`；
+  `GESTURE_TOY_HOME` 或 `--config` 可以改）。旁邊是 `backups\`（備份）與 `icons\`（你上傳的圖）。
+- 第一次啟動會從範例複製一份；以前放在 `config\actions.toml` 的會**自動搬過去**（舊的改名成 `actions.toml.moved` 留著），
+  主控台與畫面都會告訴你一次。repo 裡的 `config/actions.example.toml` 只是種子。
+- 設定畫面寫回檔案時**保留你的註解與排版**（只改那一張表、那一個欄位），先寫暫存檔再換掉（不會留下半個檔案）。
+  每次寫之前都用**跟讀檔同一個驗證器**檢查，有任何問題就整批不寫、把問題列給你。
+- 你同時用記事本改了檔案的話，設定畫面會說「在別的地方被改過了」並重新讀，不會蓋掉你手改的內容。
+
+## 手改設定檔（進階）
+
+記事本、VS Code 直接改 `%APPDATA%\GestureToy\actions.toml` 也可以。存檔後**幾秒內自動重新載入**；寫錯的話網頁上方會列出
 「哪一個動作、哪一個欄位、是不是打錯字」，舊的設定繼續用。也可以先跑 `python -m gesture_toy --check`。
 檔案用 UTF-8 存（VS Code、記事本預設都是；有沒有 BOM 都可以）。
 
@@ -201,9 +254,10 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
 - 按鍵名稱：`ctrl alt shift win`、`a`–`z`、`0`–`9`、`f1`–`f24`、`left right up down`、`enter esc tab space`、
   `home end pageup pagedown insert delete backspace`、`printscreen`、
   媒體鍵 `playpause nexttrack prevtrack mediastop mute volumeup volumedown`、標點 `comma period slash minus equal …`。
-- 內建圖示：`desktop-prev desktop-next desktop grid stack music play play-pause next volume-up volume-down mute
-  note folder terminal git globe gear scissors camera hand arrow-up arrow-down arrow-left arrow-right bolt star
-  home search lock clock moon toolbox code`。
+- 內建圖示：設定畫面的圖示庫裡看得到全部（可以搜尋）；常用的有 `desktop-prev desktop-next desktop grid stack music
+  play play-pause next prev volume-up volume-down mute headphones radio note folder terminal git globe gear scissors
+  camera hand mail chat calendar book cloud download coffee game star home search lock clock moon toolbox code`。
+  自己上傳的圖寫成 `icon = "img:<16 位雜湊>.png"`（由設定畫面產生）。
 
 選單首頁的順序寫在 `[launcher] items = [...]`；不寫的話就是「不在子選單裡的動作」照檔案順序。
 
@@ -244,8 +298,44 @@ swipe_right = "desktop-next"
 swipe_down = "media"          # 綁到一個 menu＝叫出啟動器並直接打開那一顆球（第二層的選單會打開它的球並展開它）
 ```
 
-可用的手勢：`swipe_up`、`swipe_down`、`swipe_left`、`swipe_right`。狀態球點開後，每個手勢旁的「試試」
-可以不開鏡頭就試綁定（grid 版面在左邊的卡片上）。
+可用的手勢：`swipe_up`、`swipe_down`、`swipe_left`、`swipe_right`、`both_palms`（雙手張開停住）。設定畫面的「手勢綁定」
+列的是全部（同一份清單：`GET /api/gestures`）。
+
+**分左右手**：名字前面加 `left.` 或 `right.`，只綁那一隻手；沒加的＝哪隻手都可以。先找有手的、再找沒手的：
+
+```toml
+[gestures.bindings]
+swipe_left = "desktop-prev"        # 哪隻手都可以
+"right.swipe_left" = "media"       # 但右手的左揮改成打開媒體（有點的名字在 TOML 裡要加引號，或寫成 right.swipe_left 也行）
+both_palms = "ui.lock"             # 雙手張開停住 1 秒：手勢鎖（鎖著時手勢不做任何事，再比一次解開）
+```
+
+內建動作：`ui.show`、`ui.hide`、`ui.toggle`、`ui.lock`（手勢鎖）、`ui.box`（手勢盒）、`ui.practice`（練習場）。
+狀態球點開後，每個手勢旁的「試試」可以不開鏡頭就試綁定（grid 版面在左邊的卡片上）。
+
+### 浮動、收起、系統匣（Windows 的原生視窗）
+
+Windows 上啟動器住在一個**原生的無邊框視窗**（pywebview＋WebView2，Windows 11 內建、Windows 10 通常跟 Edge 一起裝了）：
+永遠在最上層、不佔工作列與 Alt+Tab。
+
+| 怎麼叫出來 | 怎麼收起來 |
+|---|---|
+| 滑鼠碰**主螢幕最右邊**停 `edge_dwell` 秒（不搶焦點，你原本的視窗還是在前面） | 滑鼠離開視窗 `collapse_delay` 秒（只有 `dock = "edge"`；開著設定、練習場時不收） |
+| 點右邊那一條光 | `Esc`、最下面的「收起」、再按一次快捷鍵 |
+| `Ctrl+Alt+Space`、上滑手勢、系統匣「顯示」（會拿到焦點，鍵盤可以直接用） | |
+
+```toml
+[app]
+shell = "auto"         # auto（Windows 上用原生視窗）| webview | browser（以前的 Edge／Chrome app 視窗）
+dock = "edge"          # 收起時：edge＝縮成右邊一條 | tray＝整個藏到系統匣 | minimize＝縮到工作列
+edge_reveal = true     # 滑鼠碰右邊就展開
+edge_dwell = 0.25      # 停多久（秒）
+collapse_delay = 0.8   # 離開多久收起（秒）
+tray = true            # 系統匣圖示：顯示／設定／鏡頭開關／結束
+```
+
+也可以在「設定 → 浮動與收起」改。沒有 pywebview 或 WebView2 時會自動退回瀏覽器視窗（`start.bat check` 會說）。
+系統匣的「結束」會關掉整個 GestureToy；從 start.bat 跑的話關掉那個黑色視窗也可以。
 
 ### 其他設定
 
@@ -275,7 +365,11 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 
 ---
 
-## 鏡頭：開、關、隱私
+## 鏡頭：安裝、開、關、隱私
+
+- **還沒裝鏡頭套件**：按鏡頭開關（或 `C`）會問「要現在幫你裝嗎？」（MediaPipe＋OpenCV 約 130 MB，再加手部模型 8 MB）。
+  按「幫我裝」就在 GestureToy 自己的 `.venv` 裡 `pip install -r requirements-camera.txt`、下載模型，**不用重開**鏡頭就打開了；
+  過程一步一步顯示。失敗的話會列出 pip 的最後幾行與手動指令。exe 版本已經包好，不會問。
 
 - **開關**：點右邊最上面的狀態球 → 「鏡頭」那一列、鍵盤 `C`、`start-camera.bat`（或 `--camera on|off`），
   或設定檔 `[camera] enabled`（grid 版面是右上角的 `CAM` 開關）。關掉＝釋放鏡頭裝置（鏡頭燈會熄）。
@@ -285,13 +379,24 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   連網頁都拿不到影像——狀態球裡的骨架是用那 21 個點畫的。整個程式唯一會連網的是第一次下載模型。
   細節：[docs/security.md](docs/security.md)。
 
-## 三個手勢
+## 手勢
 
 | 手勢 | 怎麼比 | 預設做什麼 |
 |---|---|---|
 | ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2 秒內的滑動才算數 |
 | ↑ 上滑 | 武裝後，手**由下往上**快速滑一段（大約 1.5～2 個手掌的距離、半秒內） | 叫出選單（把視窗拉到最前面） |
 | ← → 左右揮 | 武裝後，手**快速往左／往右**揮 | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
+| ✋✋ 雙手張開停住 | **兩隻手都張開、停住 1 秒** | 手勢鎖：鎖著時任何手勢都不做事（隱私、不想被誤觸），再比一次解開；狀態球會變成一把鎖 |
+| 🤏 捏 | 拇指尖碰食指尖再放開 | 只在**手勢盒**裡用：食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行 |
+
+- **兩隻手**：最多同時看兩隻手，各自解鎖、各自滑動，綁定可以分左右手（見上面「分左右手」）。左右照 MediaPipe 的判斷，
+  `[camera] mirror = false` 時會自動換過來；兩隻手說成同一邊時照畫面上的位置分。
+- **練習場**（狀態球 →「練習場」，或綁 `ui.practice`）：畫出兩隻手的骨架（只有 21 個點，沒有影像）、每隻手現在的狀態
+  （「張開手掌…穩住 0.3s」「已解鎖 1.8s：滑！」「捏住」），觸發的那一下大字顯示，然後一步一步練：解鎖、上滑、左揮、右揮、捏、
+  雙手張開，各做 3 次；沒滑成會告訴你為什麼（太慢、太短、斜掉了）。**練習場開著時手勢不會真的執行**；
+  沒有鏡頭也能按「模擬一次」學流程。原生視窗裡會自動變寬。
+- **手勢盒**（狀態球 →「手勢盒」，或綁 `ui.box`）：一顆球的項目排成大格子（哪一顆球在盒子上方選，或 `[gesture_box] menu`）；
+  畫面中間 70% 的範圍對到整個盒子，手不用伸到鏡頭邊上。滑鼠點也可以。
 
 為什麼要先武裝：抓頭、拿杯子、揮手打招呼都很像手勢（HCI 裡叫 Midas touch 問題）。
 「張開手掌停住」是日常很少做的動作，當成開關，誤觸會少很多。觸發後有 0.8 秒冷卻，揮完把手收回來不會被當成反方向。
@@ -315,28 +420,38 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   算、用 `SetWindowPos` 搬，並扣掉 Windows 10／11 視窗四周看不見的邊框；這些呼叫順序用假的 user32 測過，
   但真的螢幕、真的縮放（125%、150%）、Edge／Chrome app 視窗能縮到多窄，要在 Windows 上看。
   瀏覽器不肯縮到 `sidebar_width` 那麼窄的話，會保持它的寬度、往左挪到右邊貼齊。只用**主螢幕**。
-- 側邊欄是一般視窗，不會永遠在最上層：被蓋住了就用快捷鍵或上滑手勢叫回來。
-- 只追蹤一隻手。
+- **原生視窗、收成一條、滑鼠碰邊、系統匣、選檔視窗在開發環境（Linux）都沒辦法實測**：展開／收起的規則用假的時鐘與游標測過
+  （`tests/test_shell.py`），pywebview 的 API 對過 6.2 版的簽名，但真的 WebView2 視窗、縮放 125%／150%、多螢幕要在 Windows 上看。
+  只看**主螢幕**的右邊；主螢幕右邊還接著另一台螢幕的話，滑鼠會直接滑過去（停在邊上才會展開）。
+- 用瀏覽器視窗（`shell = "browser"` 或沒有 WebView2）時，側邊欄是一般視窗，不會永遠在最上層：被蓋住了就用快捷鍵或上滑手勢叫回來。
+- 兩隻手的左右判斷、捏、雙手張開都是用合成的手測的；真的鏡頭下門檻（`pinch_on`、`pinch_off`、`both_hold`）可能要調。
 
 ## 專案結構
 
 ```
 gesture_toy/
-  __main__.py        python -m gesture_toy：讀設定、起 server、開視窗
-  doctor.py          環境檢查（start.bat 呼叫；只用標準庫）
-  config.py          設定檔讀取與驗證（一次列出所有錯誤）
+  __main__.py        python -m gesture_toy：讀設定、起 server、開視窗（原生外殼或瀏覽器）
+  doctor.py          環境檢查（start.bat 呼叫；只用標準庫）；Python 版本範圍 PY_MIN／CAMERA_PY_MAX
+  paths.py           你的設定、備份、圖示、本機狀態放在哪（第一次從範例複製、搬舊的 config/actions.toml）
+  config.py          設定檔讀取與驗證（一次列出所有錯誤）；手勢綁定只在 Config.resolve_binding 查
+  settings.py        設定畫面的寫入：tomlkit 保留註解、同一個驗證器、樂觀鎖、備份、匯入匯出
+  icons.py           自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
+  camera_install.py  一鍵安裝鏡頭套件（固定的 pip argv、進度事件）
   actions.py         動作分派：只認 id（HTTP、手勢、快捷鍵共用）
-  runtime.py         把設定、平台、鏡頭、偵測器、事件綁在一起
-  server.py          本機 server（Host／token／Origin 檢查、SSE）
+  runtime.py         把設定、平台、鏡頭、偵測器、事件、外殼綁在一起
+  server.py          本機 server（Host／token／Origin 檢查、請求大小上限、SSE）
   events.py          事件匯流排（執行緒 → 網頁）
-  platform/          Windows（SendInput、os.startfile、視窗）與 dry-run
-  gestures/          landmarks（手的幾何）、detector（狀態機）、camera（鏡頭）、model（模型快取）、synthetic（合成的手）
-  web/               index.html、app.css＋orbs.css、app.js（核心）＋orbs.js（右邊一排球）＋grid.js（方塊格）、icons.js（原生，沒有 build）
-config/actions.example.toml
-tests/               pytest（不需要鏡頭、不送真的按鍵）
+  shell/             原生視窗：edge.py（滑鼠碰邊的狀態機）、webview.py（pywebview＋系統匣）、art.py（系統匣圖示）
+  platform/          Windows（SendInput、視窗、游標、工作區）、dry-run、瀏覽器、選檔視窗（dialogs.py）
+  gestures/          landmarks、detector（一隻手的武裝／滑動）、hands（兩隻手、捏、指標、雙手）、registry（手勢名稱）、
+                     camera（鏡頭）、model（模型快取）、synthetic（合成的手）
+  web/               index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
+                     settings.js（設定）＋practice.js（練習場、手勢盒）、icons.js（原生，沒有 build）
+config/actions.example.toml   範例（第一次啟動時複製成你的設定）
+tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
 tools/               start.ps1、autostart.ps1、screenshots.cjs
-start.bat            雙擊啟動（先檢查環境）；start-camera.bat 連鏡頭一起
-docs/                research.md（參考了誰）、security.md、screenshots/
+start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
+docs/                research.md、security.md、trial-week.md、roadmap.md、screenshots/
 ```
 
 ## 開發
@@ -350,5 +465,5 @@ docs/                research.md（參考了誰）、security.md、screenshots/
 
 ## 授權
 
-[Apache-2.0](LICENSE)。相依套件：FastAPI（MIT）、Uvicorn（BSD-3-Clause）、選配的 MediaPipe（Apache-2.0）
-與 OpenCV（Apache-2.0）；本專案不重新散布它們，用 pip 安裝。
+[Apache-2.0](LICENSE)。相依套件：FastAPI（MIT）、Uvicorn（BSD-3-Clause）、tomlkit（MIT）、Windows 上的 pywebview（BSD-3-Clause）
+與 pystray（LGPL-3.0）、選配的 MediaPipe（Apache-2.0）與 OpenCV（Apache-2.0）；原始碼版本用 pip 安裝，不重新散布它們。

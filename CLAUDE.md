@@ -14,8 +14,13 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **本機 server 的安全**（`gesture_toy/server.py`，細節 docs/security.md）：
   只綁 `127.0.0.1`；每個請求檢查 Host（擋 DNS rebinding）；有 Origin 就必須是自己；
   每個 `/api/*` 都要這次啟動的隨機 token（header；只有 SSE 收 query）；POST 一律 `application/json`；不送 CORS header。
-- **HTTP API 只能用設定檔裡的 id 觸發動作。永遠不准加一個收指令、網址、路徑的端點**，也不准從請求內容讀這些。
+- **HTTP API 只能用設定檔裡的 id「執行」動作。永遠不准加一個執行請求內容（指令、網址、路徑）的端點。**
+  唯一收這些的是設定畫面的寫入（`settings.py`），而它**只寫檔、不執行**，而且一律過讀檔同一個驗證器（`config.parse`）、
+  帶版本（rev）、先備份、原子寫入；「存檔並試跑」＝存檔＋用 id 跑。驗證器的規則（argv 是 list、擋 shell 字串、網址 scheme、
+  帳號名稱、圖示名稱、長度上限）只寫在 `config.py`，讀與寫共用。
   加端點要同時更新 `tests/test_server.py::test_there_is_no_arbitrary_command_endpoint` 的白名單，並在 security.md 寫一行。
+- **檔案路徑從請求來的只有兩種，都要白名單**：自己的圖示（`icons.NAME_RE`＋一定在 `icons/` 裡）、備份（`settings.BACKUP_RE`＋只在 `backups/`）。
+  選檔視窗（`/api/settings/browse`）只回傳人選的路徑，不讀、不開。
 - **指令一律 argv list、`shell=False`**，不准把指令 join 成字串給 shell，不准 `os.system`／`os.popen`
   （`tests/test_rules.py` 掃整個 repo）。
 - **文字 I/O 一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式的 `subprocess` 都帶 `encoding=`；
@@ -28,8 +33,14 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **.ps1、.bat 只能 ASCII**（Windows PowerShell 5.1 與 cmd.exe 都用 cp950 讀）；**.bat 一定 CRLF**（`.gitattributes` 守著，
   LF 結尾的 .bat 會被 cmd.exe 解析錯）、只用 `goto` 不用多行 `( )` 區塊（路徑裡有 `)` 就壞）。`tests/test_doctor.py` 掃這些。
 - **鏡頭是選配**：沒裝 OpenCV／MediaPipe 時其他功能一定要照常；`import cv2`／`mediapipe` 只能出現在真的開鏡頭的那條路上。
-- **平台相關的東西只在 `gesture_toy/platform/`**：Windows 的 Win32（ctypes）在 `win32.py`，其他系統與測試用 `dryrun.py`。
-  `win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
+- **平台相關的東西只在 `gesture_toy/platform/`**：Windows 的 Win32（ctypes）在 `win32.py`，其他系統與測試用 `dryrun.py`，
+  選檔視窗在 `dialogs.py`。游標、主螢幕、搬視窗、拿掉工作列按鈕也是平台層的方法（`cursor_pos`、`primary_screen`、
+  `place_window`、`set_tool_window`）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
+  之後要支援 macOS：加一個 `platform/macos.py`，不要把 Windows 的假設寫進別的地方。
+- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示在 `config_dir()`；模型、log 在 `state_dir()`）。
+  測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
+- **原生視窗（`shell/`）**：GUI 迴圈佔主執行緒，server 與鏡頭在背景執行緒（macOS 也要這樣）。展開／收起的規則只在
+  `shell/edge.py`（純 Python），視窗擺在哪只用平台層的實體像素。沒有 pywebview／WebView2 一定要能退回瀏覽器視窗。
 
 ## 慣例
 
@@ -37,11 +48,15 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **commit 訊息用英文**，標題寫「為什麼」不是「改了什麼」，內文補充細節。有 AI 參與的 commit 照實加署名。
 - 技術棧：Python 3.11+、FastAPI、Uvicorn、原生 JS／CSS。**沒有 SPA 框架、沒有 build step**、不從網路載字型或腳本（CSP 也不准）。
 - 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG（`tests/test_web.py` 掃）。
-- 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、抽屜、顯示／收起），畫面是 layout 的事——
+- 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來；
+  開著時要告訴 server（`POST /api/ui/panel`）：外殼不自動收起、練習場裡手勢不執行。
+- 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、對話框、抽屜、顯示／收起），畫面是 layout 的事——
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
   動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
 - 一個概念一個地方：
-  手勢的判斷只在 `gestures/detector.py`（純 Python，不碰鏡頭）；動作怎麼執行只在 `actions.py`＋`platform/`；
+  一隻手的武裝／滑動只在 `gestures/detector.py`、兩隻手／捏／指標／雙手手勢只在 `gestures/hands.py`（純 Python，不碰鏡頭）；
+  能綁的手勢名稱只在 `gestures/registry.py`（設定畫面、驗證器、模擬都讀它；別的偵測器用 `register()` 加名字）；
+  查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它。
 - 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫；改預設值要跑 `test_detector.py`。
@@ -50,22 +65,28 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 
 ```
 gesture_toy/
-  __main__.py   CLI 入口（python -m gesture_toy）
-  doctor.py     環境檢查（start.bat 呼叫；只用標準庫，還沒裝套件時也要能跑）
-  config.py     設定檔讀取與驗證
+  __main__.py   CLI 入口（python -m gesture_toy）；選外殼（原生視窗或瀏覽器）
+  doctor.py     環境檢查（start.bat 呼叫；只用標準庫）；Python 範圍 PY_MIN／CAMERA_PY_MAX（start.bat 用同一組數字）
+  paths.py      你的設定、備份、圖示、本機狀態放在哪；第一次複製範例、搬舊的 config/actions.toml
+  config.py     設定檔讀取與驗證（讀寫共用）；resolve_binding
+  settings.py   設定畫面的寫入（tomlkit、保留註解、版本、備份、匯入匯出）
+  icons.py      自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
+  camera_install.py  一鍵安裝鏡頭套件（固定 argv）
   actions.py    動作分派（只認 id）
-  runtime.py    設定＋平台＋鏡頭＋偵測器＋事件
-  server.py     本機 server（守門員 middleware、API、SSE）
+  runtime.py    設定＋平台＋鏡頭＋偵測器＋事件＋外殼
+  server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
   events.py     執行緒 → asyncio → SSE
-  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun
-  gestures/     landmarks、detector、camera（選配）、model、synthetic
-  web/          index.html、app.css＋orbs.css、app.js（核心）＋orbs.js／grid.js（兩種版面）、icons.js、favicon.svg
-config/actions.example.toml   範例設定（真的設定 config/actions.toml 不進版控）
+  shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
+  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）
+  gestures/     landmarks、detector（一隻手）、hands（兩隻手、捏、指標）、registry（手勢名稱）、camera（選配）、model、synthetic
+  web/          index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
+                settings.js＋practice.js、icons.js、favicon.svg
+config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
-start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF）
+start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）
-docs/                         research.md、security.md、screenshots/
-var/                          本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
+docs/                         research.md、security.md、trial-week.md、roadmap.md、screenshots/
+var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
 
 ## 指令
@@ -82,6 +103,9 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 ## 測試
 
 - 偵測器：`tests/test_detector.py` 用 `gestures/synthetic.py` 產生的關鍵點序列（武裝、逾時、四個方向、慢慢飄、抖動、
-  掉格、模糊消失、跳動、冷卻）。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
+  掉格、模糊消失、跳動、冷卻）；`tests/test_hands.py` 用 `frames2` 測兩隻手、捏的 hysteresis、指標、雙手張開、左右手、
+  沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
+- 外殼：`tests/test_shell.py` 用假的時鐘、假的游標測滑鼠碰邊的狀態機，用 dry-run 平台測展開／收起的順序。
+- 設定：`tests/test_settings.py`（保留註解、同一個驗證器、版本衝突、備份、匯入匯出、圖示路徑、端點都要 token）。
 - 平台：測試一律 `DryRunPlatform`；`win32.py` 只驗結構大小與按鍵序列。真的 SendInput、視窗聚焦、鏡頭只能在 Windows 上手動驗。
 - server：`TestClient(app, base_url="http://127.0.0.1:8765")`（Host 檢查會擋掉預設的 `testserver`）。
