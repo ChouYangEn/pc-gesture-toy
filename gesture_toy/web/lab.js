@@ -39,14 +39,13 @@
       const map = el('div', 'lab-map');
       map.append(
         mapRow('捏住往上／往下', '↑ ↓', '一格一格選（在球之間，或打開的選項裡）'),
-        mapRow('放開', 'Enter', '進入：打開那顆球、執行那個選項'),
+        mapRow('快速捏一下', 'Enter', '進入：打開那顆球、執行那個選項（手剛伸進來就捏的不算）'),
         mapRow('捏住往左', '←', '往裡面一頁：打開選項、展開子選單（選項就在左邊）'),
         mapRow('捏住往右', '→', '退回上一頁（往球那邊回去）'),
-        mapRow('捏一下就放開', 'Enter', '點一下（手剛伸進來就捏的不算）'),
-        mapRow('捏住不動 3 秒再放開', '—', '取消：什麼都不做'),
+        mapRow('放開', '—', '什麼都不做：選好、換好頁、捏久了再放開，焦點都留在原地'),
       );
       body.append(map);
-      body.append(toggle('用手操作工具列', nav.enabled !== false, (on) => put({ enabled: on }, on ? '打開了：捏住上下選、放開進入' : '關掉了'),
+      body.append(toggle('用手操作工具列', nav.enabled !== false, (on) => put({ enabled: on }, on ? '打開了：捏住上下選、快速捏一下進入' : '關掉了'),
         '收成右邊一條的時候：捏住不動一下＝展開'));
       body.append(section('哪隻手'));
       body.append(segmented([['any', '哪隻都可以'], ['left', '左手'], ['right', '右手']], nav.hand || 'any',
@@ -61,10 +60,19 @@
       const hold = numInput(num(nav.summon_hold, 0.8), 0.1, 0, 5);
       const row = el('div', 'set-row set-row-2');
       row.append(field('一格＝幾個手掌', step, '預設 0.35'), field('收起時捏住幾秒展開', hold, '0＝不用捏住展開'));
-      body.append(row, btn('儲存', 'btn-small btn-primary', () => put({ step: Number(step.value), summon_hold: Number(hold.value) }, '已儲存'), 'check'));
+      body.append(row);
+      body.append(section('快速捏一下（進入）'));
+      body.append(el('small', 'set-help', '捏住之後可以先調位置：只有很快捏一下、手沒動，才會進入。常常沒反應就把秒數調大，常常誤點就調小。'));
+      const tapMax = numInput(num(nav.tap_max, 0.4), 0.05, 0.15, 1);
+      const tapMove = numInput(num(nav.tap_move, 0.25), 0.05, 0.05, 0.6);
+      const row2 = el('div', 'set-row set-row-2');
+      row2.append(field('幾秒內放開才算', tapMax, '預設 0.4'), field('手最多動幾個手掌', tapMove, '預設 0.25'));
+      body.append(row2, btn('儲存', 'btn-small btn-primary', () => put({
+        step: Number(step.value), summon_hold: Number(hold.value), tap_max: Number(tapMax.value), tap_move: Number(tapMove.value),
+      }, '已儲存'), 'check'));
       body.append(section('食指模式'));
       body.append(toggle('食指指著選', !!nav.pointer, (on) => put({ pointer: on }, on ? '食指模式打開了' : '食指模式關掉了'),
-        '比「食指」：指尖的高度對到清單的位置，捏一下＝進入。開著的時候「食指」這個手勢不會觸發。'));
+        '比「食指」：指尖的高度對到清單的位置，快速捏一下＝進入。開著的時候「食指」這個手勢不會觸發。'));
       body.append(errs);
     }
 
@@ -213,7 +221,7 @@
     return {
       views: { navigation: viewNav, lab: viewLab },
       links: [
-        { icon: 'pinch', label: '用手操作工具列', sub: '捏住上下選、放開進入、左右換頁；加速、食指模式', view: 'navigation' },
+        { icon: 'pinch', label: '用手操作工具列', sub: '捏住上下選、快速捏一下進入、左右換頁；加速、食指模式', view: 'navigation' },
         { icon: 'flask', label: '實驗室：空中滑鼠', sub: '測試中 · 食指移動電腦的游標、捏一下＝點', view: 'lab' },
       ],
       frame(v) {

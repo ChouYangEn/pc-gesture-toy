@@ -725,12 +725,15 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(true, 'expanded');
     });
 
-    await step('pinch navigation (nav events): move, page in, activate, end', async () => {
+    await step('pinch navigation (nav events): move, page in, release does nothing, snap activates', async () => {
       await clearToasts(page);
       await page.keyboard.press('Escape');
+      // 滑鼠移到左下角的空白：選項打開、滑進滑鼠底下的那一列會被 hover 選走（這一步只測手）
+      await page.mouse.move(4, SIDEBAR.height - 4);
       await settled(page, 300);
       await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
       await page.waitForSelector('#nav-hint:not([hidden])');
+      ok(/快速捏一下進入/.test(await page.textContent('.nav-hint-how')), 'the hint says a quick pinch enters');
       // 狀態球是第 0 個；往下 2 格＝第 2 顆球（媒體）
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
@@ -740,7 +743,15 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/選項 1／/.test(await page.textContent('#nav-hint')), 'page in opens the stack and focuses the first row');
       await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
       const label = await page.textContent('.nav-hint-label');
-      await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'release' });
+      // 選好之後放開：server 只送 end（放開本身什麼都不做），焦點留在那一列、什麼都沒執行
+      const feedBefore = await page.textContent('#o-feed');
+      await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'move' });
+      await settled(page, 300);
+      ok((await page.textContent('.o-row.is-sel b')) === label && (await page.textContent('#o-feed')) === feedBefore && !(await toastText(page)),
+        'releasing after a move keeps the highlight and runs nothing');
+      // 再快速捏一下：進入
+      await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+      await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
       await waitToast(page, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
       await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
       await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
@@ -755,7 +766,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
         const before = await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)));
         await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
         await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
-        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'tap' });
+        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
         await settled(page, 500);
         ok(await page.isVisible(sheet === 'settings' ? '#settings' : '#practice'), sheet + ' stays open');
         ok((await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)))) === before,
@@ -776,6 +787,13 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok((await settingsOf(page)).sections.navigation.acceleration === 'high', 'acceleration saved');
       await page.click('.set-seg-btn >> text=一點');
       await settled(page, 400);
+      // 快速捏一下的兩個數字：設定畫面寫得進設定檔（同一個驗證器）
+      await page.fill('label:has-text("幾秒內放開才算") + input', '0.45');
+      await page.fill('label:has-text("手最多動幾個手掌") + input', '0.3');
+      await page.click('.btn-primary >> text=儲存');
+      await settled(page, 500);
+      const navSec = (await settingsOf(page)).sections.navigation;
+      ok(navSec.tap_max === 0.45 && navSec.tap_move === 0.3, 'snap thresholds saved (' + JSON.stringify(navSec) + ')');
       await page.click('#set-back');
       await link(page, '實驗室：空中滑鼠');
       await page.waitForSelector('#lab-preview');

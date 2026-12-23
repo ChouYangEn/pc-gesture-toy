@@ -1,4 +1,4 @@
-"""用手操作右邊那一排球：捏住上下移動＝選、放開＝進入、捏住左右＝換頁；可選的「食指模式」。
+"""用手操作右邊那一排球：捏住上下移動＝選、快速捏一下＝進入、捏住左右＝換頁；可選的「食指模式」。
 
 純 Python、不碰鏡頭（tests/test_navigator.py 用合成的軌跡測）。**它不執行任何動作**：只送 ``nav`` 事件給網頁，
 網頁照著移動焦點圈；「進入」跟按 Enter 一樣，由網頁用 id 呼叫 ``POST /api/actions/{id}``（跟滑鼠點一樣）。
@@ -7,14 +7,19 @@
 對應（跟鍵盤同一套，``web/orbs.js``）::
 
     捏住往上／往下   ＝ ↑ ↓   在現在這一排（球，或打開的選項）裡移動焦點；一格＝``step`` 個手掌，有「段落感」
-    放開            ＝ Enter  打開那顆球／執行那個選項（展開子選單）
+    快速捏一下       ＝ Enter  打開那顆球／執行那個選項（展開子選單）
     捏住往左        ＝ ←      往裡面一頁：打開選項、展開子選單（選項就是往左展開的，手跟著它走）
     捏住往右        ＝ → Esc  退回上一頁（往螢幕邊、球那邊回去）
 
+**放開本身什麼都不做**（2026-12 擁有者實際用過之後改的：捏住之後常常要先調位置，放開就進入會誤點）：
+- 進入只有「快速捏一下」（snap）：``tap_max`` 秒內放開、捏著的時候手幾乎沒動（手掌中心 < ``tap_move`` 個手掌）、
+  這一次捏沒有選過也沒有換過頁（:func:`is_snap`；手勢盒用同一條規則）。
+- 捏住上下選、左右換頁之後放開＝結束，焦點留在那裡；捏住超過 ``tap_max`` 秒再放開、捏著動了一點再放開＝什麼都不做。
+  所以可以先捏住、想好、調好位置再動，不用怕放開的那一下。
+
 安全：
-- 捏一下、幾乎沒動、``tap_max`` 秒內放開＝「點一下」（一樣是進入）；手剛進畫面（< ``settle`` 秒）的捏不算。
-- 捏住超過 ``cancel_hold`` 秒、沒動、放開＝取消（什麼都不做）。
-- 最後一個動作是換頁的話，放開不再進入（換頁本身就是那個動作）。手在捏著的時候離開畫面＝取消。
+- 手剛進畫面（< ``settle`` 秒）的捏不算快速捏一下（剛伸進來抓東西的）；被中斷的捏要先放開（``need_release``）。
+- 手在捏著的時候離開畫面＝結束（不進入）。
 - 收成右邊一條時：捏住不動 ``summon_hold`` 秒＝展開（``summon``）；這一次的捏到放開為止都不再做別的。
 - 正在導覽的那隻手（含放開後 ``after`` 秒）不觸發任何手勢：``busy(hand, t)``（runtime 拿它過濾手勢庫的 fire）。
   例外：還沒選過、沒換過頁的捏讓給手勢庫（``yields``）——綁了「OK」「捏」的人停住照樣觸發，那一次捏就不算導覽。
@@ -22,7 +27,7 @@
 加速（``acceleration``）：像滑鼠的指標加速，手動得快，一個手掌距離走的格數變多（off｜low｜high）。
 
 食指模式（``pointer``）：比「食指」（只有食指伸直）時，食指尖的上下位置對到清單（畫面中間 ``POINT_BAND`` 那一段＝整排）；
-捏一下＝進入。手指往大拇指靠的那一下會把位置拖走，所以捏的時候焦點退回 0.2 秒前的位置。
+快速捏一下＝進入。手指往大拇指靠的那一下會把位置拖走，所以捏的時候焦點退回 0.2 秒前的位置。
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ POINT_SETTLE = 0.15          # 比「食指」要穩住多久才開始移動焦�
 POINT_MIN_CHANGE = 0.01      # 位置變多少才送一次
 POINT_REWIND = 0.2           # 捏的時候焦點退回幾秒前的位置
 LOST_GRACE = 0.25            # 手消失幾秒內不算離開（模糊掉格）
+SUMMON_STILL = 0.3           # 收起時捏住展開：捏的那一點離起點最多幾個手掌（再多＝在動，不展開）
 
 
 @dataclass(frozen=True)
@@ -62,10 +68,9 @@ class NavConfig:
     pointer: bool = False        # 食指模式
     summon_hold: float = 0.8     # 收起來時：捏住不動幾秒展開（0＝不用捏住展開）
     confirm: float = 0.08        # 捏住多久才算開始（擋一兩格的誤判）
-    tap_max: float = 0.45        # 「點一下」：這麼短之內放開
-    still: float = 0.15          # 「幾乎沒動」：手掌單位
-    cancel_hold: float = 3.0     # 捏住不動超過這麼久再放開＝取消
-    settle: float = 0.3          # 手要先在畫面裡這麼久，捏才算（剛伸進來抓東西的不算）
+    tap_max: float = 0.4         # 快速捏一下（＝進入）：捏住到放開要在這麼短之內；更久再放開＝什麼都不做
+    tap_move: float = 0.25       # 快速捏一下：捏著的時候手掌中心最多動幾個手掌；更多＝在移動，放開不進入
+    settle: float = 0.3          # 手要先在畫面裡這麼久，快速捏一下才算（剛伸進來抓東西的不算）
     after: float = 0.3           # 放開後這隻手還要「忙」多久（不觸發手勢）
     min_cutoff: float = 1.5      # 1€ 濾波（捏的那一點）
     beta: float = 0.4
@@ -86,11 +91,18 @@ class HandSample:
     two_up: bool = False                 # 食指＋中指伸直、無名指小指收起：空中滑鼠的捲動
     tips2: tuple[float, float] = (0.0, 0.0)  # 食指尖與中指尖的中點
     center: tuple[float, float] = (0.5, 0.5)  # 手掌中心（正規化座標）
+    palm_at: tuple[float, float] | None = None  # 手掌中心（「畫面高度＝1」的單位）：量「手有沒有動」，手指開合不會動到它
+                                                # （沒有的話用 ``point``；合成的測試軌跡就是這樣）
+
+    @property
+    def where(self) -> tuple[float, float]:
+        """量快速捏一下「手有沒有動」用的位置。"""
+        return self.palm_at if self.palm_at is not None else self.point
 
 
 @dataclass(frozen=True)
 class NavEvent:
-    op: str            # start｜move｜page｜activate｜cancel｜end｜summon｜point
+    op: str            # start｜move｜page｜activate｜end｜summon｜point
     hand: str
     data: dict
 
@@ -121,6 +133,7 @@ def sample(frame: HandFrame, pinching: bool, pinch_off: float = 0.55, pinch_on: 
         two_up=two_up,
         tips2=((tip[0] + mtip[0]) / 2, (tip[1] + mtip[1]) / 2),
         center=(cx / frame.aspect, cy),
+        palm_at=(cx, cy),
     )
 
 
@@ -129,6 +142,15 @@ def samples_from(tracker) -> dict[str, HandSample]:
     c = tracker.cfg
     return {name: sample(frame, tracker.hands[name].pinching, c.pinch_off, c.pinch_on)
             for name, frame in tracker.last.items()}
+
+
+def is_snap(cfg: NavConfig, held: float, moved: float, settled: float = math.inf) -> bool:
+    """快速捏一下（snap）＝進入／執行：捏住到放開 ``tap_max`` 秒內、捏著的時候手幾乎沒動（< ``tap_move`` 個手掌）、
+    捏之前手已經在畫面裡 ``settle`` 秒（剛伸進來抓東西的不算）。
+
+    工具列（:class:`Navigator`，另外要求這一次捏沒有選過、沒有換過頁）與手勢盒（runtime 給 ``pinch`` 放開的事件帶 ``snap``）
+    共用這一條：規則只寫在這裡。捏住一陣子、捏著拖動之後的放開都不算，人可以先捏住調位置。"""
+    return held <= cfg.tap_max and moved < cfg.tap_move and settled >= cfg.settle
 
 
 def accel_gain(speed: float, mode: str) -> float:
@@ -156,11 +178,13 @@ class _Session:
         self.ty = 0.0            # 加速過的上下累積（手掌單位）
         self.rx = 0.0            # 從上一個段落到現在的左右位移（原始，手掌單位）
         self.ry = 0.0
-        self.far = 0.0           # 離起點最遠多少（原始，手掌單位）
+        self.far = 0.0           # 捏的那一點離起點最遠多少（濾波過，手掌單位；收起時捏住展開用）
+        self.anchor = (0.0, 0.0)  # 開始捏那一格的手掌中心（:attr:`HandSample.where`）
+        self.moved = 0.0         # 手掌中心離 anchor 最遠多少（原始，手掌單位；快速捏一下用）
+        self.settled = math.inf  # 開始捏之前，手已經在畫面裡多久
         self.last_op = ""        # move｜page
         self.moves = 0
         self.consumed = False    # 收起時捏住展開了：這次捏到放開都不再做別的
-        self.tap_ok = True       # 手剛進畫面就捏的：不算點一下
         self.missing_since: float | None = None
         self.filter = OneEuro()
 
@@ -263,7 +287,8 @@ class Navigator:
             if smp is None or not smp.pinching or not self.allowed(h) or h in self.need_release:
                 continue
             s = _Session(h, t)
-            s.tap_ok = t - self.seen_since.get(h, t) >= self.cfg.settle
+            s.settled = t - self.seen_since.get(h, t)
+            s.anchor = smp.where
             self.session = s
             return s
         return None
@@ -284,6 +309,8 @@ class Navigator:
                 self._finish(t, s, "lost", out)
             return
         s.missing_since = None
+        hx, hy = smp.where
+        s.moved = max(s.moved, math.hypot(hx - s.anchor[0], hy - s.anchor[1]) / max(smp.palm, 1e-3))
         if not smp.pinching:
             if s.state == "pending":  # 一兩格的捏：當成沒發生
                 self.session = None
@@ -316,7 +343,7 @@ class Navigator:
             return
         if not visible:
             hold = c.summon_hold
-            if hold > 0 and t - s.t0 >= hold and s.far < c.still * 2:
+            if hold > 0 and t - s.t0 >= hold and s.far < SUMMON_STILL:
                 s.consumed = True
                 out.append(NavEvent("summon", s.hand, {}))
             return
@@ -341,27 +368,21 @@ class Navigator:
             s.moves += abs(n)
 
     def _release(self, t: float, s: _Session, visible: bool, out: list[NavEvent]) -> None:
-        c = self.cfg
-        held = t - s.t0
+        """放開。只有「快速捏一下」會進入（:func:`is_snap`）；其他的放開只是結束，焦點留在原地。"""
         if s.consumed or not visible:
             self._finish(t, s, "summoned" if s.consumed else "hidden", out)
             return
-        if s.last_op == "page":
-            self._finish(t, s, "page", out)
+        if s.last_op:  # 捏著選過（move）或換過頁（page）：放開只是結束
+            self._finish(t, s, s.last_op, out)
             return
-        still = s.far < c.still
-        if still and held >= c.cancel_hold:
-            out.append(NavEvent("cancel", s.hand, {"reason": "held"}))
-            self._finish(t, s, "cancel", out)
+        held = t - s.t0
+        if is_snap(self.cfg, held, s.moved, s.settled):
+            out.append(NavEvent("activate", s.hand, {"how": "snap"}))
+            self._finish(t, s, "done", out)
             return
-        if still and held <= c.tap_max:
-            if not s.tap_ok:  # 手剛伸進畫面就捏到：多半是要拿東西
-                self._finish(t, s, "settle", out)
-                return
-            out.append(NavEvent("activate", s.hand, {"how": "tap"}))
-        else:
-            out.append(NavEvent("activate", s.hand, {"how": "release", "moves": s.moves}))
-        self._finish(t, s, "done", out)
+        # 沒進入（end 的 reason；網頁不用分）：手剛伸進畫面、捏住太久、捏著拖動了一點（還不到一格）
+        reason = "settle" if s.settled < self.cfg.settle else "held" if held > self.cfg.tap_max else "drag"
+        self._finish(t, s, reason, out)
 
     def _finish(self, t: float, s: _Session, reason: str, out: list[NavEvent]) -> None:
         if s.state == "active":

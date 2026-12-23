@@ -571,7 +571,7 @@
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');
       // 用手操作工具列（nav.js）：在這裡說一次怎麼用；空中滑鼠（實驗室）打開了才出現，開關就在這裡
       if ((S.config.navigation || {}).enabled !== false) {
-        add('pinch', '用手操作工具列', '捏住上下選・放開進入・左右換頁', null, () => { close(); core.openSettings({ view: 'navigation' }); }, '#22d3ee');
+        add('pinch', '用手操作工具列', '捏住上下選・快速捏一下進入・左右換頁', null, () => { close(); core.openSettings({ view: 'navigation' }); }, '#22d3ee');
       }
       airShown = !!(S.air && S.air.active);
       if ((S.config.air_mouse || {}).enabled) {
@@ -586,7 +586,7 @@
         airRow.setAttribute('aria-checked', airShown ? 'true' : 'false');
       }
       add('target', '練習場', '看得到偵測到什麼、一步一步練，不會真的執行', null, () => { close(); core.openPanel('practice'); }, '#a3e635');
-      add('box', '手勢盒', '用食指指、捏一下就執行（' + (((S.config.gesture_box || {}).menu && S.config.actions[S.config.gesture_box.menu]) ? S.config.actions[S.config.gesture_box.menu].label : '—') + '）',
+      add('box', '手勢盒', '用食指指、快速捏一下就執行（' + (((S.config.gesture_box || {}).menu && S.config.actions[S.config.gesture_box.menu]) ? S.config.actions[S.config.gesture_box.menu].label : '—') + '）',
         null, () => { close(); core.openPanel('box'); }, '#e879f9');
       if (S.lastOutput) {
         add('terminal', '上一次的指令輸出', S.lastOutput.title, null, () => core.reopenDrawer(), '#a3e635');

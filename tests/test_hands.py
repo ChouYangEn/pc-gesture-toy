@@ -98,6 +98,27 @@ def test_pinch_starts_and_ends_with_hysteresis():
     assert kinds(evs, "pinch_start")[0].data["hand"] == "right"
 
 
+def test_pinch_end_measures_how_long_how_far_and_how_settled():
+    """手勢盒的「快速捏一下」（runtime 拿這三個數字問 navigator.is_snap）：捏了幾秒、手掌中心動了幾個手掌、捏之前在畫面裡幾秒。"""
+    end = lambda seq: kinds(feed(HandTracker(), seq), "pinch_end")[0].data  # noqa: E731
+    quick = end(frames2([(0.6, {"right": ((0.6, 0.5), None, "open")}), (0.2, {"right": ((0.6, 0.5), None, "pinch")}),
+                         (0.2, {"right": ((0.6, 0.5), None, "open")})]))
+    assert 0.08 < quick["held"] < 0.25 and quick["moved"] < 0.05 and quick["settled"] > 0.5
+    held = end(frames2([(0.6, {"right": ((0.6, 0.5), None, "open")}), (1.0, {"right": ((0.6, 0.5), None, "pinch")}),
+                        (0.2, {"right": ((0.6, 0.5), None, "open")})]))
+    assert held["held"] > 0.8 and held["moved"] < 0.05
+    dragged = end(frames2([(0.6, {"right": ((0.6, 0.5), None, "open")}), (0.4, {"right": ((0.6, 0.5), (0.6, 0.6), "pinch")}),
+                           (0.2, {"right": ((0.6, 0.6), None, "open")})]))
+    assert dragged["moved"] > 0.4  # 0.1 個畫面高度 ÷ 0.15 的手掌（捏到才開始量）
+    entering = end(frames2([(0.1, {"right": ((0.6, 0.5), None, "open")}), (0.2, {"right": ((0.6, 0.5), None, "pinch")}),
+                            (0.2, {"right": ((0.6, 0.5), None, "open")})], t0=5))
+    assert entering["settled"] < 0.3
+    # 掉一兩格不算離開畫面（跟工具列一樣的 lost_grace）
+    gap = frames2([(0.6, {"right": ((0.6, 0.5), None, "open")}), (0.1, {}), (0.2, {"right": ((0.6, 0.5), None, "pinch")}),
+                   (0.2, {"right": ((0.6, 0.5), None, "open")})])
+    assert end(gap)["settled"] > 0.6
+
+
 def _with_pinch(ratio: float) -> HandFrame:
     """一隻張開的右手，拇指尖放在離食指尖剛好 ratio 個手掌的地方。"""
     h = hand(0.5, 0.5, handedness="right")

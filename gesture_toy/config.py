@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import codecs
 import difflib
+import logging
 import os
 import re
 import tomllib
@@ -26,6 +27,8 @@ from .lab.air_mouse import AirMouseConfig
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
+
+log = logging.getLogger(__name__)
 
 REPO_ROOT = paths.REPO_ROOT
 CONFIG_DIR = paths.bundle_root() / "config"  # 範例設定（種子）在這裡；你的設定在 paths.config_dir()
@@ -194,7 +197,7 @@ class Config:
     source: Path | None = None
     gesture_box: GestureBoxSettings = GestureBoxSettings()
     gesture_params: dict[str, dict[str, float]] = field(default_factory=dict)  # [gestures.params]：逐個手勢的參數
-    navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、放開進入（gestures/navigator.py）
+    navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、快速捏一下進入（gestures/navigator.py）
     air_mouse: AirMouseConfig = AirMouseConfig()     # [air_mouse]：實驗室的空中滑鼠（lab/air_mouse.py），預設關
 
     def bound_gestures(self) -> set[str]:
@@ -416,15 +419,19 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
     )
 
 
-# [navigation]／[air_mouse] 給人調的欄位（其他是程式裡的固定數字：tap、取消、點擊頻率…調錯了會變危險）
-NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "summon_hold")
+# [navigation]／[air_mouse] 給人調的欄位（其他是程式裡的固定數字：剛進畫面、空中滑鼠的點擊頻率…調錯了會變危險）
+NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "summon_hold", "tap_max", "tap_move")
+# 不再有作用、但舊設定檔寫了也照樣讀得進來的欄位（讀了就丟掉，log 說一聲可以刪）
+NAV_RETIRED = {"cancel_hold": "捏住不動再放開本來就什麼都不做了（只有快速捏一下會進入），這一行可以刪掉"}
 AIR_FIELDS = ("enabled", "hand", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration", "right_click",
               "scroll", "lost_stop", "hotkey")
 
 
 def _navigation(tbl: dict, p: _P) -> NavConfig:
     w = "[navigation]"
-    _unknown(tbl, NAV_FIELDS, w, p)
+    _unknown(tbl, NAV_FIELDS + tuple(NAV_RETIRED), w, p)
+    for k in NAV_RETIRED.keys() & tbl.keys():
+        log.info("%s.%s 已經沒有作用：%s", w, k, NAV_RETIRED[k])
     d = NavConfig()
     hold = _get(tbl, "summon_hold", float, d.summon_hold, w, p, lo=0.0, hi=5.0)
     if 0 < hold < 0.3:
@@ -438,6 +445,8 @@ def _navigation(tbl: dict, p: _P) -> NavConfig:
         acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
         pointer=_get(tbl, "pointer", bool, d.pointer, w, p),
         summon_hold=hold,
+        tap_max=_get(tbl, "tap_max", float, d.tap_max, w, p, lo=0.15, hi=1.0),
+        tap_move=_get(tbl, "tap_move", float, d.tap_move, w, p, lo=0.05, hi=0.6),
     )
 
 

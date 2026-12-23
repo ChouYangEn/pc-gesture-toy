@@ -27,7 +27,7 @@ from .gestures.hands import HANDS, HandTracker
 from .gestures.landmarks import HandFrame
 from .gestures.library import CustomError, GestureEngine, RecordingError
 from .gestures.library.custom import ID_RE as CUSTOM_ID_RE
-from .gestures.navigator import Navigator, samples_from
+from .gestures.navigator import Navigator, is_snap, samples_from
 from .lab.air_mouse import AirMouse
 from .platform import Platform, PlatformError
 from .platform import mouse as mousemod
@@ -39,8 +39,10 @@ DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗�
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
 CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
-# 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢
-NAV_TAKES_HAND = ("move", "page", "activate", "summon")
+# 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢。
+# end＝一次導覽的捏結束了：選過、換過頁、捏住一陣子、捏著動了一點才放開（放開不進入），都是在操作工具列，
+# 放開之後把手移開不能變成滑動（讓給手勢庫的那一次是 runtime 自己 abort 的，不經過這裡）
+NAV_TAKES_HAND = ("move", "page", "activate", "summon", "end")
 MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
 
 
@@ -95,7 +97,7 @@ class Runtime:
         if self.engine.custom_errors:
             log.warning("有自訂手勢讀不了：%s", "；".join(self.engine.custom_errors))
         self.locked = False  # 手勢鎖：雙手張開停住（ui.lock）切換；鎖著時手勢不執行任何動作
-        # 用手操作工具列（捏住上下選、放開進入）：只送 nav 事件給網頁，不執行動作（gestures/navigator.py）
+        # 用手操作工具列（捏住上下選、快速捏一下進入）：只送 nav 事件給網頁，不執行動作（gestures/navigator.py）
         self.navigator = Navigator(cfg.navigation)
         # 實驗室：空中滑鼠（預設關；lab/air_mouse.py）。真的動游標的只有 platform/mouse.py
         self.air = AirMouse(cfg.air_mouse, mousemod.for_platform(platform))
@@ -410,8 +412,14 @@ class Runtime:
                                 hand=ev.hand if ev.hand in HANDS else None)
         for ev in events:
             hand = ev.data.get("hand")
-            if ev.kind in ("pinch_start", "pinch_end"):
-                self.hub.publish({"type": "pinch", "hand": hand, "down": ev.kind == "pinch_start"})
+            if ev.kind == "pinch_start":
+                self.hub.publish({"type": "pinch", "hand": hand, "down": True})
+            elif ev.kind == "pinch_end":
+                # snap＝快速捏一下（手勢盒只在這種放開時執行；跟工具列同一條規則 navigator.is_snap）
+                d = ev.data
+                quick = (d.get("reason") != "lost" and "held" in d
+                         and is_snap(self.config.navigation, d["held"], d["moved"], d["settled"]))
+                self.hub.publish({"type": "pinch", "hand": hand, "down": False, "snap": quick})
             elif ev.kind == "miss":
                 # 練習場的提示：為什麼沒滑成、差多少（distance＝門檻的幾成、short_cm、seconds／limit…）
                 self.hub.publish({"type": "miss", "hand": hand, "reason": ev.reason,
