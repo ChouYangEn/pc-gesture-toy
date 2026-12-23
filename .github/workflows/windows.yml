@@ -278,7 +278,7 @@ jobs:
           $setup = "dist/GestureToy-Setup-$version.exe"
           python packaging/ci_report.py notes packaging/release-notes.md $setup reports/release-notes.md --version $version
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          gh release create $tag $setup "$setup.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "GestureToy $tag (Windows x64)" --notes-file reports/release-notes.md --prerelease
+          gh release create $tag $setup "$setup.sha256" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "GestureToy $tag Beta (Windows x64)" --notes-file reports/release-notes.md --prerelease
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error title=release::gh release create $tag failed (exit $LASTEXITCODE)"
             exit 1

@@ -7,13 +7,27 @@
 |---|---|---|---|
 | 1 | 預設用比較舊、穩的 Python（3.11／3.12） | **做了**：start.bat 先找 `py -3.12`，再 3.11、3.13～3.15，`py -3`／`python` 只收 3.11～3.15；都沒有就**問**要不要用 winget 裝 3.12（只裝給你、按 Y 才裝），裝完直接繼續。只有更新的 Python 時滑鼠鍵盤照跑、鏡頭關著並說原因。範圍的依據：2026-12 查 PyPI，鏡頭套件（numpy、matplotlib、pydantic-core）的 Windows wheel 只到 3.15 | `start.bat`、`doctor.PY_MIN／CAMERA_PY_MAX` |
 | 2 | 按鏡頭時直接問要不要幫忙裝，裝完不用重開 | **做了**：對話框（約 130 MB＋8 MB）→ 進度（套件、模型、開鏡頭）→ 同一個行程直接開鏡頭；失敗列出 pip 的最後幾行與手動指令。toast 不再截斷字。在 Linux 用全新的 3.12 venv 真的跑過一次（pip 裝完、模型下載驗 SHA、同一個行程 `import cv2, mediapipe`） | `camera_install.py`、`app.js` |
-| 3 | 打包成 exe | **交給另一個工作**（PyInstaller、GitHub Actions）。這邊做了它需要的：exe 裡不提供一鍵安裝、doctor 認得 exe、模型可以從包裡讀（`model.bundled_model`）、使用者資料在 `%APPDATA%` 與 `%LOCALAPPDATA%` | `paths.py`、`gestures/model.py` |
+| 3 | 打包成 exe | **做了（v0.3.0 測試版），Inno Setup 只在 CI 的 Windows 上真的編、真的裝過**：KaraStrum／MuSheefacT 那樣的 per-user 安裝程式 `GestureToy-Setup-<版本>.exe`（開始功能表、解除安裝、升級前 `--stop`、使用者資料預設保留）；exe 裡帶手部模型與授權清單（套件、模型、WebView2 SDK、pystray 的 LGPL）；exe 不提供一鍵安裝、doctor 認得 exe、使用者資料在 `%APPDATA%` 與 `%LOCALAPPDATA%`。Linux 上用同一份 spec 建過、`--selftest` 過（含載入打包的模型） | `packaging/`、docs/build.md |
 | 4 | 永遠浮在旁邊、縮在邊上或背景；滑鼠或鏡頭叫出來 | **做了，沒在 Windows 上驗證**：原生無邊框視窗（pywebview＋WebView2）永遠在最上層、不在工作列；收起縮成右邊一條光／藏到系統匣／縮到工作列；滑鼠碰主螢幕右邊停 0.25 秒展開、離開 0.8 秒收回（可調）；快捷鍵、上滑手勢、系統匣都能叫；系統匣有顯示／設定／鏡頭／結束。沒有 WebView2 會退回瀏覽器視窗 | `shell/`、`platform/win32.py` |
 | 5 | 設定：裝好之後一切都是我的資料；開 CLI、網址、檔案，預設或自訂圖示，不同帳號、有痕無痕，隨時改網址 | **做了**：設定檔在 `%APPDATA%\GestureToy`（第一次從範例複製、搬舊的）；設定畫面可以管球與項目（新增、改、刪、排序、搬、子選單），各類型都有表單；圖示庫、emoji、上傳圖片；匯入匯出（先看差異）、自動備份與還原；選單裡的筆／右鍵直接改 | `settings.py`、`icons.py`、`web/settings.js` |
 | 6 | 音樂：基本控制以外可以移除，也可以放自己的音樂或連結 | **做了**：「媒體」類型＝媒體鍵（可以刪）＋我的音樂（網址：瀏覽器、帳號、無痕都能選；檔案或播放清單） | `web/settings.js` |
 | 7 | 手勢盒：項目照手部動作反應 | **做了，沒用真鏡頭驗證**：食指尖是指標（平滑、捏的時候定住），停在哪格亮哪格，捏一下執行；放哪一顆球可以選 | `gestures/hands.py`、`web/practice.js` |
 | 8 | 練習區：顯示偵測到的手勢；雙手模式 | **做了，沒用真鏡頭驗證**：練習場畫兩隻手、每隻手的狀態、一步一步練（每個 3 次）、沒滑成的原因；兩隻手各自偵測、綁定分左右手、雙手張開停住＝手勢鎖；「任選一個手勢」練內建的（手指組合用選擇器挑）＋自己錄的，「手勢庫看到的」顯示姿勢、看到的手指組合、五根手指、停住的進度 | `gestures/hands.py`、`web/practice.js` |
 | 9 | 很多預設手勢可以綁，也可以自己做一個 | **做了，沒用真鏡頭驗證**：手勢庫（70 個內建：靜態 13、動態 12、雙手 5、手指組合滑動 40）接上鏡頭（兩隻手、3D 點），**只有它會觸發**（一個動作不會觸發兩次）；正式名稱＝目錄的 id，舊名字 `swipe_up`、`both_palms` 照樣能用；只偵測有綁的；設定畫面「手勢」綁任何一個（分左右手、誤觸風險、門檻 `[gestures.params]`）；一步一步錄自己的手勢（姿勢或動作、5 次、太像內建的會說跟誰像），存在 `%APPDATA%\GestureToy\gestures\`（只有數字）；`--selftest` 用合成的手跑一次 | `gestures/library/`、`gestures/link.py`、`gestures/registry.py`、`web/settings.js`、docs/gestures.md |
+
+## 第三輪（v0.3.0 測試版）
+
+| 要求 | 狀態 | 在哪裡、怎麼驗 |
+|---|---|---|
+| 往上拉太難 | **做了，沒用真鏡頭驗證**：同一個裁判（`strokes.SwipeJudge`）多了「完整的一筆」（慢一點、短一點也算）、「滑出畫面」、往上打 85 折；靈敏度 容易（預設）／一般／嚴格；練習場的示範、量表、白話的沒滑成原因 | `test_swipe_realism.py`（比較像真人的滑動成功率、日常動作誤觸）、docs/gestures.md「滑動為什麼難」 |
+| 食指、中指、無名指、小指的組合（2⁴−1）往上／左右滑 | **做了，沒用真鏡頭驗證**：15 種組合 × 上左右，跟武裝滑動同一個裁判；設定與練習場用四根手指的選擇器挑；往下不做（跟放下手分不開） | `finger_swipes.py`、`test_library_fingers.py` |
+| 不只偵測一小塊 | **確認過**：整個畫面、兩隻手；狀態球的小地圖畫出整個畫面 | `test_camera_coverage.py` |
+| 綁左手、右手、任意手 | **做了**：每個手勢都能 `left.`／`right.`／不分手 | `Config.resolve_binding`、`test_camera_coverage.py` |
+| 工具列用「捏＋上下」選、放開進入、「捏＋左右」換頁；食指模式、加速 | **做了，沒用真鏡頭驗證** | `navigator.py`、`test_navigator.py`、`test_nav_runtime.py`、`tests/e2e` |
+| 實驗室：手指控制滑鼠 | **做了，預設關，沒在 Windows 上驗證**（真的 SendInput） | `lab/air_mouse.py`、`platform/mouse.py`、`test_air_mouse.py` |
+| 一打開就能用（展開、狀態那一疊、鏡頭在就開） | **做了** | `test_nav_runtime.py::test_a_fresh_install_opens_expanded_with_status_and_camera_on`、`tests/e2e` |
+| 開源：沒有私人資料、授權 | **做了**：Apache-2.0、CONTRIBUTING／SECURITY／行為準則、個資守門員掃每一個公開檔與截圖的 metadata | `tests/test_rules.py` |
+| 之後也支援 macOS | **還沒**：平台層已經隔開（`platform/`），macOS 要一個 `platform/macos.py`（送鍵、視窗、游標）＋原生視窗；見下面 | — |
 
 ## 沒做的、之後可以做的
 

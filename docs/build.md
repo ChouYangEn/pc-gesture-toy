@@ -12,7 +12,7 @@
 
 ## 下載、安裝、第一次執行
 
-1. GitHub 上這個 repo → 右邊 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)**（標著 Pre-release）→
+1. GitHub 上這個 repo → 右邊 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)**（標著 Pre-release）→
    **Assets** → **GestureToy-Setup-X.Y.Z.exe**。旁邊的 `GestureToy-Setup-X.Y.Z.exe.sha256` 與 Release 說明最後一段有它的 SHA-256，
    可以用 `Get-FileHash .\GestureToy-Setup-X.Y.Z.exe` 核對。
 2. 還沒發成 Release 的版本（例如還沒改版本號的新 commit）：**Actions** → 左邊 **windows** → 最新一次**綠色勾勾**的 run →
@@ -362,7 +362,7 @@ CI 驗不到的（要在擁有者的 Windows 上手動看）：真的鏡頭、�
   要發新版：把 `pyproject.toml` 與 `gesture_toy/__init__.py` 的版本一起往上加，再 push。
 - **預覽版（prerelease）**：還沒在真的 webcam 上試過。真的用過、確定可以了，再到 GitHub 的 Release 頁面把「Set as a pre-release」取消。
 - 附件：`GestureToy-Setup-X.Y.Z.exe`、`GestureToy-Setup-X.Y.Z.exe.sha256`（內容 `<sha256> *GestureToy-Setup-X.Y.Z.exe`，跟參考專案一樣）。
-- 標題 `GestureToy vX.Y.Z (Windows x64)`；說明來自 `packaging/release-notes.md`（繁體中文：是什麼、下載→安裝→開始功能表、
+- 標題 `GestureToy vX.Y.Z Beta (Windows x64)`（測試版：說明的第一段也這樣寫）；說明來自 `packaging/release-notes.md`（繁體中文：是什麼、下載→安裝→開始功能表、
   SmartScreen、升級、解除安裝、資料放哪裡、已知限制），`ci_report.py notes` 在後面補上安裝程式的 **SHA-256**、commit、這次 run 的連結與建置環境的版本。
 - 權限：job 有 `contents: write`，只有這一步用到（`GH_TOKEN` 是 runner 自己的 `secrets.GITHUB_TOKEN`）；不用第三方的 release action。
   fork 來的 PR，GitHub 一律只給唯讀的 token。

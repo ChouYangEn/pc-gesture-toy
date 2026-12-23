@@ -1,5 +1,10 @@
 # GestureToy ✦ 生活啟動器
 
+> **測試版（Beta）· v0.3.0**：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
+> 實驗室的空中滑鼠只用合成的手測過，還沒在真的 webcam 上試過**（門檻可能要依你的鏡頭與光線調：設定 → 手勢 → 滑動的靈敏度）。
+> 遇到問題請開 [issue](https://github.com/ChouYangEn/pc-gesture-toy/issues/new/choose)。 *Beta: works with mouse and keyboard;
+> webcam gestures are tested on synthetic hands only so far.*
+
 Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光的球**（側邊欄），叫出來的時候球會從下面彈上來；
 點一顆球，它的選項就往左展開成一疊膠囊。每一顆球、每一個選項都是你在設定檔裡綁好的東西——
 快捷鍵、CLI 工具、網址（影片連結、指定瀏覽器帳號、無痕視窗也可以）、資料夾、程式。
@@ -9,7 +14,8 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
   CLI、網址（哪個瀏覽器、哪個帳號、無痕／有痕）、檔案、快捷鍵、媒體鍵與你自己的音樂都有表單；可以匯入匯出、每次存檔自動備份。
 - **一直都在，但不擋路**（Windows）：原生視窗永遠在最上層，收起時縮成螢幕右邊的一條光，滑鼠碰右邊停一下就展開、離開就收回；
   也可以整個藏到系統匣。
-- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2 秒內往上滑叫出啟動器、左右快揮切換虛擬桌面；
+- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2.5 秒內往上滑叫出啟動器、左右揮切換虛擬桌面
+  （慢一點、短一點、滑出畫面上緣都算；靈敏度有「容易」（預設）、「一般」、「嚴格」）；
   **70 個內建手勢**（讚、比 V、OK、握拳、畫圈、推、拉、揮手、雙手拉開，加上**伸出任幾根手指往上／左／右滑**…）
   都能綁任何動作，**也可以自己錄**（比 5 次就學會）；
   兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、捏一下就執行。
@@ -70,6 +76,12 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 
 ![練習手指組合](docs/screenshots/practice-fingers.jpg)
 
+練習場的上滑：沒滑成時量表停在那一次（走了幾公分、花了幾秒），提示說還差多少；狀態球點開，小地圖是整個鏡頭畫面、兩隻手各一個點：
+
+| 上滑沒滑成：差幾公分 | 整個畫面、兩隻手 |
+|---|---|
+| ![上滑沒滑成](docs/screenshots/practice-swipe-miss.jpg) | ![小地圖](docs/screenshots/sidebar-coverage.jpg) |
+
 舊的方塊格版面還在（`[app] layout = "grid"`）：
 
 ![方塊格](docs/screenshots/grid.jpg)
@@ -85,7 +97,7 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 兩條路，選一條：
 
 - **安裝程式（不用裝 Python，建議）**：**下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**。
-  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**，
+  GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**，
   雙擊、照著精靈按下一步（不用系統管理員），裝完從 **開始** 功能表的 **GestureToy** 開。鏡頭套件與手部模型都包在裡面。
   細節在下面「[不想裝 Python：安裝程式](#不想裝-python安裝程式)」。
 - **start.bat（從原始碼跑、要改程式）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），
@@ -129,7 +141,7 @@ start.bat 每次都會先檢查環境，一行一個結果，全部過了才啟�
 
 ### 不想裝 Python：安裝程式
 
-1. GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z (Windows x64)** → **Assets** → 下載 **GestureToy-Setup-X.Y.Z.exe**
+1. GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → 下載 **GestureToy-Setup-X.Y.Z.exe**
    （還沒發成 Release 的最新版：**Actions** → **windows** → 綠色勾勾的 run（`main` 或某個 PR 的）→ **Artifacts**）。
 2. 雙擊它。第一次會被 SmartScreen 擋（沒有程式碼簽章）：**其他資訊 → 仍要執行**。
 3. 安裝精靈（繁體中文）→ 可以勾「建立桌面圖示」「登入 Windows 時自動啟動 GestureToy」→ 安裝。**不需要系統管理員權限**，
@@ -486,23 +498,27 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 
 | 手勢 | 怎麼比 | 預設做什麼 |
 |---|---|---|
-| ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2 秒內的滑動才算數 |
-| ↑ 上滑 | 武裝後，手**由下往上**快速滑一段（大約 1.5～2 個手掌的距離、半秒內） | 叫出選單（把視窗拉到最前面） |
-| ← → 左右揮 | 武裝後，手**快速往左／往右**揮 | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
+| ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2.5 秒內的滑動才算數 |
+| ↑ 上滑 | 武裝後，手**由下往上**滑一段（大約一個手掌、9～10 公分，1 秒內；不用很快，滑出畫面上緣也算，手指可以放鬆） | 叫出選單（把視窗拉到最前面） |
+| ← → 左右揮 | 武裝後，手**往左／往右**揮一段（一個多手掌） | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
 | ✌️↑ 比 V 往上滑 | **比 V（食指＋中指）停一下（0.2 秒）**，快速往上滑；不必先張開手掌 | 叫出選單（跟上滑一樣） |
 | ✋✋ 雙手張開停住 | **兩隻手都張開、停住 1 秒** | 手勢鎖：鎖著時任何手勢都不做事（隱私、不想被誤觸），再比一次解開；狀態球會變成一把鎖 |
 | 🤏 捏 | 拇指尖碰食指尖再放開 | 只在**手勢盒**裡用：食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行 |
 
 - **手指組合**：伸出食指、中指、無名指、小指的任一種組合（大拇指不管；15 種），**停住 0.2 秒當開關**，再快速往上、左、右滑——
   45 種，每一種都能綁不同的事、也能只綁左手或右手（`right.fingers.1000.swipe_right` ＝右手比食指往右滑）。
-  滑多遠、多快跟武裝後的滑動是同一組數字。四指全開就是原本的「武裝後滑動」、比 V 左右滑就是「V 手勢左右滑」（同一下只觸發一次）；
+  滑多遠、多快跟武裝後的滑動是同一組數字、同一個裁判（一樣好滑：慢一點、短一點、滑出畫面也算）。四指全開就是原本的「武裝後滑動」、比 V 左右滑就是「V 手勢左右滑」（同一下只觸發一次）；
   **往下滑不做**（跟比完手勢把手放下分不開）。無名指單獨伸直這類很難比的組合，設定畫面標「誤觸風險：高」＝很難比穩、時靈時不靈。
   設定畫面「手勢 → 手指組合」用四根手指的開關＋方向挑一個來綁，下面的小表看得到哪些綁了；細節在 [docs/gestures.md](docs/gestures.md)。
-- **兩隻手**：最多同時看兩隻手，各自解鎖、各自滑動，綁定可以分左右手（見上面「分左右手」）。左右照 MediaPipe 的判斷，
+- **滑動的靈敏度**（設定 → 手勢，最上面）：**容易**（預設：比較像真人的滑動約 9 成滑得成）、一般（約 7 成）、嚴格（舊版的規則，約 4 成，
+  最不會誤觸）。數字怎麼量的、為什麼往上滑以前特別難：[docs/gestures.md](docs/gestures.md)「滑動為什麼難」。
+- **兩隻手、整個畫面**：最多同時看兩隻手，整個鏡頭畫面都偵測（狀態球點開，下面的**小地圖**每隻手一個點），各自解鎖、各自滑動，
+  綁定可以分左右手（見上面「分左右手」）。左右照 MediaPipe 的判斷，
   `[camera] mirror = false` 時會自動換過來；兩隻手說成同一邊時照畫面上的位置分。
 - **練習場**（狀態球 →「練習場」，或綁 `ui.practice`）：畫出兩隻手的骨架（只有 21 個點，沒有影像）、每隻手現在的狀態
   （「張開手掌…穩住 0.3s」「已解鎖 1.8s：滑！」「看到：讚」「捏住」），觸發的那一下大字顯示。兩種練法：
-  「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，各做 3 次；沒滑成會告訴你為什麼：太慢、太短、斜掉了）、
+  「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，各做 3 次；滑動那幾步有示範動畫、**即時的量表**（這一筆走了幾公分、
+  花了幾秒），沒滑成會用白話告訴你為什麼：太慢、還差幾公分、斜掉、手太早出畫面、還沒解鎖、手掌合起來）、
   「任選一個手勢」（內建的、手指組合、你錄的，挑一個照著說明比，數成功幾次）。右下「手勢庫看到的」：每隻手現在的姿勢、
   看到哪幾根手指（「看到：食指＋中指（1100）」）、五根手指伸直多少、停住到幾成、武裝、拖曳、雙手縮放。**練習場開著時所有手勢都會被偵測，但不會真的執行**；
   沒有鏡頭也能按「模擬一次」學流程。原生視窗裡會自動變寬。
@@ -640,8 +656,10 @@ docs/                research.md、security.md、trial-week.md、roadmap.md、bu
 **GestureToy** is a small "life launcher" for Windows: a column of glowing orbs docked to the right edge of the screen.
 Click an orb and its items fan out to the left: hotkeys, CLI tools, URLs (in a chosen browser profile, or private/incognito),
 folders and programs. Everything is data in your own `actions.toml`, editable from a built-in settings screen.
-Optionally, a webcam lets you trigger the same actions with hand gestures (30 built-in gestures, two hands, plus gestures
-you record yourself), with a practice area that shows what the camera sees. Mouse and keyboard work fully without a
+Optionally, a webcam lets you trigger the same actions with hand gestures (70 built-in gestures including finger-combination
+swipes, two hands with per-hand bindings, plus gestures you record yourself), pinch to move through the orbs, and a
+practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.3.0)**: mouse, keyboard and
+settings are well tested; the webcam features are tested on synthetic hands only so far. Mouse and keyboard work fully without a
 camera. It is an experiment: success means it is still running a week later.
 
 - **Screenshots**: see the top of this README and [docs/screenshots/](docs/screenshots/)

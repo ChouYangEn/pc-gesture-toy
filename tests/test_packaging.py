@@ -572,7 +572,7 @@ def test_version_lives_in_pyproject_and_matches_the_package(ci):
 
 def test_release_notes_template_covers_what_a_downloader_needs():
     text = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
-    for want in ("{version}", "預覽版", "GestureToy-Setup-{version}.exe", "SmartScreen", "其他資訊", "仍要執行",
+    for want in ("{version}", "測試版（Beta）", "預覽版", "GestureToy-Setup-{version}.exe", "SmartScreen", "其他資訊", "仍要執行",
                  "開始", "%LOCALAPPDATA%\\Programs\\GestureToy", "%APPDATA%\\GestureToy", "%LOCALAPPDATA%\\GestureToy",
                  "解除安裝", "webcam", "THIRD-PARTY-LICENSES.txt", ".sha256"):
         assert want in text, want
@@ -602,7 +602,7 @@ def test_workflow_publishes_a_prerelease_only_when_everything_passed():
         assert f"steps.{area}.outcome == 'success'" in release, area
     assert "git/ref/tags/$tag" in release  # tag 已經在＝跳過，不重複發
     for want in ('$setup = "dist/GestureToy-Setup-$version.exe"', 'gh release create $tag $setup "$setup.sha256"',
-                 "--target $env:GITHUB_SHA", '--title "GestureToy $tag (Windows x64)"',
+                 "--target $env:GITHUB_SHA", '--title "GestureToy $tag Beta (Windows x64)"',
                  "--notes-file reports/release-notes.md", "--prerelease",
                  "ci_report.py version", "ci_report.py notes packaging/release-notes.md $setup"):
         assert want in release, want
