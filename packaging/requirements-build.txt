@@ -1,0 +1,4 @@
+# 建 GestureToy.exe 用（tools/build-exe.bat 與 .github/workflows/windows.yml）。版本釘死：建出來的東西才可重現。
+# 升級時兩個一起升，建完一定跑 GestureToy.exe --selftest（docs/build.md）。
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

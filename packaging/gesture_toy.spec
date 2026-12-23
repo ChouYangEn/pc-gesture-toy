@@ -1,0 +1,159 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller：把 GestureToy 打包成 one-folder 的 GestureToy.exe（說明：docs/build.md）。
+
+    pyinstaller --noconfirm --clean --workpath build/pyinstaller --distpath dist packaging/gesture_toy.spec
+    tools\\build-exe.bat                 # Windows 上一鍵做同一件事
+    dist/GestureToy/GestureToy.exe --selftest out.txt   # 建完一定跑：exit 0 才算建好
+
+帶進去的東西（exe 旁邊的 _internal\\ 裡）：
+- gesture_toy 套件的每一個模組與資料檔（網頁 web/ 等）——用 collect_submodules／collect_data_files，
+  以後新增的模組、用字串載入的模組也不會漏。
+- config/actions.example.toml：第一次啟動時複製成 %APPDATA%\\GestureToy\\actions.toml（paths.ensure_user_config）。
+- 手部模型 models/hand_landmarker.task（paths.bundle_root()/models，程式驗過 SHA-256 才用）：建置時用跟程式一樣的
+  固定網址＋SHA-256 下載（gestures/model.py），exe 開鏡頭完全不連網。快取在 build/model/（或 GESTURE_TOY_MODEL_CACHE）。
+- MediaPipe 的資料檔與原生程式庫（libmediapipe.dll 是用 ctypes 載入的，PyInstaller 自己看不到）、OpenCV、numpy、
+  matplotlib（mediapipe 一 import 就會載它，只帶 Agg backend）。
+- pywebview、pystray：**有裝才帶**（懸浮視窗與系統匣是選配；沒裝照樣建得起來）。
+
+- THIRD-PARTY-LICENSES.txt（被打包進去的每個套件與 Python 本身的授權全文，packaging/notices.py）與本專案的 LICENSE.txt。
+
+不帶：測試、tkinter、UPX 壓縮（UPX 壓過的 exe 比較容易被防毒誤判）。
+"""
+
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+
+ROOT = Path(SPECPATH).resolve().parent  # noqa: F821 — SPECPATH 是 PyInstaller 給的
+sys.path.insert(0, str(ROOT))
+
+from gesture_toy import __version__  # noqa: E402
+from gesture_toy.gestures.model import MODEL_NAME, ensure_model  # noqa: E402
+
+APP = "GestureToy"
+
+
+def _have(module: str) -> bool:
+    return importlib.util.find_spec(module) is not None
+
+
+def _not_test(name: str) -> bool:
+    parts = name.split(".")
+    return not any(p in ("test", "tests", "testing", "testdata") or p.endswith("_test") for p in parts)
+
+
+# ---------------------------------------------------------------- 手部模型：同一個網址＋SHA-256（不對就整個建置失敗）
+model_cache = Path(os.environ.get("GESTURE_TOY_MODEL_CACHE") or ROOT / "build" / "model")
+model = ensure_model(model_cache)
+print(f"[gesture_toy.spec] hand model: {model}")
+
+datas = [
+    (str(model), "models"),
+    (str(ROOT / "config" / "actions.example.toml"), "config"),
+]
+datas += collect_data_files("gesture_toy")  # web/ 以及以後加進套件的任何資料檔
+binaries = []
+hiddenimports = collect_submodules("gesture_toy")
+
+# ---------------------------------------------------------------- 鏡頭：MediaPipe（＋OpenCV、numpy 由各自的 hook 處理）
+if _have("mediapipe"):
+    datas += collect_data_files("mediapipe", excludes=["**/test/**", "**/testdata/**"])
+    binaries += collect_dynamic_libs("mediapipe")  # tasks/c/libmediapipe.dll：importlib.resources＋ctypes 載入
+    hiddenimports += collect_submodules("mediapipe", filter=_not_test)  # 含 mediapipe.tasks.c（只用字串指到）
+    hiddenimports += ["cv2", "numpy"]
+else:
+    print("[gesture_toy.spec] WARNING: mediapipe is not installed; the exe will have no camera support")
+
+# ---------------------------------------------------------------- 選配的視窗套件：有裝才帶
+OPTIONAL = {
+    "webview": ["webview", "webview.platforms.winforms", "webview.platforms.edgechromium"],
+    "pystray": ["pystray"],
+    "clr": ["clr"],  # pythonnet：pywebview 在 Windows 上用它開 WebView2
+}
+for module, names in OPTIONAL.items():
+    if _have(module):
+        hiddenimports += [n for n in names if n == module or sys.platform == "win32"]
+        print(f"[gesture_toy.spec] optional: bundling {module}")
+    else:
+        print(f"[gesture_toy.spec] optional: {module} not installed, skipped")
+
+a = Analysis(  # noqa: F821
+    [str(ROOT / "packaging" / "launcher.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=sorted(set(hiddenimports)),
+    hookspath=[],
+    hooksconfig={"matplotlib": {"backends": ["Agg"]}},
+    runtime_hooks=[],
+    excludes=["tkinter", "_tkinter", "pytest", "_pytest", "IPython", "PyQt5", "PyQt6", "PySide2", "PySide6"],
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)  # noqa: F821
+
+# ---------------------------------------------------------------- 授權：打包＝散布別人的套件，授權全文要一起帶（packaging/notices.py）
+sys.path.insert(0, str(ROOT / "packaging"))
+import notices  # noqa: E402
+
+notice_file = ROOT / "build" / "THIRD-PARTY-LICENSES.txt"
+listed = notices.write(notice_file, [t[0] for t in a.pure + a.binaries + a.datas],
+                       skip=("gesture-toy", "pyinstaller", "pyinstaller-hooks-contrib"))
+print(f"[gesture_toy.spec] THIRD-PARTY-LICENSES.txt: {len(listed)} packages + Python")
+extra_files = [
+    ("THIRD-PARTY-LICENSES.txt", str(notice_file), "DATA"),
+    ("LICENSE.txt", str(ROOT / "LICENSE"), "DATA"),
+]
+
+
+def _version_info():
+    """Windows 檔案內容裡的「詳細資料」（產品名稱、版本）。不是簽章，SmartScreen 仍會說「不明的發行者」。"""
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+    )
+
+    nums = tuple(int(x) for x in (__version__.split(".") + ["0", "0", "0"])[:4] if x.isdigit())
+    nums = (nums + (0, 0, 0, 0))[:4]
+    return VSVersionInfo(
+        ffi=FixedFileInfo(filevers=nums, prodvers=nums),
+        kids=[
+            StringFileInfo([StringTable("040904B0", [
+                StringStruct("ProductName", APP),
+                StringStruct("FileDescription", "GestureToy launcher"),
+                StringStruct("FileVersion", __version__),
+                StringStruct("ProductVersion", __version__),
+                StringStruct("InternalName", APP),
+                StringStruct("OriginalFilename", f"{APP}.exe"),
+                StringStruct("LegalCopyright", "Apache-2.0"),
+            ])]),
+            VarFileInfo([VarStruct("Translation", [0x0409, 1200])]),
+        ],
+    )
+
+
+exe = EXE(  # noqa: F821
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,  # one-folder：DLL 與資料放在 _internal\，不是每次啟動都解壓到暫存資料夾
+    name=APP,
+    icon=str(ROOT / "packaging" / "gesture_toy.ico"),
+    version=_version_info() if sys.platform == "win32" else None,
+    console=False,  # 視窗程式：不開黑色主控台（訊息見 packaging/launcher.py）
+    disable_windowed_traceback=False,
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+)
+coll = COLLECT(  # noqa: F821
+    exe,
+    a.binaries,
+    a.datas + extra_files,
+    strip=False,
+    upx=False,
+    name=APP,
+)

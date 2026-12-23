@@ -2,11 +2,14 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-build/
 venv/
 .pytest_cache/
 *.egg-info/
 build/
 dist/
+# CI 的報告（pytest junit、selftest、start.bat 的輸出；.github/workflows/windows.yml）
+reports/
 
 # 本機狀態：模型快取、瀏覽器設定檔、log（GESTURE_TOY_HOME 預設在這裡）
 var/
