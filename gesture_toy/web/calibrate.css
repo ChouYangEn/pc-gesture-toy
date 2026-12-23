@@ -1,1 +1,181 @@
-/* 校正與教學（**P12** 負責；P0 只放了空殼）。只寫自己的 class（前綴 .cal-），不改別的檔的樣式。 */
+/* 校正與空中滑鼠的教學（**P12**）：calibrate.js 的樣子。只寫自己的 class（前綴 .cal-），不改別的檔的樣式。
+   疊層：放在 #parts-layer（z 44：設定、練習場之上，toast、對話框之下）。校正一張卡 ≤ 400 px（440 px 的側邊欄裡放得下）；
+   教學用練習場的寬度（panel = practice：原生視窗拉寬），卡片最寬 760 px。prefers-reduced-motion 時不播動畫。 */
+
+.cal {
+  position: fixed; inset: 0; display: grid; place-items: center; padding: 12px;
+  background: radial-gradient(120% 80% at 50% 20%, rgba(16, 40, 60, .62), rgba(4, 5, 12, .88));
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  animation: cal-fade .25s ease both;
+}
+.cal-card {
+  position: relative; width: min(400px, 100%); max-height: calc(100vh - 24px); overflow: auto; display: grid; gap: 10px;
+  padding: 14px 16px 14px; border-radius: 22px; color: var(--text);
+  background: linear-gradient(160deg, rgba(26, 36, 62, .97), rgba(10, 14, 30, .97));
+  border: 1px solid var(--line-strong); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .06);
+  animation: cal-rise .35s var(--ease-out) both;
+}
+.cal-tut .cal-card { width: min(760px, 100%); }
+.cal-head { display: flex; align-items: center; gap: 10px; }
+.cal-dots { display: flex; gap: 5px; flex-wrap: wrap; }
+.cal-dot { width: 18px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .14); transition: background .3s; }
+.cal-dot.is-done { background: var(--green); }
+.cal-dot.is-now { background: linear-gradient(90deg, var(--cyan), var(--violet)); }
+.cal-count { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.cal-close { margin-left: auto; width: 30px; padding: 0; justify-content: center; }
+.cal-title { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 750; letter-spacing: .02em; }
+.cal-ic { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: var(--cyan); background: rgba(34, 211, 238, .1); }
+.cal-ic .ico { width: 15px; height: 15px; }
+.cal-how { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.cal-note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.cal-note.tone-high { color: var(--amber); }
+.cal-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
+.cal-gap { flex: 1; }
+
+/* ---------------------------------------------------------------- 校正：哪隻手 */
+.cal-hands { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cal-hand {
+  display: grid; justify-items: center; gap: 6px; padding: 14px 8px; border-radius: 16px; cursor: pointer;
+  font: 600 14px/1.2 var(--font); color: var(--muted); background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .12);
+  transition: border-color .2s, background .25s, color .2s;
+}
+.cal-hand:hover { color: var(--text); border-color: rgba(255, 255, 255, .28); }
+.cal-hand:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.cal-hand[aria-checked="true"] { color: #fff; border-color: rgba(34, 211, 238, .6); background: rgba(34, 211, 238, .1); }
+.cal-hand-ic { width: 44px; height: 44px; display: grid; place-items: center; }
+.cal-hand-ic .ico { width: 34px; height: 34px; }
+.cal-hand-ic.is-left { transform: scaleX(-1); }
+
+/* ---------------------------------------------------------------- 校正：骨架與量到的東西 */
+.cal-stage {
+  position: relative; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden;
+  background: radial-gradient(80% 70% at 50% 40%, rgba(34, 211, 238, .06), rgba(0, 0, 0, .25)); border: 1px solid rgba(255, 255, 255, .08);
+  transition: border-color .25s, box-shadow .25s;
+}
+.cal-stage[data-state="rec"] { border-color: rgba(52, 211, 153, .6); box-shadow: 0 0 0 3px rgba(52, 211, 153, .12) inset; }
+.cal-stage[data-state="prep"] { border-color: rgba(251, 191, 36, .55); }
+.cal-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cal-big {
+  position: absolute; right: 10px; top: 8px; min-width: 40px; padding: 2px 10px; border-radius: 999px; text-align: center;
+  font: 800 18px/1.5 var(--font); font-variant-numeric: tabular-nums; color: #fff; pointer-events: none;
+}
+.cal-big:empty { display: none; }
+.cal-big[data-state="prep"] { background: rgba(251, 191, 36, .25); font-size: 26px; }
+.cal-big[data-state="rec"] { background: rgba(52, 211, 153, .28); }
+.cal-result { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.5; color: var(--muted); min-height: 20px; }
+.cal-result[data-ok="true"] { color: #d9fbe9; }
+.cal-result[data-ok="false"] { color: #ffe3a6; }
+.cal-result-ic { flex: none; width: 18px; height: 18px; }
+.cal-result-ic .ico { width: 18px; height: 18px; }
+.cal-result[data-ok="true"] .cal-result-ic { color: var(--green); }
+.cal-result[data-ok="false"] .cal-result-ic { color: var(--amber); }
+
+/* ---------------------------------------------------------------- 校正：結果與存 */
+.cal-sum { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cal-sum-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 12px; cursor: pointer;
+  background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .08);
+}
+.cal-sum-item[data-ok="false"] .cal-sum-row { cursor: default; opacity: .7; }
+.cal-sum-row input { flex: none; margin-top: 3px; width: 16px; height: 16px; accent-color: var(--cyan); }
+.cal-sum-text { display: grid; gap: 2px; min-width: 0; }
+.cal-sum-text b { font-size: 13.5px; }
+.cal-sum-text small { font-size: 12px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- 設定裡的一頁 */
+.cal-now { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.cal-now li { display: flex; justify-content: space-between; gap: 10px; }
+.cal-now li span { color: var(--muted); }
+.cal-now li b { font-weight: 650; text-align: right; }
+.cal-set-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+
+/* ---------------------------------------------------------------- 教學 */
+.cal-air {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 7px 10px; border-radius: 12px; font-size: 12.5px;
+  color: var(--muted); background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1);
+}
+.cal-air[data-state="on"] { color: #cffafe; border-color: rgba(34, 211, 238, .5); background: rgba(34, 211, 238, .08); }
+.cal-air[data-state="paused"] { color: #ffe3a6; border-color: rgba(251, 191, 36, .5); background: rgba(251, 191, 36, .08); }
+.cal-air-ic { width: 16px; height: 16px; flex: none; }
+.cal-air-ic .ico { width: 16px; height: 16px; }
+.cal-air-word { flex: 1 1 160px; }
+.cal-tut-stage {
+  position: relative; min-height: 250px; border-radius: 16px; padding: 14px;
+  display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap;
+  background: repeating-linear-gradient(45deg, rgba(255, 255, 255, .015) 0 12px, transparent 12px 24px), rgba(0, 0, 0, .22);
+  border: 1px dashed rgba(255, 255, 255, .14);
+}
+.cal-tut-stage[data-step="move"] { display: block; }
+.cal-t {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+  min-width: 96px; min-height: 64px; padding: 10px 16px; border-radius: 16px;
+  font: 650 14px/1.2 var(--font); color: var(--text);
+  background: linear-gradient(160deg, rgba(124, 92, 255, .28), rgba(34, 211, 238, .14)); border: 1px solid rgba(255, 255, 255, .18);
+  transition: transform .15s var(--ease-out), border-color .2s, background .25s, box-shadow .25s;
+  user-select: none; -webkit-user-select: none;
+}
+.cal-t:hover { border-color: rgba(255, 255, 255, .45); transform: translateY(-1px); }
+.cal-t:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.cal-t.is-done { border-color: rgba(52, 211, 153, .75); background: rgba(52, 211, 153, .18); box-shadow: 0 0 0 4px rgba(52, 211, 153, .12); }
+.cal-t-ic { width: 22px; height: 22px; display: grid; place-items: center; }
+.cal-t-ic .ico { width: 22px; height: 22px; }
+.cal-hit { position: absolute; right: -6px; top: -6px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: #062; background: var(--green); }
+.cal-hit .ico { width: 13px; height: 13px; }
+.cal-dotgt {
+  position: absolute; min-width: 0; min-height: 0; width: 56px; height: 56px; padding: 0; border-radius: 50%;
+  transform: translate(-50%, -50%); background: radial-gradient(circle, rgba(244, 114, 182, .55), rgba(124, 92, 255, .25));
+}
+.cal-dotgt:hover { transform: translate(-50%, -50%) scale(1.06); }
+.cal-row { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+.cal-folder { flex-direction: column; min-width: 120px; min-height: 110px; }
+.cal-folder .cal-t-ic, .cal-folder .cal-t-ic .ico { width: 40px; height: 40px; }
+.cal-folder.is-open { background: rgba(251, 191, 36, .2); }
+.cal-chip { min-width: 110px; touch-action: none; }
+.cal-t.cal-chip.is-drag { z-index: 2; box-shadow: 0 16px 30px -12px rgba(0, 0, 0, .9); border-color: rgba(34, 211, 238, .7); transition: none; }
+.cal-drop {
+  display: grid; place-items: center; width: 190px; height: 130px; border-radius: 16px; color: var(--muted); font-size: 13px;
+  border: 2px dashed rgba(52, 211, 153, .45); background: rgba(52, 211, 153, .05); transition: background .2s, border-color .2s;
+}
+.cal-drop.is-over { background: rgba(52, 211, 153, .16); border-color: var(--green); }
+.cal-drop .cal-t { position: static; }
+.cal-block { min-width: 200px; min-height: 110px; }
+.cal-menu {
+  position: absolute; left: 60%; top: 60%; z-index: 2; display: grid; min-width: 96px; padding: 4px; border-radius: 10px; text-align: left;
+  font-size: 12.5px; background: #151a33; border: 1px solid var(--line-strong); box-shadow: 0 12px 24px -10px #000;
+}
+.cal-menu span { padding: 4px 8px; border-radius: 6px; }
+.cal-menu span:first-child { background: rgba(34, 211, 238, .14); }
+.cal-list {
+  width: min(320px, 100%); height: 200px; overflow-y: auto; border-radius: 12px; outline: none;
+  background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .12);
+}
+.cal-list:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.cal-list.is-done { border-color: rgba(52, 211, 153, .7); }
+.cal-list .cal-hit { position: sticky; float: right; top: 6px; margin: 6px; }
+.cal-list-row { padding: 9px 14px; font-size: 13px; border-bottom: 1px solid rgba(255, 255, 255, .05); color: var(--muted); }
+.cal-list-row.is-end { color: var(--green); font-weight: 650; }
+.cal-pausebox {
+  display: flex; align-items: center; gap: 10px; padding: 18px 22px; border-radius: 16px; font-size: 15px; font-weight: 650;
+  border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .04);
+}
+.cal-pausebox[data-state="paused"] { color: #ffe3a6; border-color: rgba(251, 191, 36, .55); background: rgba(251, 191, 36, .08); }
+.cal-tip {
+  margin: 0; padding: 8px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5;
+  color: #ffe3a6; background: rgba(251, 191, 36, .08); border: 1px solid rgba(251, 191, 36, .35);
+}
+.cal-tip.go { animation: cal-nudge .35s var(--ease-out); }
+.cal-flash {
+  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 3; pointer-events: none;
+  padding: 10px 22px; border-radius: 999px; font: 800 20px/1.3 var(--font); color: #052; background: var(--green);
+  box-shadow: 0 16px 40px -12px rgba(52, 211, 153, .8); animation: cal-pop .7s var(--ease-out) both;
+}
+.cal-advice { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; color: var(--text); }
+
+@keyframes cal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cal-rise { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes cal-pop { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.7); } 30% { opacity: 1; transform: translate(-50%, -50%) scale(1.06); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@keyframes cal-nudge { 0% { transform: translateX(0); } 30% { transform: translateX(-4px); } 60% { transform: translateX(3px); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .cal, .cal-card, .cal-flash, .cal-tip.go { animation: none; }
+  .cal-dot, .cal-hand, .cal-stage, .cal-t, .cal-drop { transition: none; }
+}
