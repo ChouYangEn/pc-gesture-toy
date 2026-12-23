@@ -205,7 +205,7 @@ Check "nothing written into the program folder" ($added.Count -eq 0) ($added -jo
 # ---------------------------------------------------------------- 5. uninstall while it runs: your data stays
 $live = Start-App
 Check "starts again after the upgrade" $live.Ok
-$wrote = @((Get-Listing $Settings | ForEach-Object { "settings\$_" }) + (Get-Listing $Local | ForEach-Object { "local\$_" }))
+$wrote = @(Get-Listing $Settings | ForEach-Object { "settings\$_" }) + @(Get-Listing $Local | ForEach-Object { "local\$_" })
 Info ("GestureToy wrote: " + ($wrote -join ", "))
 $code = Invoke-Uninstall (Join-Path $WorkDir "uninstall-1.log")
 Check "silent uninstall while it runs (exit $code)" ($code -eq 0) "See $WorkDir\uninstall-1.log"
