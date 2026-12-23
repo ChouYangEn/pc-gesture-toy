@@ -40,7 +40,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Iterable, Mapping
 
-from .landmarks import INDEX_TIP, MIDDLE_TIP, THUMB_TIP, HandFrame
+from .landmarks import INDEX_MCP, INDEX_TIP, MIDDLE_TIP, RING_TIP, THUMB_TIP, HandFrame
 from .library.tracking import OneEuro
 from .presence import LOST_GRACE, Grace, leaving
 from .strokes import ema_weight
@@ -98,6 +98,9 @@ class HandSample:
     palm_at: tuple[float, float] | None = None  # 手掌中心（「畫面高度＝1」的單位）：量「手有沒有動」，手指開合不會動到它
                                                 # （沒有的話用 ``point``；合成的測試軌跡就是這樣）
     paused: str = ""                     # presence 說這隻手暫停了（fist｜keyboard｜far）：不導覽、進行中的那一次捏結束
+                                         # （給空中滑鼠的另外有 settling＝對位中、frozen＝凍住的手：presence._view_mouse）
+    knuckle: tuple[float, float] | None = None  # 食指根（MediaPipe 第 5 點，正規化座標）：空中滑鼠的錨點（P2）
+    fingers: tuple[float, float, float] | None = None  # 拇指尖到食指、中指、無名指指尖的距離 ÷ 手掌：空中滑鼠「哪一根贏」（P2）
 
     @property
     def where(self) -> tuple[float, float]:
@@ -121,6 +124,8 @@ def sample(frame: HandFrame, pinching: bool, pinch_off: float = 0.55, pinch_on: 
     thumb, index, middle = frame.p(THUMB_TIP), frame.p(INDEX_TIP), frame.p(MIDDLE_TIP)
     ratio = math.hypot(thumb[0] - index[0], thumb[1] - index[1]) / size
     mid_ratio = math.hypot(thumb[0] - middle[0], thumb[1] - middle[1]) / size
+    ring = frame.p(RING_TIP)
+    ring_ratio = math.hypot(thumb[0] - ring[0], thumb[1] - ring[1]) / size
     ext = {f: frame.finger_extended(f) for f in ("index", "middle", "ring", "pinky")}
     pointing = ext["index"] and not (ext["middle"] or ext["ring"] or ext["pinky"])
     two_up = ext["index"] and ext["middle"] and not (ext["ring"] or ext["pinky"]) and ratio > pinch_off
@@ -139,6 +144,8 @@ def sample(frame: HandFrame, pinching: bool, pinch_off: float = 0.55, pinch_on: 
         tips2=((tip[0] + mtip[0]) / 2, (tip[1] + mtip[1]) / 2),
         center=(cx / frame.aspect, cy),
         palm_at=(cx, cy),
+        knuckle=(frame.points[INDEX_MCP][0], frame.points[INDEX_MCP][1]),
+        fingers=(ratio, mid_ratio, ring_ratio),
     )
 
 

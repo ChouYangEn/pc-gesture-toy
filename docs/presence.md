@@ -123,11 +123,13 @@ pause_in_games = true        # P3 看這個
 
 ## 給其他包（接點）
 
-- **P2（空中滑鼠）**：現在 presence 經過 `filter_samples` 管空中滑鼠拿到哪隻手（只有擁有者、凍住的手、拿掉「捏」），
-  並在兩個時候碰 `AirMouse` 的內部（`presence._air_regrab`：拖曳的起點 `press["drag_tip"]／["drag_cursor"]`＋1€ 重來；
-  `presence._air_rebase`：`prev_uv`＋1€ 重來，用 `region_raw`）。讀的是 `active`、`dragging`、`press`、`pending`、`owner`、
-  `sent`、`cursor`、`scroll_ref`、`mouse.position()`、`reason`。P2 改錨點、對應時把這兩個接點換成 `AirMouse` 的方法，
-  也可以把自己的 `BLIP`／`SETTLE`／`OWNER_GRACE` 拿掉、只問 presence（現在空中滑鼠自己也還有一份 0.4 秒的對位，跟 presence 同時開始）。
+- **P2（空中滑鼠）**（已接上）：presence 經過 `filter_samples` 管空中滑鼠拿到哪隻手——只有擁有者；對位中的手 `paused = "settling"`
+  （空中滑鼠不動、不點）；跟丟或在忙的手是凍住的 `paused = "frozen"`（空中滑鼠什麼都不動，拖曳照樣按著）；回來、還要先放開的「捏」拿掉；
+  暫停（離開、握拳、鍵盤帶、讓位、遠的手、系統暫停）＝沒有手（空中滑鼠同一格放開、取消、停掉慣性）。拖曳中跟丟後捏著回來叫
+  `AirMouse.regrab()`、在忙結束叫 `AirMouse.rebase()`（從這一格的手重新算位移，游標不跳）；presence 不再寫空中滑鼠的內部。
+  空中滑鼠自己不再數對位、閃一下、換手的寬限（`BLIP`／`SETTLE`／`OWNER_GRACE` 拿掉了）；中指的「帶著碰回來不算」它自己再看一次
+  （presence 只追食指的捏）。presence 讀的是 `active`、`dragging`、`press`、`pending`、`owner`、`sent`、`cursor`、`scroll_ref`、
+  `mouse.position()`、`reason`（`HandSample` 多帶了 `knuckle`、`fingers` 給空中滑鼠的錨點與「哪一根」）。
 - **P3**：`keep_open`、`[presence] pause_in_games`；presence 每一格問 `system` 擴充的 `paused_code()`（鎖定、安全畫面、遊戲），
   暫停時 `phase = system`、不給用手選與空中滑鼠任何手（跟 P3 的 `filter_samples` 一致）。
 - **P4**：畫 `state`／`mode`／`phase`／`reason`／`edge`／`hold`（三處同色）；`keep_open` 時別自己收。
