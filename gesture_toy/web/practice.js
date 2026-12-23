@@ -3,12 +3,12 @@
 //   window.GTPractice(core) → { open('practice'|'box', {target}), close(), isOpen(), onKey(e), onEvent(ev), frame() }
 //
 // - 練習場：畫出兩隻手的骨架（只有座標，沒有影像）、每隻手現在的狀態，兩種練法：
-//   「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，每個做幾次、太慢太短的提示）、
+//   「一步一步」（準備、上滑、左揮、右揮、捏、雙手張開，每個做幾次、太慢太短的提示）、
 //   「任選一個手勢」（內建＋自己錄的，挑一個照著說明比，數成功幾次；手指組合用 fingers.js 的選擇器挑）。
 //   右邊「手勢庫看到的」＝引擎的 snapshot：每隻手現在比的姿勢、看到的手指組合（1100）、五根手指伸直多少、停住的進度、
 //   武裝、拖曳、雙手。
 //   滑動（上／左／右）那幾步另外有：一段示範動畫（停住 → 圈變綠 → 滑出去）、即時的量表（這一筆走了多遠、花了幾秒，
-//   跟要的比；沒滑成時停在那一次）、沒滑成的原因用白話說（太慢、差幾公分、斜掉、手太早出畫面、還沒解鎖、手掌合起來）。
+//   跟要的比；沒滑成時停在那一次）、沒滑成的原因用白話說（太慢、差幾公分、斜掉、手太早出畫面、還沒準備好、手掌合起來）。
 //   練習場開著時 server 會評估所有手勢，但只回報、不執行任何動作（runtime.handle_gesture）。
 //   沒有鏡頭也能用「模擬一次」學流程。
 // - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，快速捏一下＝執行
@@ -20,16 +20,16 @@
 (function () {
   const FINGERS = [['thumb', '拇'], ['index', '食'], ['middle', '中'], ['ring', '無'], ['pinky', '小']];
   const DRILL = [
-    { key: 'arm', title: '解鎖', icon: 'hand', anim: 'arm', need: 3,
-      how: (g) => '張開手掌（五指打開），對著鏡頭停住 ' + g.arm_hold + ' 秒：圈跑滿、變綠就是解鎖了。解鎖之後 ' + g.arm_window + ' 秒內的滑動才算數。' },
+    { key: 'arm', title: '準備', icon: 'hand', anim: 'arm', need: 3,
+      how: (g) => '張開手掌（五指打開），對著鏡頭停住 ' + g.arm_hold + ' 秒：圈跑滿、變綠就是準備好了。準備好之後 ' + g.arm_window + ' 秒內的滑動才算數。' },
     { key: 'motion.swipe_up', title: '上滑', icon: 'arrow-up', anim: 'up', need: 3,
-      how: '先解鎖，再把手往上滑一段（不用很快）。手指放鬆、滑出畫面上緣都沒關係。' },
-    { key: 'motion.swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先解鎖，再往左揮一段。' },
-    { key: 'motion.swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先解鎖，再往右揮一段。' },
+      how: '先準備好（張開停住），再把手往上滑一段（不用很快）。手指放鬆、滑出畫面上緣都沒關係。' },
+    { key: 'motion.swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先準備好，再往左揮一段。' },
+    { key: 'motion.swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先準備好，再往右揮一段。' },
     { key: 'pinch', title: '快速捏一下', icon: 'pinch', anim: 'pinch', need: 3,
       how: '拇指尖很快碰一下食指尖就放開，手不要動。這是工具列的「進入」、手勢盒的「執行」；捏住不放、捏著移動都不算。' },
     { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1, hands: 2,
-      how: (g) => '兩隻手都張開、一起停住 ' + g.both_hold + ' 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
+      how: (g) => '兩隻手都張開、一起停住 ' + g.both_hold + ' 秒。平常它是「暫停手勢」（所有手勢先不執行）；在練習場裡不會真的暫停。' },
   ];
   const DIR_WORD = { up: '往上', down: '往下', left: '往左', right: '往右' };
   const SWIPE_DIR = { 'motion.swipe_up': 'up', 'motion.swipe_down': 'down', 'motion.swipe_left': 'left', 'motion.swipe_right': 'right' };
@@ -41,8 +41,8 @@
       + (d.distance ? '（這次走了要的 ' + Math.round(d.distance * 100) + '%）' : '') + '。',
     diagonal: (d) => '斜掉了：直直地' + (DIR_WORD[d.direction] || '往一個方向') + '，不要斜著滑。',
     exited_early: () => '手跑出畫面太早：從畫面中間開始滑，或坐遠一點（滑出去之前要先走一段）。',
-    too_early: (d) => '還沒解鎖就滑了：先張開手掌停住 ' + window.GTNum(d.need || 0.5) + ' 秒，等圈跑滿、變綠再滑。',
-    closed: (d) => '手掌一動就合起來了：解鎖前要張開停住 ' + window.GTNum(d.need || 0.5) + ' 秒；解鎖後滑的時候手可以放鬆。',
+    too_early: (d) => '還沒準備好就滑了：先張開手掌停住 ' + window.GTNum(d.need || 0.5) + ' 秒，等圈跑滿、變綠再滑。',
+    closed: (d) => '手掌一動就合起來了：準備好之前要張開停住 ' + window.GTNum(d.need || 0.5) + ' 秒；準備好之後滑的時候手可以放鬆。',
   };
   const FREE_NEED = 3;
   const FOPT = '__fingers';   // 「任選」的下拉選單裡代表「手指組合（用選擇器挑）」的那一項
@@ -109,12 +109,12 @@
       if (!seen) return { text: '沒看到', tone: 'off' };
       if (seen.pinch) return { text: '捏住', tone: 'pinch' };
       if (d && d.state === 'arming') return { text: '張開手掌…穩住 ' + ((d.progress || 0) * g.arm_hold).toFixed(1) + 's', tone: 'arming' };
-      if (d && d.state === 'armed') return { text: '已解鎖 ' + (d.remaining || 0).toFixed(1) + 's：滑！', tone: 'armed' };
+      if (d && d.state === 'armed') return { text: '準備好了 ' + (d.remaining || 0).toFixed(1) + 's：滑！', tone: 'armed' };
       if (lib && lib.hold && !lib.hold.fired && lib.hold.progress < 1) {
         return { text: gname(lib.hold.name) + ' 停住… ' + Math.round(lib.hold.progress * 100) + '%', tone: 'arming' };
       }
       if (lib && lib.pose) return { text: '看到：' + gname(lib.pose), tone: 'watching' };
-      return { text: seen.open ? '張開手掌：停住就解鎖' : '看到了', tone: 'watching' };
+      return { text: seen.open ? '張開手掌：停住就準備好' : '看到了', tone: 'watching' };
     }
     function loadCatalog() {
       if (catalog) return Promise.resolve(catalog);
@@ -144,7 +144,7 @@
       lock.id = 'pr-lock';
       lock.hidden = true;
       lock.innerHTML = ICON('lock');
-      lock.append(el('span', '', '手勢鎖著（雙手張開停住解開）'));
+      lock.append(el('span', '', '手勢暫停中（雙手張開停住就繼續）'));
       stage.append(cv, chips, fl, lock);
       if (camOff()) stage.append(camNote('鏡頭關著：開鏡頭就看得到你的手；不開也可以用「模擬一次」先學流程。'));
       body.append(stage);
@@ -180,6 +180,18 @@
         again.type = 'button';
         again.addEventListener('click', () => { step = 0; counts = {}; tip = ''; renderPractice(); });
         done.append(again);
+        // 空中滑鼠的教學、校正（P12：calibrate.js）：從這裡也到得了
+        const tutBtn = el('button', 'btn pr-tut');
+        tutBtn.type = 'button';
+        tutBtn.innerHTML = ICON('cursor');
+        tutBtn.append('空中滑鼠教學（60 秒）');
+        tutBtn.addEventListener('click', () => { close(); core.parts.call('openTutorial'); });
+        const calBtn = el('button', 'btn btn-ghost pr-cal');
+        calBtn.type = 'button';
+        calBtn.innerHTML = ICON('target');
+        calBtn.append('校正');
+        calBtn.addEventListener('click', () => { close(); core.parts.call('openCalibrate'); });
+        done.append(tutBtn, calBtn);
         side.append(done);
       } else {
         const card = el('div', 'pr-card');
@@ -270,14 +282,14 @@
       hint.append(el('span', 'pr-hint-ring'), el('span', 'pr-hint-glyph', g.glyph || '✋'));
       const n = counts['free:' + g.id] || 0;
       const head = el('div', 'pr-card-head');
-      head.append(el('small', '', (viaFingers ? '手指組合' : g.category_label) + (g.clutch ? ' · 要先解鎖' : '') + (g.hands === 2 ? ' · 兩隻手' : '')),
+      head.append(el('small', '', (viaFingers ? '手指組合' : g.category_label) + (g.clutch ? ' · 要先準備' : '') + (g.hands === 2 ? ' · 兩隻手' : '')),
         el('b', '', viaFingers ? F.label(fpick.mask, fpick.dir) : g.name), dots(Math.min(n, FREE_NEED), FREE_NEED));
       const top = el('div', 'pr-card-top');
       top.append(hint, head);
       card.dataset.anim = 'free';
       if (!viaFingers) card.append(pick);
       card.append(top, el('p', 'pr-how', g.how));
-      if (viaFingers && g.category !== 'fingers') card.append(el('p', 'pr-note', '這個組合就是原本的「' + g.name + '」' + (g.clutch ? '：要先張開手掌停住解鎖，再滑。' : '：大拇指要收起來。')));
+      if (viaFingers && g.category !== 'fingers') card.append(el('p', 'pr-note', '這個組合就是原本的「' + g.name + '」' + (g.clutch ? '：要先張開手掌停住準備，再滑。' : '：大拇指要收起來。')));
       if (g.gate && !g.clutch) card.append(el('p', 'pr-note', '先比「' + gname(g.gate) + '」，再做這個動作。'));
       if (oneHandOnly(g.hands)) card.append(oneHandNote());
       if (!g.fires) card.append(el('p', 'pr-note', '連續的手勢：沒有「觸發」的那一下，看下面的數值（拖曳、縮放比例）在動就對了。'));
@@ -371,8 +383,8 @@
         let p = 0;
         let ht = '';
         if (present && d.hold) { p = d.hold.progress; ht = gname(d.hold.name) + (d.hold.fired ? ' ✓' : ' 停住 ' + Math.round(p * 100) + '%'); }
-        else if (present && d.clutch && d.clutch.state === 'arming') { p = d.clutch.progress || 0; ht = '解鎖中 ' + Math.round(p * 100) + '%'; }
-        else if (present && d.clutch && d.clutch.state === 'armed') { p = 1; ht = '已解鎖：滑、推、拉'; }
+        else if (present && d.clutch && d.clutch.state === 'arming') { p = d.clutch.progress || 0; ht = '準備中 ' + Math.round(p * 100) + '%'; }
+        else if (present && d.clutch && d.clutch.state === 'armed') { p = 1; ht = '準備好了：滑、推、拉'; }
         else if (fsw && fsw.state === 'holding') { p = fsw.progress || 0; ht = F.maskLabel(fsw.mask) + ' 停住 ' + Math.round(p * 100) + '%'; }
         else if (fsw && fsw.state === 'ready') { p = 1; ht = '往上、左、右滑'; }
         else if (present && d.drag) ht = '拖曳 dx ' + d.drag.dx + ' · dy ' + d.drag.dy;
@@ -396,7 +408,7 @@
       const lv = LEVEL_NAME[g.sensitivity] || '';
       return el('p', 'pr-level', '靈敏度：' + (lv || '—') + (g.sensitivity === 'easy' ? '' : '（想容易一點：設定 → 手勢 → 靈敏度）'));
     }
-    // 一次好的滑動：手出現 → 停住、圈跑滿變綠（解鎖）→ 滑出去（滑出畫面也算）→ ✓。只有 CSS 動畫。
+    // 一次好的滑動：手出現 → 停住、圈跑滿變綠（準備好）→ 滑出去（滑出畫面也算）→ ✓。只有 CSS 動畫。
     function swipeDemo(dir) {
       const wrap = el('div', 'pr-demo-wrap');
       const d = el('div', 'pr-demo');
@@ -460,9 +472,9 @@
         text = lastTry.ok ? '滑成了 ✓' : '上一次：' + (MISS_TIP[lastTry.reason] ? MISS_TIP[lastTry.reason](d).split('：')[0] : '沒滑成');
       } else if (det.state === 'armed') {
         state = 'ready';
-        text = '已解鎖：現在' + (DIR_WORD[meter.dir] || '') + '滑！';
+        text = '準備好了：現在' + (DIR_WORD[meter.dir] || '') + '滑！';
       } else {
-        text = '張開手掌停住解鎖，之後這裡會量你滑了多遠、多快。';
+        text = '張開手掌停住準備，之後這裡會量你滑了多遠、多快。';
       }
       meter.el.dataset.state = state;
       if (meter.text.textContent !== text) meter.text.textContent = text;
@@ -505,7 +517,7 @@
       return b;
     }
     function simulate(s) {
-      if (s.key === 'arm') { count('arm', null, '解鎖', true); return; }
+      if (s.key === 'arm') { count('arm', null, '準備', true); return; }
       if (s.key === 'pinch') { count('pinch', 'right', '快速捏一下', true); return; }
       api('/api/gestures/' + encodeURIComponent(s.key) + '/simulate', {}).catch((e) => toast('err', e.message));
     }
@@ -558,7 +570,7 @@
       });
       head.append(sub, pick);
       body.append(head);
-      if (S.locked) body.append(el('p', 'box-warn', '手勢鎖著：捏不會執行。雙手張開停住 ' + timing().both_hold + ' 秒解開。'));
+      if (S.locked) body.append(el('p', 'box-warn', '手勢暫停中：捏不會執行。雙手張開停住 ' + timing().both_hold + ' 秒就繼續。'));
       if (camOff()) body.append(camNote('鏡頭關著：開鏡頭就能用手指；現在用滑鼠點。'));
       const area = el('div', 'box-area');
       area.id = 'box-area';
@@ -584,13 +596,15 @@
       cursor.setAttribute('aria-hidden', 'true');
       area.append(grid, cursor);
       body.append(area);
-      box = { tiles, hover: null, hand: null, press: null };
+      box = { tiles, hover: null, hand: null, press: null, last: null, frozen: null };
     }
     function fire(tileEl, a) {
       tileEl.classList.remove('is-fired'); void tileEl.offsetWidth; tileEl.classList.add('is-fired');
       core.run(a.id);
     }
     // 指標：用最近捏過的那隻手；沒有的話右手、再左手。畫面中間 70% 對到整個盒子（手不用伸到鏡頭邊上）
+    // **捏著的時候指標定住**（P12，P1 留下的）：捏的那一下手指會把指尖拖走——定在捏之前最後的位置、亮的那一格不換，
+    // 放開才再跟手。**移動超過半格才換格**：指標離開亮著的那一格、但還在它外面半格以內，不換（在兩格中間抖不會閃來閃去）。
     function boxFrame() {
       if (!box) return;
       const cursor = $('#box-cursor');
@@ -598,23 +612,42 @@
       if (!cursor || !area) return;
       const hands = (S.hands || []).filter((h) => h.pointer);
       const hd = hands.find((h) => h.hand === box.hand) || hands.find((h) => h.hand === 'right') || hands[0];
-      if (!hd || camOff()) { cursor.classList.remove('is-on'); setHover(null); return; }
+      if (!hd || camOff()) { cursor.classList.remove('is-on'); setHover(null); box.frozen = null; return; }
       box.hand = hd.hand;
       const r = area.getBoundingClientRect();
-      const nx = Math.min(1, Math.max(0, (hd.pointer[0] - 0.15) / 0.7));
-      const ny = Math.min(1, Math.max(0, (hd.pointer[1] - 0.15) / 0.7));
-      // 盒子比畫面高（項目多、視窗矮）：指標只對到看得到的那一段，指到上下緣就往那邊捲（捏著的時候不捲：指標定住了）
-      const vr = body.getBoundingClientRect();
-      const top = Math.max(r.top, vr.top);
-      const visH = Math.max(1, Math.min(r.bottom, vr.bottom) - top);
-      const x = nx * r.width, y = (top - r.top) + ny * visH;
-      if (!hd.pinch) edgeScroll(ny);
+      const pinching = !!hd.pinch || !!(box.press && box.press.hand === hd.hand);
+      let x, y;
+      if (pinching && (box.frozen || box.last)) {
+        box.frozen = box.frozen || box.last;
+        ({ x, y } = box.frozen);
+      } else {
+        box.frozen = null;
+        const nx = Math.min(1, Math.max(0, (hd.pointer[0] - 0.15) / 0.7));
+        const ny = Math.min(1, Math.max(0, (hd.pointer[1] - 0.15) / 0.7));
+        // 盒子比畫面高（項目多、視窗矮）：指標只對到看得到的那一段，指到上下緣就往那邊捲（捏著的時候不捲：指標定住了）
+        const vr = body.getBoundingClientRect();
+        const top = Math.max(r.top, vr.top);
+        const visH = Math.max(1, Math.min(r.bottom, vr.bottom) - top);
+        x = nx * r.width;
+        y = (top - r.top) + ny * visH;
+        edgeScroll(ny);
+        box.last = { x, y };
+      }
       cursor.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
       cursor.style.setProperty('--c', HAND_COLOR[hd.hand]);
       cursor.classList.add('is-on');
-      cursor.classList.toggle('is-pinch', !!hd.pinch);
-      const hit = document.elementFromPoint(r.left + x, r.top + y);
+      cursor.classList.toggle('is-pinch', pinching);
+      cursor.dataset.frozen = pinching ? 'true' : 'false';
+      if (pinching) return;   // 捏著：亮的那一格不換（放開時執行的就是捏下去那一刻指著的那一格）
+      const px = r.left + x, py = r.top + y;
+      const hit = document.elementFromPoint(px, py);
       const tile = hit && hit.closest ? hit.closest('.box-tile') : null;
+      const now = box.hover;
+      if (now && tile !== now.el) {
+        const tr = now.el.getBoundingClientRect();
+        const mx = tr.width / 2, my = tr.height / 2;
+        if (px > tr.left - mx && px < tr.right + mx && py > tr.top - my && py < tr.bottom + my) return;   // 還沒超過半格
+      }
       setHover(box.tiles.find((t) => t.el === tile) || null);
     }
     // 指標在看得到的那一段的上下 12% 以內：往那邊捲，越靠邊越快（每一格最多 12px）
@@ -643,7 +676,7 @@
           }
           count(ev.gesture, ev.hand || null, ev.name || gname(ev.gesture), ev.source === 'simulate');
         } else if (ev.type === 'detector') {
-          (ev.hand_events || []).forEach((h) => { if (h.kind === 'armed' && how === 'drill') count('arm', h.hand, '已解鎖', false); });
+          (ev.hand_events || []).forEach((h) => { if (h.kind === 'armed' && how === 'drill') count('arm', h.hand, '準備好了', false); });
         } else if (ev.type === 'pinch' && !ev.down && ev.snap && how === 'drill') {
           count('pinch', ev.hand, '快速捏一下', false); // 跟工具列、手勢盒同一條規則（server 的 snap）
         } else if (ev.type === 'miss') {
@@ -655,10 +688,10 @@
         }
       } else if (mode === 'box' && ev.type === 'pinch' && box) {
         // 捏住：記下指著哪一格（捏著的時候指標是定住的）；放開：只有快速捏一下（ev.snap）才執行那一格
-        if (ev.down) { box.hand = ev.hand; boxFrame(); box.press = { hand: ev.hand, tile: box.hover }; return; }
+        if (ev.down) { box.hand = ev.hand; box.press = { hand: ev.hand, tile: null }; boxFrame(); box.press.tile = box.hover; return; }
         const press = box.press;
         box.press = null;
-        if (!press || press.hand !== ev.hand || !ev.snap || !press.tile || S.locked) return; // 手勢鎖著不執行
+        if (!press || press.hand !== ev.hand || !ev.snap || !press.tile || S.locked) return; // 手勢暫停中不執行
         const now = performance.now();
         if (now - lastPinch < 450) return; // 一次捏只算一下
         lastPinch = now;

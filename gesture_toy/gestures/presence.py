@@ -112,6 +112,8 @@ class PresenceConfig:
     face_guard: bool = True           # 手在臉附近不觸發（4.1）
     face_zone: tuple[float, float, float, float] | None = None  # 校正過才有：(x0, y0, x1, y1)，畫面的 0～1
     keyboard_line: float | None = None  # 校正過才有：這條線（畫面高度的 0～1）以下的手不接手（4.4）
+    palm: float | None = None         # 校正過才有（P12）：你平常的手掌多大（畫面高度）；一隻手剛進畫面、還沒有自己的中位數時，
+                                      # 「碰臉」拿它比（手直接伸到下巴、托腮的那一下）
     ignore_far_hands: bool = True     # 比你的手小很多的手（後面的人）不算（4.6）
     pause_in_games: bool = True       # 全螢幕遊戲時暫停全部手勢（4.10；P3 看這個）
 
@@ -475,7 +477,8 @@ class Presence:
         slow = tr.speed < SLOW
         if cfg.face_guard and cfg.face_zone and slow:  # 只在校正過、知道臉在哪裡時才擋：預設的區域會把畫面上半部中間（往上滑的終點）擋掉
             x0, y0, x1, y1 = cfg.face_zone
-            if x0 <= x <= x1 and y0 <= y <= y1 and ((med and tr.palm < FACE_SMALL * med) or f.score < LOW_SCORE):
+            ref = med or cfg.palm  # 這一次進畫面還沒有自己的中位數：拿校正量的「平常」比（P12；沒校正＝照舊）
+            if x0 <= x <= x1 and y0 <= y <= y1 and ((ref and tr.palm < FACE_SMALL * ref) or f.score < LOW_SCORE):
                 return "face"
         if slow and med and tr.accepted and not SIZE_BAND[0] * med <= tr.palm <= SIZE_BAND[1] * med:
             return "size"
@@ -493,7 +496,10 @@ class Presence:
         """手掌大小：每一隻手這一次進畫面的中位數（大小不對、碰臉跟它比），與最近 FAR_RECENT 秒你的手最大多大（遠的手跟它比）。
         只記認定是你的、在畫面裡、不在忙的手。"""
         good = [tr for tr in self.tracks.values()
-                if tr.phase == "present" and tr.accepted and not tr.occupied and not tr.blocked]
+                if tr.phase == "present" and tr.accepted and not tr.blocked
+                and (not tr.occupied or (tr.occupied == "face" and tr.median is None and self.cfg.palm))]
+        # ↑ 校正過的「平常」只是起點：手一直在頭的區域裡也照樣記，2 秒後這隻手有了自己的中位數就照它（P12；
+        #   不然往後躺著用、手在頭的區域裡的人會一直被當成在碰臉）
         for tr in good:
             if t - tr.stat_t >= STAT_EVERY:
                 tr.stat_t = t
