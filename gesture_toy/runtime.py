@@ -39,6 +39,8 @@ DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗�
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
 CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
+# 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢
+NAV_TAKES_HAND = ("move", "page", "activate", "summon")
 MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
 
 
@@ -463,6 +465,11 @@ class Runtime:
         for ev in nav:
             if ev.op == "summon":
                 self.executor.submit(self.ui_show, None, "gesture")
+            if ev.op in NAV_TAKES_HAND and ev.hand in HANDS:
+                # 這隻手真的在操作工具列了：它之前的武裝（張開手舉起來自然會武裝）、停住全部作廢，
+                # 放開之後把手移開才不會變成滑動（engine.interrupt；tests/test_nav_runtime.py）
+                with self._det_lock:
+                    self.engine.interrupt(ev.hand, t)
             self.hub.publish(ev.public())
         # 3) 正在操作的那隻手：它的手勢不觸發（捏著上下移、指著、控制游標）。還沒動過的捏讓給手勢庫：
         #    綁了「OK」「捏」的停住照樣觸發，那一次捏就不算導覽（放開不會進入）

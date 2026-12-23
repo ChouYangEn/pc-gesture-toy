@@ -267,6 +267,16 @@ class GestureEngine:
             d.reset()
         self._cooldown.clear()
 
+    def interrupt(self, hand: str, t: float) -> None:
+        """這隻手在做別的事（例如捏住操作工具列，``gestures/navigator.py``）：它進行中的武裝、停住、準備全部作廢，
+        就像別的手勢剛觸發了一樣（``consumed_by_fire``），但不觸發任何東西、不進冷卻。
+        不然「張開手舉起來（武裝了）→ 捏住選一個 → 放開 → 把手移開」的最後那一下會被當成滑動，一個動作做了兩件事。"""
+        slot = self.slots.get(hand)
+        if slot is None:
+            return
+        for d in self._dets[hand].values():
+            d.consumed_by_fire(t, slot, self, False)
+
     def emit(self, name: str, hand: str, conf: float, phase: str, data: dict, t: float) -> None:
         self._events.append(GestureEvent(name, hand, conf, phase, data, t))
 

@@ -380,3 +380,29 @@ def test_the_page_maps_nav_events_onto_the_keyboard_model(client):
     assert called == {"/api/lab/air-mouse"} and called <= routes
     nav_js = (web / "nav.js").read_text(encoding="utf-8")
     assert "fetch(" not in nav_js and "/api/actions" not in nav_js  # 畫面不自己執行動作：一律走 layout 的鍵盤那一套
+
+
+@pytest.mark.parametrize("pause", [0.5, 1.0])
+@pytest.mark.parametrize("away", [(0.95, "right"), (0.25, "left")])
+def test_moving_the_hand_away_after_navigating_is_not_a_swipe(tmp_path, platform, pause, away):
+    """張開手舉起來（停住就武裝了）→ 捏住往下選 → 放開（進入）→ 停一下 → 把手移開：只有進入，沒有滑動。
+    以前武裝留著，移開的那一下在 2.5 秒內被當成左右揮（一個動作做了兩件事）。"""
+    r = make(tmp_path, platform, MINI + '\n[gestures.bindings]\n"motion.swipe_left" = "play"\n"motion.swipe_right" = "play"\n')
+    r.ui_visible = True
+    try:
+        got = capture(r)
+        x1, _ = away
+        y = 0.45
+        feed(r, frames2([(0.7, {R: ((0.6, 0.4), None, "open")}), (0.15, {R: ((0.6, 0.4), None, "pinch")}),
+                         (0.3, {R: ((0.6, 0.4), (0.6, y), "pinch")}), (0.1, {R: ((0.6, y), None, "pinch")}),
+                         (pause, {R: ((0.6, y), None, "open")}), (0.2, {R: ((0.6, y), (x1, y), "open")}),
+                         (0.5, {R: ((x1, y), None, "open")})]))
+        assert nav(got, "activate")
+        assert not [e for e in got if e["type"] == "gesture"]
+        # 同一個人：沒有捏，張開手停住（武裝）再揮一下，照樣是滑動（只有操作工具列的那一次作廢）
+        got.clear()
+        feed(r, frames2([(0.7, {R: ((0.6, y), None, "open")}), (0.2, {R: ((0.6, y), (x1, y), "open")}),
+                         (0.5, {R: ((x1, y), None, "open")})], t0=10))
+        assert [e["gesture"] for e in got if e["type"] == "gesture"] == ["motion.swipe_" + away[1]]
+    finally:
+        r.shutdown()
