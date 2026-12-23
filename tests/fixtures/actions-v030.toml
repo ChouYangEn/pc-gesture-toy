@@ -1,0 +1,410 @@
+# 測試用：v0.3.0 出貨的種子，原樣（0.3.0 的使用者的設定檔就長這樣；升級、相容的測試讀它，tests/conftest.py 的 V030）
+# GestureToy 設定檔
+#
+# 這一份是範例（種子）：第一次啟動時會複製一份到你的設定資料夾，之後只讀寫那一份。
+#   Windows：%APPDATA%\GestureToy\actions.toml（其他系統：~/.config/gesture-toy/；GESTURE_TOY_HOME 可以改）
+# 最簡單的改法：GestureToy 右邊最下面的齒輪「設定」。也可以用記事本直接改你的那一份：
+# 存檔後幾秒內自動重新載入；寫錯的話網頁會說哪一行錯、舊的設定繼續用。
+# 從設定畫面存檔前都會先備份到旁邊的 backups\（留最近 10 份，可以一鍵還原）。
+# 只檢查不啟動：python -m gesture_toy --check
+#
+# 檔案一定要用 UTF-8 存（VS Code、記事本預設都是）。
+
+[app]
+port = 8765                 # 本機 port（只綁 127.0.0.1）
+browser = "auto"            # auto | edge | chrome | default | none（none＝不自動開視窗）
+window = "sidebar"          # sidebar＝貼在主螢幕右邊、整個高度 | app＝獨立小視窗 | fullscreen＝全螢幕沉浸
+sidebar_width = 440         # sidebar 的寬度（跟 Windows 的縮放無關，150% 時實際是 660 個像素）
+layout = "orbs"             # orbs＝右邊一排球、點了往左展開選項 | grid＝舊的方塊格（配 window = "app" 最好看）
+open_on_start = true        # 啟動時就把視窗開出來
+summon_hotkey = ["ctrl", "alt", "space"]   # 全域快捷鍵：叫出／收起選單。不要就寫 []
+# 原生視窗（Windows，WebView2）：永遠在最上層，收起時縮成右邊的一條光，滑鼠碰螢幕右邊停一下就展開
+shell = "auto"              # auto（Windows 上用原生視窗）| webview | browser（以前的 Edge／Chrome app 視窗）
+dock = "edge"               # 收起時：edge＝縮成右邊一條 | tray＝藏到系統匣 | minimize＝縮到工作列
+edge_reveal = true          # 滑鼠碰螢幕右邊就展開
+edge_dwell = 0.25           # 要在右邊停多久（秒）
+collapse_delay = 0.8        # 滑鼠離開多久後收起（秒；只有 dock = "edge" 會自動收）
+tray = true                 # 系統匣圖示（顯示／設定／鏡頭／結束）
+start_view = "status"       # 啟動時：status＝展開、狀態那一疊打開（鏡頭狀態、手勢）| rail＝只有一排球
+
+[camera]
+enabled = true              # 啟動就開鏡頭（只在鏡頭套件與手部模型都已經在的時候；沒裝就照常啟動、按鏡頭開關一鍵安裝）
+                            # 不想一開就開鏡頭：寫 false。隨時可以在狀態球（或按 C）關掉；開著時一定看得到「鏡頭開啟中」
+device = 0                  # 第幾支鏡頭
+mirror = true               # 自拍視角（你往右，畫面也往右）
+# width = 1280 / height = 720：畫面大小。不寫（或 0）＝自動，用鏡頭最寬的視野（16:9 優先，docs/gestures.md「鏡頭偵測範圍」）；
+#                             舊版的 640×480 也當自動（16:9 的鏡頭給 4:3 會切掉兩邊）。要小一點寫 640×360，兩個要一起寫
+preview = true              # 網頁角落畫手的骨架（只有 21 個點，沒有影像）
+
+[gestures]
+# 滑動的靈敏度：easy（容易，預設）｜normal｜strict（嚴格＝舊版的規則）。設定畫面「手勢」最上面可以切換。
+#   easy：一筆滑 1.15 個手掌以上、1 秒內滑完就算（往上的距離再打 85 折），手指滑到一半放鬆、滑出畫面上緣也算；
+#         武裝後 2.5 秒內滑。真人的滑動（慢的、短的、有點斜的）大約 9 成滑得成（docs/gestures.md「滑動為什麼難」）。
+#   strict：0.45 秒內滑 1.6 個手掌才算（真人大約 4 成滑得成），想要「一定是故意的」才用。
+sensitivity = "easy"
+# 下面的數字不寫＝照上面那一組；寫了就蓋過那一組（距離的單位是「你的手掌大小」，人離鏡頭遠近都一樣）：
+arm_hold = 0.5              # 張開手掌停住幾秒 → 武裝（解鎖）
+cooldown = 0.8              # 觸發後冷卻幾秒
+# arm_window = 2.5          # 武裝後幾秒內的滑動才算
+# stroke_distance = 1.15    # 一筆至少滑幾個手掌（從停著到慢下來）
+# stroke_time = 1.0         # 一筆最多幾秒（慢慢飄過去的不算）
+# up_scale = 0.85           # 往上滑的距離打幾折（手臂往上抬，畫面上看起來走得比較短）
+# 逐個手勢調門檻寫在 [gestures.params]（設定畫面「手勢」→ 點一個手勢 →「參數」會幫你寫），例如：
+#   [gestures.params]
+#   "pose.thumbs_up" = { hold = 0.8 }      # 比讚要停 0.8 秒才算
+
+[gestures.bindings]
+# 手勢 → 動作 id。70 個內建手勢（設定畫面的「手勢」列出全部，含怎麼比、誤觸風險）＋你自己錄的（custom.<id>）：
+#   靜態 pose.open_palm fist point v_sign three four thumbs_up thumbs_down ok pinch rock call_me l_shape
+#   動態 motion.swipe_up/down/left/right push pull circle_cw circle_ccw wave v_swipe_left v_swipe_right
+#   手指組合 fingers.<組合>.swipe_up/left/right：<組合> 是四個 0/1，依序是食指、中指、無名指、小指（1＝伸出），
+#        停住 0.2 秒再快速滑；例如 fingers.1100.swipe_up＝比 V 往上滑、fingers.1001.swipe_left＝食指＋小指往左滑
+#   雙手 two.spread together both_open both_fists
+# 只有綁了的手勢會被偵測（比較不會誤觸）。舊名字 swipe_up、both_palms…也還認得。
+# 只綁某一隻手：名字前面加 left. 或 right.，例如 "right.motion.swipe_left" = "media"（沒加＝哪隻手都可以）
+# 內建動作：ui.show（叫出選單）、ui.hide（收起）、ui.toggle
+"motion.swipe_up" = "ui.show"
+"motion.swipe_left" = "desktop-prev"
+"motion.swipe_right" = "desktop-next"
+# "motion.swipe_down" = "media"   # 綁到 menu＝叫出啟動器並直接打開那一顆球（放下手也很像下滑，預設不綁）
+"two.both_open" = "ui.lock"     # 雙手張開停住 1 秒（both_hold）＝手勢鎖：暫停所有手勢，再比一次解開
+# "pose.thumbs_up" = "play-pause"   # 比讚停住 0.6 秒：播放／暫停
+# "right.motion.swipe_up" = "media" # 只綁右手（左手的上滑還是叫出選單）
+"fingers.1100.swipe_up" = "ui.show"   # 比 V（食指＋中指）停一下、往上滑：也叫出選單（不必先張開手掌）
+# 同一個手指組合，左右手做不同的事：前面加 right. 或 left.（沒加＝哪隻手都可以；有加的那隻手優先）
+# "right.fingers.1000.swipe_right" = "next-track"   # 右手比食指往右滑：下一首
+# "left.fingers.1000.swipe_left" = "desktop-prev"   # 左手比食指往左滑：左邊的虛擬桌面
+# "fingers.1001.swipe_up" = "play-pause"            # 食指＋小指（搖滾）往上滑：播放／暫停
+# 其他內建：ui.box（手勢盒：用食指指、快速捏一下）、ui.practice（練習場）
+
+[navigation]
+# 用手操作右邊那一排球（開著鏡頭、啟動器展開的時候）：
+#   捏住（大拇指碰食指）往上／往下＝一格一格選；快速捏一下＝進入（打開那顆球、執行那個選項）
+#   捏住往左＝往裡面一頁（跟 ← 一樣：打開選項、展開子選單）；捏住往右＝退回（跟 → / Esc 一樣）
+#   放開本身什麼都不做（選好、捏久了、捏著調位置再放開都不會進入）；收成右邊一條時，捏住不動一下＝展開
+enabled = true
+hand = "any"                # any＝哪隻手都可以 | left | right
+step = 0.35                 # 上下移動幾個「手掌」＝一格
+acceleration = "low"        # off | low | high：手動得快，一下走更多格（像滑鼠的指標加速）
+pointer = false             # 食指模式：比「食指」，指尖的高度對到清單的位置；捏一下＝進入
+summon_hold = 0.8           # 收起來時捏住不動幾秒展開（0＝不用捏住展開）
+# tap_max = 0.4             # 快速捏一下：幾秒內放開才算進入（常常沒反應就調大、常常誤點就調小；0.15～1）
+# tap_move = 0.25           # 快速捏一下：捏著的時候手最多動幾個「手掌」（0.05～0.6）
+
+[air_mouse]
+# 實驗室（測試中）：食指尖移動電腦的滑鼠游標，捏一下＝左鍵、捏住＝拖曳、大拇指碰中指＝右鍵。
+# 它可以點到任何東西：預設關。打開之後用 hotkey 開始／停止；開著的時候 Esc、雙手張開停住也會停
+# （docs/security.md「實驗室：空中滑鼠」）。手離開鏡頭只是「暫停」（不會關掉）：鍵馬上放開、游標留在原地，
+# 手回來等一下下（0.4 秒）就從游標現在的位置接著移。（舊的 lost_stop 不用了，留著也沒關係）
+enabled = false
+hand = "any"                # any | left | right
+mapping = "relative"        # relative＝接著移（像滑鼠：手放下再回來接著走）| absolute＝指哪到哪
+margin_x = 0.15             # 鏡頭畫面左右各扣多少不用：中間那一塊＝整個主螢幕那麼大（手不用伸到鏡頭邊上）
+margin_y = 0.15
+min_cutoff = 1.0            # 平滑（1€ 濾波）：越小越穩、但越黏
+beta = 2.0                  # 越大，手快的時候越跟手
+acceleration = "off"        # off | low | high（像滑鼠：慢的時候準、快的時候遠；只在 relative 有用）
+right_click = true          # 大拇指碰中指＝右鍵
+scroll = false              # 食指＋中指上下移動＝捲動（還不穩，預設關）
+idle_off = 0                # 手不見幾「分鐘」就自動關掉；0＝不關（手不見只是暫停）
+hotkey = ["ctrl", "alt", "m"]   # 開始／停止
+
+[media]
+# 媒體控制：控制正在播的 YouTube（Chrome／Edge）、Spotify、媒體播放器……不必切過去，視窗在背景也行（docs/media.md）。
+# 用的是 Windows 的媒體控制（工作列音量旁邊那張「正在播放」）。內建動作可以放進選單、綁到手勢：
+#   media.play_pause  media.next  media.prev  media.seek_back  media.seek_forward
+#   media.faster  media.slower  media.speed_reset  media.target_next（換控制的播放器：自動 → Chrome → Spotify → …）
+# 媒體球（選項裡有這些動作或媒體鍵的選單）在播的時候會有一個跳動的小等化器。**不做跳過或擋廣告。**
+target = "auto"             # auto＝正在播的那一個 | 播放器的 app id（例如 "Spotify.exe"）| chrome | msedge | spotify | vlc | wmp
+seek_seconds = 10           # 倒退／快轉一次幾秒（1～300）
+speed_step = 0.25           # 加速／減速一次多少倍（0.05～1）
+fallback_keys = false       # Windows 做不到的（YouTube 改速度、沒有註冊的 VLC 3）改按那個程式自己的快捷鍵：
+                            # 會短暫切到那個視窗、按完再切回來。true＝全部 | false | 只開某幾個，例如
+                            # ["faster", "slower", "speed_reset"]
+# YouTube 的「略過」：內建動作 media.press_skip（綁手勢、放進選單）＝YouTube 自己出現「略過」按鈕時替你按一下。
+# 廣告照樣先播；不擋、不提早跳過、不靜音、不改速度——只透過 Windows 的無障礙功能（UI Automation）按那一顆按鈕。
+auto_press_skip = false     # 只會按 YouTube 自己出現的『略過』按鈕；廣告一定先播到 YouTube 允許略過為止。
+                            # 自動按可能不符合 YouTube 的使用條款，預設關閉。
+# skip_names = ["略過", "Skip"]   # 「略過」按鈕上的字（不寫＝內建的中英日韓等常見語言）
+
+[gesture_box]
+menu = "media"              # 手勢盒裡放哪一顆球的項目（要是 type = "menu" 的 id）
+
+[launcher]
+# 首頁的順序（動作 id）。layout = "orbs" 時每一個是右邊的一顆球：menu 的球點了往左展開選項，
+# 其他的球點了直接執行。球少一點比較好看（4～7 顆）；把相關的東西收進 menu。
+# 不寫的話＝所有「不在選單裡」的動作，照下面的順序。
+items = ["desktop", "media", "tools", "web", "settings", "snip"]
+
+# ---------------------------------------------------------------- 動作
+# 共通欄位：id（小寫英數）、type、label（UI 上的名字）、icon、color（#rrggbb）、category、hint
+# icon：內建圖示名稱（desktop-next、terminal、globe、folder、note、play、music、gear、git…）或一個 emoji
+#
+# type = "hotkey"   keys = ["ctrl", "win", "right"]        送出快捷鍵（hide_first = true：先收起選單再送）
+# type = "command"  argv = ["git", "status"]  cwd = "…"     執行指令（一定是 list，不經過 shell）
+#                   mode = "capture"（輸出顯示在網頁）| "detach"（開了就不管）| "console"（新主控台視窗）
+#                   timeout = 15、encoding = "utf-8"（有些舊工具輸出 cp950，可以改這裡）
+# type = "url"      url = "https://…"                       用預設瀏覽器開
+#                   browser = "chrome" | "edge" | "firefox"  指定瀏覽器（不寫＝系統預設）
+#                   profile = "Profile 1"                    用那個瀏覽器的哪個帳號（--list-profiles 列得出來）
+#                   private = true                           無痕／InPrivate／私密視窗（不帶登入、不留紀錄）
+# type = "open"     path = "C:/work"                        開檔案／資料夾／程式（~ 與 %USERPROFILE% 會展開）
+# type = "menu"     items = ["id1", "id2"]                  子選單（選單裡的選單會再往下展開一層）
+
+# ---- 首頁的球 ----
+
+[[actions]]
+id = "desktop"
+type = "menu"
+label = "桌面"
+icon = "desktop"
+color = "#7c5cff"
+category = "桌面"
+hint = "虛擬桌面與工作檢視"
+items = ["desktop-prev", "desktop-next", "task-view"]
+
+[[actions]]
+id = "tools"
+type = "menu"
+label = "工具"
+icon = "toolbox"
+color = "#34d399"
+category = "工具"
+items = ["notepad", "explorer", "terminal", "dev"]
+
+[[actions]]
+id = "dev"
+type = "menu"
+label = "開發"
+icon = "git"
+color = "#f97316"
+category = "開發"
+hint = "git 指令，輸出顯示在抽屜裡"
+items = ["repo-status", "repo-log"]
+
+[[actions]]
+id = "web"
+type = "menu"
+label = "網路"
+icon = "globe"
+color = "#60a5fa"
+category = "網路"
+items = ["wiki", "lofi", "search-private", "youtube-main"]
+
+# ---- 桌面 ----
+
+[[actions]]
+id = "desktop-prev"
+type = "hotkey"
+label = "上一個桌面"
+icon = "desktop-prev"
+color = "#7c5cff"
+category = "桌面"
+keys = ["ctrl", "win", "left"]
+
+[[actions]]
+id = "desktop-next"
+type = "hotkey"
+label = "下一個桌面"
+icon = "desktop-next"
+color = "#7c5cff"
+category = "桌面"
+keys = ["ctrl", "win", "right"]
+
+[[actions]]
+id = "task-view"
+type = "hotkey"
+label = "工作檢視"
+icon = "grid"
+color = "#22d3ee"
+category = "桌面"
+keys = ["win", "tab"]
+hide_first = true
+
+[[actions]]
+id = "media"
+type = "menu"
+label = "媒體"
+icon = "music"
+color = "#f472b6"
+category = "媒體"
+items = ["play-pause", "next-track", "vol-up", "vol-down", "mute"]
+
+# ---- 提案（v0.4.0 再決定要不要換成預設）：新的「媒體」球 ----
+# 把上面的 media 選單換成下面這樣：前面是新的媒體動作（控制正在播的那一個、可以倒退快轉、改速度、換播放器），
+# 音量照樣用媒體鍵；舊的 play-pause、next-track（媒體鍵）留在下面，萬一 Windows 的媒體控制用不了還有它們。
+# [[actions]]
+# id = "media"
+# type = "menu"
+# label = "媒體"
+# icon = "music"
+# color = "#f472b6"
+# category = "媒體"
+# items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "media.seek_forward",
+#          "media.faster", "media.slower", "media.target_next", "vol-up", "vol-down", "mute"]
+# 手勢（可以加在 [gestures.bindings]）：
+# "right.fingers.1000.swipe_right" = "media.seek_forward"   # 右手食指往右滑：快轉
+# "right.fingers.1000.swipe_left" = "media.seek_back"       # 右手食指往左滑：倒退
+# "pose.thumbs_up" = "media.play_pause"                     # 比讚停住：播放／暫停
+
+[[actions]]
+id = "play-pause"
+type = "hotkey"
+label = "播放／暫停"
+icon = "play-pause"
+color = "#f472b6"
+category = "媒體"
+keys = ["playpause"]
+
+[[actions]]
+id = "next-track"
+type = "hotkey"
+label = "下一首"
+icon = "next"
+color = "#f472b6"
+category = "媒體"
+keys = ["nexttrack"]
+
+[[actions]]
+id = "vol-up"
+type = "hotkey"
+label = "大聲一點"
+icon = "volume-up"
+color = "#fb923c"
+category = "媒體"
+keys = ["volumeup"]
+
+[[actions]]
+id = "vol-down"
+type = "hotkey"
+label = "小聲一點"
+icon = "volume-down"
+color = "#fb923c"
+category = "媒體"
+keys = ["volumedown"]
+
+[[actions]]
+id = "mute"
+type = "hotkey"
+label = "靜音"
+icon = "mute"
+color = "#fb923c"
+category = "媒體"
+keys = ["mute"]
+
+[[actions]]
+id = "notepad"
+type = "command"
+label = "記事本"
+icon = "note"
+color = "#34d399"
+category = "工具"
+argv = ["notepad.exe"]
+mode = "detach"
+
+[[actions]]
+id = "explorer"
+type = "open"
+label = "我的資料夾"
+icon = "folder"
+color = "#fbbf24"
+category = "工具"
+path = "~"
+
+[[actions]]
+id = "terminal"
+type = "command"
+label = "終端機"
+icon = "terminal"
+color = "#a3e635"
+category = "工具"
+hint = "Windows Terminal"
+argv = ["wt.exe"]
+mode = "detach"
+
+[[actions]]
+id = "repo-status"
+type = "command"
+label = "專案 git status"
+icon = "git"
+color = "#f97316"
+category = "開發"
+hint = "改 cwd 成你自己的專案資料夾"
+argv = ["git", "status", "--short", "--branch"]
+cwd = "C:/work/sandbox-app"
+mode = "capture"
+timeout = 10
+
+[[actions]]
+id = "repo-log"
+type = "command"
+label = "最近的 commit"
+icon = "clock"
+color = "#f97316"
+category = "開發"
+argv = ["git", "log", "--oneline", "-15"]
+cwd = "C:/work/sandbox-app"
+mode = "capture"
+timeout = 10
+
+[[actions]]
+id = "wiki"
+type = "url"
+label = "維基百科"
+icon = "globe"
+color = "#60a5fa"
+category = "網路"
+url = "https://zh.wikipedia.org/"
+
+[[actions]]
+id = "lofi"
+type = "url"
+label = "Lo-fi 音樂"
+icon = "play"
+color = "#e879f9"
+category = "網路"
+hint = "影片連結也是一個 url 動作"
+url = "https://www.youtube.com/results?search_query=lofi+hip+hop"
+
+[[actions]]
+id = "search-private"
+type = "url"
+label = "無痕查資料"
+icon = "search"
+color = "#94a3b8"
+category = "網路"
+hint = "Edge InPrivate：不帶登入、不留紀錄"
+url = "https://duckduckgo.com/"
+browser = "edge"
+private = true
+
+[[actions]]
+id = "youtube-main"
+type = "url"
+label = "YouTube（主帳號）"
+icon = "play"
+color = "#ef4444"
+category = "網路"
+hint = "用 Edge 的 Default 帳號開（登入狀態）"
+url = "https://www.youtube.com/"
+browser = "edge"
+profile = "Default"
+
+[[actions]]
+id = "settings"
+type = "url"
+label = "Windows 設定"
+icon = "gear"
+color = "#94a3b8"
+category = "系統"
+url = "ms-settings:"
+
+[[actions]]
+id = "snip"
+type = "hotkey"
+label = "截圖"
+icon = "scissors"
+color = "#38bdf8"
+category = "系統"
+keys = ["win", "shift", "s"]
+hide_first = true

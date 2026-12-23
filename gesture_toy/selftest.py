@@ -199,6 +199,7 @@ def check_config(r: Report):
               *[f"  - {p}" for p in exc.problems[:12]])
         return None
     check_packs(r)
+    check_kits(r)
     try:
         cfg = configmod.load(None)
     except configmod.ConfigError as exc:
@@ -228,6 +229,22 @@ def check_packs(r: Report) -> None:
         r.add(FAIL, f"{len(bad)} bundled pack(s) do not load:", *bad)
     else:
         r.add(INFO, f"Packs: {len(files)} ({', '.join(f.stem for f in files) or 'none'})")
+
+
+def check_kits(r: Report) -> None:
+    """內建工具組（config/kits/*.toml，spec 帶進 exe；v0.4.0 P5）：種子的首頁就是它們，少了一組或讀不起來＝失敗。"""
+    from . import kits as kitmod
+
+    cat = kitmod.load_catalog(paths.kits_dir())
+    seed = paths.bundle_root() / "config" / "actions.example.toml"
+    from . import config as configmod
+
+    missing = [k for k in configmod.load(seed).kits.enabled if k not in cat.kits]
+    if cat.problems or missing or not cat.kits:
+        r.add(FAIL, f"Bundled kits are broken ({paths.display(paths.kits_dir())}):",
+              *[f"  - {p}" for p in cat.problems[:12]], *[f"  - the seed enables {k!r} but it is not there" for k in missing])
+    else:
+        r.add(INFO, f"Kits: {len(cat.kits)} ({', '.join(cat.kits)})")
 
 
 def _free_port() -> int:

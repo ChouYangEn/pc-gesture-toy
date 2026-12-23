@@ -566,9 +566,12 @@ def test_builtin_media_actions_go_into_menus_and_bindings():
     assert cfg.public()["actions"]["media.next"]["label"] == "下一首"
 
 
-def test_the_example_config_documents_the_proposal_without_switching_the_default(example_config):
-    text = (ROOT / "config" / "actions.example.toml").read_text(encoding="utf-8")
-    assert "[media]" in text and '# items = ["media.play_pause"' in text
+def test_the_seed_uses_the_media_kit_and_old_configs_keep_their_own(example_config):
+    """v0.4.0（P5）：0.3.0 種子裡的「提案」採用了——新的種子用內建工具組「媒體」（kit.media，裡面就是 media.*）；
+    0.3.0 的設定檔（example_config）自己的「媒體」選單照舊。"""
+    seed = configmod.load(ROOT / "config" / "actions.example.toml")
+    assert seed.launcher[0] == "kit.media" and media_orbs(seed) == ["kit.media"]
+    assert seed.actions["kit.media"].items[:3] == ("media.play_pause", "media.prev", "media.next")
     assert example_config.actions["media"].items == ("play-pause", "next-track", "vol-up", "vol-down", "mute")
 
 

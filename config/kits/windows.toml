@@ -1,0 +1,75 @@
+# GestureToy 內建工具組：視窗與桌面（kit.windows）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.6）。
+#
+# P6 要做的：靠左／靠右半邊、最大化、最小化、切到上一個程式、搬到另一個螢幕、預設收起的那幾項
+# （關閉視窗 Alt+F4、關掉這個桌面、鎖定電腦是 danger）、只有一個桌面時說一聲（platform.desktop_count）、建議手勢。
+# 全部是「再按一次（或按相反的）就回來」的鍵；對「啟動器出現之前在最前面的視窗」做：先收、再送（after_run 照類型＝收起）。
+# 虛擬桌面留著，但**不再預設綁左右滑**（1.10）。寫法與規矩：docs/kits.md。
+
+[pack]
+id = "windows"
+name = "視窗與桌面"
+summary = "顯示桌面、所有視窗、上／下一個桌面"
+menu = "kit.windows"
+
+[pack.suggested_bindings]
+"motion.swipe_left" = "kit.windows.desktop_prev"    # 準備後向左滑：上一個桌面（0.3.0 的預設）
+"motion.swipe_right" = "kit.windows.desktop_next"   # 準備後向右滑：下一個桌面
+
+[kit]
+order = 30
+home = true
+default = true
+version = "0.4.0"
+
+[launcher]
+items = ["kit.windows"]
+
+[[actions]]
+id = "kit.windows"
+type = "menu"
+label = "視窗與桌面"
+icon = "desktop"
+color = "#7c5cff"
+category = "視窗"
+hint = "對你原本在用的那個視窗做（先收起、再送鍵）"
+items = ["kit.windows.show_desktop", "kit.windows.task_view", "kit.windows.desktop_prev", "kit.windows.desktop_next"]
+
+[[actions]]
+id = "kit.windows.show_desktop"
+type = "hotkey"
+label = "顯示桌面"
+icon = "desktop"
+color = "#7c5cff"
+category = "視窗"
+hint = "Win+D：再按一次回來"
+keys = ["win", "d"]
+
+[[actions]]
+id = "kit.windows.task_view"
+type = "hotkey"
+label = "所有視窗"
+icon = "grid"
+color = "#22d3ee"
+category = "視窗"
+hint = "Win+Tab（工作檢視）：這裡也可以新增桌面"
+keys = ["win", "tab"]
+
+[[actions]]
+id = "kit.windows.desktop_prev"
+type = "hotkey"
+label = "上一個桌面"
+icon = "desktop-prev"
+color = "#7c5cff"
+category = "視窗"
+hint = "Ctrl+Win+←（只有一個桌面時不會動）"
+keys = ["ctrl", "win", "left"]
+
+[[actions]]
+id = "kit.windows.desktop_next"
+type = "hotkey"
+label = "下一個桌面"
+icon = "desktop-next"
+color = "#7c5cff"
+category = "視窗"
+hint = "Ctrl+Win+→"
+keys = ["ctrl", "win", "right"]

@@ -235,12 +235,11 @@ def _kind(kind: str, *pkgs: str, why: str = ""):
 # 在基準（6531090）上量到的：哪幾種會誤觸、該誰修（integrator：那一包併回後把它改回純字串）
 A3_KINDS = [
     "scratch_head", "adjust_glasses",
-    _kind("brush_hair", "P5", "P1", why="撥頭髮在額頭停一下就準備好，往旁邊撥＝左右滑（P5 預設不綁左右；P1 臉的區域）"),
-    _kind("drink", "P5", "P1", why="放下杯子張開手、收手＝左右滑（P5 預設不綁左右；P1 手在忙：快速伸手）"),
-    "phone", "typing",
-    _kind("talk", "P1", "P5", why="講話時兩手攤開停住＝暫停手勢、一拍往右＝右滑（P1 雙手手勢的條件；P5 預設不綁左右）"),
+    "brush_hair", "drink",   # P5：v0.4.0 的種子不再預設綁左右滑（撥頭髮、放下杯子的左右滑沒有東西可以觸發）
+    "phone", "typing",       # P1：剛回來的捏要先放開、在畫面最邊上開始的捏不算
+    "talk",                  # P1：兩隻手都在講話時，兩手攤開停一下不是「暫停全部手勢」
     "stretch",
-    _kind("second_person", "P1", "P5", why="後面的人舉手停一下再揮＝左右滑（P1 ignore_far_hands；P5 預設不綁左右）"),
+    "second_person",  # P5：左右滑不再預設綁（後面的人揮手沒有東西可以觸發；P1 的 ignore_far_hands 之後再加一層）
     "reposition", "rest_chin", "mouse", "tired",
 ]
 
@@ -280,10 +279,9 @@ CONDITION_SECONDS = 6.0
 
 
 @pytest.mark.parametrize("condition", [
-    pytest.param("low_light", marks=pending("P1", "P5", why="正常光線下就有誤觸（同 A3）")),
-    pytest.param("blur", marks=pending("P1", "P5", why="正常光線下就有誤觸（同 A3）")),
-    pytest.param("dropouts", marks=pending("P1", "P5", why="正常光線下就有誤觸（同 A3）")),
-    pytest.param("left_handed", marks=pending("P1", "P5", why="正常光線下就有誤觸（同 A3）")),
+    "low_light", "blur",  # P5 的種子（不綁左右滑）之後就是 0
+    "dropouts",
+    "left_handed",
 ])
 def test_s4_everyday_motion_under_hard_conditions_runs_nothing(runs, record_property, condition):
     """4.7／4.9（A3 的條件換成難的）：每一種日常動作 6 秒，在暗、模糊、掉格、左撇子的條件下（啟動器開著）：一樣 0。"""
@@ -563,7 +561,7 @@ def test_a11_camera_thread_exception_is_off_with_a_human_reason(tmp_path, monkey
         assert wait_for(lambda: rt.camera_state["state"] not in ("starting",), 5.0)
         state = dict(rt.camera_state)
         numbers(record_property, state=state["state"], message=state["message"][:60])
-        assert rt.run_action("snip", "ui").ok                       # 其他功能照常
+        assert rt.run_action("kit.capture.snip", "ui").ok           # 其他功能照常
         assert state["state"] == "off", state
         msg = state["message"]
         assert re.search(r"[\u4e00-\u9fff]", msg) and not re.search(r"cv2|Bad argument|Error|error", msg), msg
@@ -744,13 +742,12 @@ def test_a13_kits_pointing_at_missing_kits_or_items_still_load():
 def _first_kit_item() -> tuple[str, str] | None:
     kits = sorted(paths.kits_dir().glob("*.toml")) if paths.kits_dir().is_dir() else []
     for f in kits:
-        m = re.search(r'^\s*id\s*=\s*"(kit\.[^"]+)"', f.read_text(encoding="utf-8"), re.M)
-        if m and m.group(1).count(".") >= 2:
-            return f.stem, m.group(1)
+        for aid in re.findall(r'^\s*id\s*=\s*"(kit\.[^"]+)"', f.read_text(encoding="utf-8"), re.M):
+            if aid.count(".") >= 2:   # 第一個 id 是球（kit.<組>）：要的是一個項目（kit.<組>.<項>）
+                return f.stem, aid
     return None
 
 
-@pending("P5", why="config/kits/ 還沒有組、[kits] 還沒有合併（KitsConfig 只是形狀）")
 def test_a13_a_user_rename_survives_and_the_kit_item_is_there():
     """A13：開一組內建工具組、改它一項的名字、再指一個已經不存在的項目：讀得進來、那一項是改過的名字（使用者的修改都在）。"""
     found = _first_kit_item()
@@ -839,7 +836,7 @@ def test_a17_a_thousand_index_pinches_never_send_right_or_middle(runs, record_pr
 
 def _run_some(cfg, home: Path) -> Runtime:
     rt = Runtime(cfg, DryRunPlatform(), token=TOKEN, port=PORT, home=home, gestures_dir=home / "g")
-    for aid in ("snip", "play-pause", "wiki"):
+    for aid in ("kit.capture.snip", "media.play_pause", "my.youtube"):  # 種子裡的：截一塊、播放／暫停、一個網址
         rt.run_action(aid, "ui")
         rt.handle_gesture("motion.swipe_left", "simulate", hand=R)
     return rt
@@ -868,14 +865,14 @@ def test_a18_history_keep_writes_ids_not_contents(tmp_path, record_property):
     lines = _history_lines()
     numbers(record_property, history_lines=len(lines))
     assert lines and any("snip" in ln for ln in lines)
-    assert not any("wikipedia" in ln or "http" in ln for ln in lines)
+    assert not any("youtube.com" in ln or "http" in ln for ln in lines)
 
 
 # ================================================================ 負責的包自己的測試檔（tools/acceptance_report.py 也會跑它們）
 
 OWNER_SUITES = [
-    ("A5", "tests/test_presence.py", "P1"),
-    ("A13", "tests/test_kits.py", "P5"),
+    ("A5", "tests/test_presence.py", ""),    # P1 併回了
+    ("A13", "tests/test_kits.py", ""),   # P5 併回了
     ("A17", "tests/test_mouse_buttons.py", "P2"),
     ("A17", "tests/test_cursor_realism.py", "P2"),
     ("A18", "tests/test_myfiles.py", "P9"),
@@ -883,11 +880,8 @@ OWNER_SUITES = [
 ]
 
 
-DONE_SUITES = {"tests/test_presence.py"}  # 已經併回的包的測試檔（integrator：併回一包加一個）
-
-
 @pytest.mark.parametrize("item,path", [
-    pytest.param(a, p, marks=() if p in DONE_SUITES else pending(pkg, why=f"{p} 還沒有"), id=f"{a}-{Path(p).stem}")
+    pytest.param(a, p, marks=pending(pkg, why=f"{p} 還沒有") if pkg else (), id=f"{a}-{Path(p).stem}")
     for a, p, pkg in OWNER_SUITES])
 def test_a05_a13_a17_a18_owner_suites_exist(item, path):
     assert (ROOT / path).is_file(), path

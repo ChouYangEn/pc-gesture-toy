@@ -117,7 +117,8 @@ class Action:
 
     @property
     def builtin(self) -> bool:
-        return self.type in ("ui", "media")
+        """GestureToy 自己的（ui.*、media.*、內建工具組的 kit.*；P5）：不算「你的動作」。"""
+        return self.type in ("ui", "media") or self.id.startswith("kit.")
 
     def detail(self) -> str:
         """給 UI 顯示的一行說明（不是拿來執行的）。"""
@@ -164,8 +165,8 @@ BUILTIN_ACTIONS: dict[str, Action] = {
     "ui.show": Action("ui.show", "ui", "叫出選單", icon="arrow-up", op="show", category="GestureToy"),
     "ui.hide": Action("ui.hide", "ui", "收起選單", icon="arrow-down", op="hide", category="GestureToy"),
     "ui.toggle": Action("ui.toggle", "ui", "切換選單", icon="grid", op="toggle", category="GestureToy"),
-    "ui.lock": Action("ui.lock", "ui", "手勢鎖（暫停／繼續）", icon="lock", op="lock", category="GestureToy",
-                      hint="鎖著的時候手勢不做任何事；同一個手勢再比一次就解開"),
+    "ui.lock": Action("ui.lock", "ui", "暫停手勢", icon="pause", op="lock", category="GestureToy",
+                      hint="暫停的時候手勢不做任何事；同一個手勢再比一次就繼續（v0.4.0 以前叫「手勢鎖」）"),
     "ui.box": Action("ui.box", "ui", "手勢盒", icon="box", op="box", category="GestureToy",
                      hint="用食指指、捏一下就執行"),
     "ui.practice": Action("ui.practice", "ui", "練習場", icon="target", op="practice", category="GestureToy",
@@ -193,6 +194,8 @@ MEDIA_ACTIONS: dict[str, Action] = {
 BUILTIN_ACTIONS.update(MEDIA_ACTIONS)
 # 內建動作的 id；自己的動作不能用。v0.4.0 先保留：kit.（內建工具組，P5）、sound.（音量、麥克風，P7）、mouse.（側鍵，P6）
 RESERVED_PREFIXES = ("ui.", "media.", "kit.", "sound.", "mouse.")
+# 內建工具組（config/kits，P5）的球與項目也會放進 BUILTIN_ACTIONS（出貨的樣子：設定畫面的名字、圖示、選項目的清單）：
+# 第一次讀設定（_kit_view → kits.catalog()）時放；不在 import 時讀檔（packs → config → kits → packs 會繞圈）。
 
 
 @dataclass(frozen=True)
@@ -682,7 +685,7 @@ def _presence(tbl: dict, p: _P) -> PresenceConfig:
 
 def _kits(tbl: dict, p: _P) -> KitsConfig:
     """[kits]（P5）：開了哪幾組、每一組改了什麼。只檢查形狀：**指到不存在的組、不存在的項目不是錯誤**
-    （升級時內建的檔少一項、改名，設定檔照樣讀得進來；1.2）——那一層是 P5 的。"""
+    （升級時內建的檔少一項、改名，設定檔照樣讀得進來；1.2）——那一層在 :func:`_kit_view`（kits.resolve）。"""
     w = "[kits]"
     enabled = _str_list(tbl, "enabled", w, p)
     for kid in enabled:
@@ -690,13 +693,14 @@ def _kits(tbl: dict, p: _P) -> KitsConfig:
             p.add(f"{w}.enabled", f"組名要是小寫英數字、- 和 _（config/kits/<組>.toml 的檔名），現在是 {kid!r}")
     if len(set(enabled)) != len(enabled):
         p.add(f"{w}.enabled", "同一組寫了兩次")
+    choose = _get(tbl, "choose", bool, False, w, p)
     kits: dict[str, KitSettings] = {}
     items: dict[str, dict[str, Any]] = {}
     for key, v in tbl.items():
-        if key == "enabled":
+        if key in ("enabled", "choose"):
             continue
         if not isinstance(v, dict):
-            p.add(w, f"不認得的欄位 {key!r}（[kits] 只有 enabled、[kits.<組>]、[kits.item.\"<id>\"]）")
+            p.add(w, f"不認得的欄位 {key!r}（[kits] 只有 enabled、choose、[kits.<組>]、[kits.item.\"<id>\"]）")
             continue
         if key == "item":
             for aid, over in v.items():
@@ -713,6 +717,14 @@ def _kits(tbl: dict, p: _P) -> KitsConfig:
                                       choices=AFTER_RUN if f == "after_run" else None)
                 if "color" in out and out["color"] and not COLOR_RE.match(out["color"]):
                     p.add(f"{where}.color", f"要是 #rgb 或 #rrggbb，現在是 {out['color']!r}")
+                    out.pop("color")
+                if "label" in out and out["label"] is not None and not 0 < len(out["label"].strip()) <= 40:
+                    p.add(f"{where}.label", "要是 1～40 字（這是 UI 上的名字）")
+                    out.pop("label")
+                icon = out.get("icon")
+                if icon and (not IMG_ICON_RE.match(icon) if icon.startswith("img:") else len(icon) > 24):
+                    p.add(f"{where}.icon", "要是一個 emoji、內建圖示名稱，或設定畫面上傳的圖（img:…）")
+                    out.pop("icon")
                 items[aid] = {k: x for k, x in out.items() if x is not None}
             continue
         where = f"{w}.{key}"
@@ -723,10 +735,19 @@ def _kits(tbl: dict, p: _P) -> KitsConfig:
         _unknown(v, KIT_FIELDS + tuple(options), where, p)
         kits[key] = KitSettings(
             hide=_str_list(v, "hide", where, p), extra=_str_list(v, "extra", where, p),
-            order=_str_list(v, "order", where, p),
+            order=_str_list(v, "order", where, p), show=_str_list(v, "show", where, p),
             options={k: _get(v, k, kind, None, where, p) for k, kind in options.items() if k in v},
         )
-    return KitsConfig(enabled=enabled, kits=kits, items=items)
+    return KitsConfig(enabled=enabled, kits=kits, items=items, choose=choose)
+
+
+def _kit_view(data: dict, actions: dict[str, Action], kits: KitsConfig
+              ) -> tuple[dict, dict[str, Action], dict[str, Action], KitsConfig]:
+    """（P5）內建工具組 × 你的設定：**在檢查參照之前**整理 ``kit.*``（改名的換、指到沒有的或沒開那一組的球拿掉，
+    不是錯誤）、算出每一組現在的樣子。回傳（data、你的動作、內建動作＋工具組、kits）；細節在 ``kits.resolve``。"""
+    from .kits import resolve
+
+    return resolve(data, actions, kits)
 
 
 def _hotkeys(tbl: dict, all_actions: dict, p: _P, data: dict | None = None, app: AppSettings | None = None,
@@ -1014,7 +1035,11 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
             p.add(f"[[actions]] id={a.id!r}", "id 重複了")
             continue
         actions[a.id] = a
-    all_actions = {**actions, **BUILTIN_ACTIONS}
+    # v0.4.0（P5）：內建工具組。指到已經沒有的 kit.* 不算錯（升級不能壞）：先整理、再檢查下面每一個參照
+    kits = _kits(section("kits"), p)
+    data, actions, builtins, kits = _kit_view(data, actions, kits)
+    gest = section("gestures")
+    all_actions = {**actions, **builtins}
 
     for a in actions.values():
         if a.type == "menu":
@@ -1045,9 +1070,8 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
 
     # v0.4.0 的空殼（P0）
     presence = _presence(section("presence"), p)
-    kits = _kits(section("kits"), p)
     # [hotkeys]＝全域快捷鍵的唯一一張表（P10）：舊的 [app] summon_hotkey、[air_mouse] hotkey 是它的兩格、重複也在那裡查；
-    # 那兩個欄位換成生效的那一組，runtime 照舊用它們註冊
+    # 那兩個欄位換成生效的那一組，runtime 照舊用它們註冊（[kits] 在上面、檢查參照之前就讀了：P5 的 _kit_view）
     hotkeys, app, air_mouse = _hotkeys(section("hotkeys"), all_actions, p, data, app, air_mouse)
     privacy = _privacy(section("privacy"), p)
     lock = _lock(section("lock"), p)

@@ -16,6 +16,10 @@ from gesture_toy.platform import DryRunPlatform
 PORT = 8765
 TOKEN = "test-token-123"
 BASE = f"http://127.0.0.1:{PORT}"
+# v0.3.0 出貨的種子（原樣）：大部分的測試拿它當「一份平常的設定」（有選單、子選單、各種動作、左右滑綁桌面）。
+# v0.4.0 的種子（config/actions.example.toml：內建工具組、只綁三個手勢）由 tests/test_kits.py 測；
+# 全部測試都跑在 0.3.0 的設定上，也順便證明「0.3.0 的設定檔不改一個字照樣能用」（A12）。
+V030 = Path(__file__).resolve().parent / "fixtures" / "actions-v030.toml"
 
 
 @pytest.fixture(autouse=True)
@@ -46,8 +50,11 @@ def restore_logging():
 
 
 @pytest.fixture
-def example_config():
-    return configmod.load(configmod.CONFIG_DIR / "actions.example.toml")
+def example_config(tmp_path_factory):
+    """v0.3.0 的種子（V030），複製一份到 tmp 再讀：設定畫面的寫入只會寫到那一份，絕不改到 repo 裡的檔。"""
+    path = tmp_path_factory.mktemp("v030") / "actions.toml"
+    path.write_bytes(V030.read_bytes())
+    return configmod.load(path)
 
 
 @pytest.fixture

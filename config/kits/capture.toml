@@ -1,0 +1,52 @@
+# GestureToy 內建工具組：截圖（kit.capture）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.7）。
+#
+# P6 要做的：打開截圖的資料夾、預設收起的錄影（Xbox Game Bar：Win+Alt+R、Win+Alt+G、Win+G）與勾出來時的說明、建議手勢。
+# 啟動器不能出現在截圖裡：先收、等它真的不見、再送鍵（after_run 照類型＝收起）。寫法與規矩：docs/kits.md。
+
+[pack]
+id = "capture"
+name = "截圖"
+summary = "截一塊、截整個螢幕"
+menu = "kit.capture"
+
+[pack.suggested_bindings]
+"pose.v_sign" = "kit.capture.snip"   # 比 V 停住：截一塊
+
+[kit]
+order = 40
+home = true
+default = true
+version = "0.4.0"
+
+[launcher]
+items = ["kit.capture"]
+
+[[actions]]
+id = "kit.capture"
+type = "menu"
+label = "截圖"
+icon = "scissors"
+color = "#38bdf8"
+category = "截圖"
+hint = "先收起啟動器再截"
+items = ["kit.capture.snip", "kit.capture.screen"]
+
+[[actions]]
+id = "kit.capture.snip"
+type = "hotkey"
+label = "截一塊"
+icon = "scissors"
+color = "#38bdf8"
+category = "截圖"
+hint = "Win+Shift+S：選範圍，截好的在剪貼簿"
+keys = ["win", "shift", "s"]
+
+[[actions]]
+id = "kit.capture.screen"
+type = "hotkey"
+label = "截整個螢幕"
+icon = "image"
+color = "#38bdf8"
+category = "截圖"
+hint = "Win+PrtScn：存成檔案（圖片\\螢幕擷取畫面）"
+keys = ["win", "printscreen"]

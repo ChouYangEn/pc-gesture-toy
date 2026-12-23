@@ -88,8 +88,9 @@ async function shot(page, name) {
 // 這一段有沒有要拍的（沒有就整段跳過，省時間）
 const anyOf = (...names) => names.some(wanted);
 
-async function open(browser, url, viewport) {
+async function open(browser, url, viewport, init) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
+  if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
   page.on('console', (m) => { if (m.type() === 'error' && !/422|409|ERR_/.test(m.text())) console.log('console:', m.text()); });
   page.on('pageerror', (e) => console.log('pageerror:', e.message));
@@ -217,12 +218,39 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await locked.waitForTimeout(500);
   await shot(locked, 'no-token.jpg');
 
-  // 4) 收成右邊的一條光（原生視窗；這裡用同一個網頁在那麼小的視窗裡畫），再拼成「螢幕右邊」的示意圖
-  const strip = await open(browser, app.url, { width: 12, height: 168 });
+  // 4) 收成右邊的一條光（原生視窗；這裡用同一個網頁在那麼小的視窗裡畫），再拼成「螢幕右邊」的示意圖。
+  //    收著也看得到做到哪一步（P4）：事件從頁面的 EventSource 注入（跟 tests/e2e 一樣），一個狀態拍一條
+  const strip = await open(browser, app.url, { width: 12, height: 168 }, () => {
+    const Real = window.EventSource;
+    window.EventSource = function (u, o) { const es = new Real(u, o); window.__es = es; return es; };
+    window.EventSource.prototype = Real.prototype;
+    Object.assign(window.EventSource, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+    window.__inject = (ev) => window.__es.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(ev) }));
+  });
   await strip.waitForSelector('.o-slot');
-  await strip.evaluate(() => document.body.classList.add('is-strip'));
+  await strip.waitForFunction(() => !!window.__es);
+  await strip.waitForTimeout(400);
+  const inj = (ev) => strip.evaluate((ev) => window.__inject(Object.assign({ ts: Date.now() / 1000 }, ev)), ev);
+  const pts = Array.from({ length: 21 }, (_, i) => [0.5 + (i % 5) * 0.02, 0.5 + Math.floor(i / 5) * 0.03]);
+  await inj({ type: 'ui', op: 'strip' });
+  await inj({ type: 'camera', state: 'watching', message: '' });
   await strip.waitForTimeout(300);
   const stripPng = await strip.screenshot({ type: 'png' });
+  const states = [['收著', stripPng]];
+  const snapStrip = async (label, evs, wait) => {
+    for (const ev of evs) await inj(ev);
+    await strip.waitForTimeout(wait || 220);
+    states.push([label, await strip.screenshot({ type: 'png' })]);
+  };
+  await snapStrip('看到手', [{ type: 'landmarks', points: pts, aspect: 1.333, hands: [{ hand: 'right', points: pts, pointer: pts[8], pinch: false, open: true }] }]);
+  await snapStrip('停住…', [{ type: 'detector', state: 'arming', progress: 0.3, hand: true }], 120);
+  await snapStrip('準備好', [{ type: 'detector', state: 'armed', remaining: 2.5, window: 2.5, hand: true }]);
+  await snapStrip('差一點', [{ type: 'detector', state: 'idle', hand: true }, { type: 'miss', hand: 'right', reason: 'too_short', direction: 'up' }], 300);
+  await inj({ type: 'detector', state: 'idle', hand: true });
+  await strip.waitForTimeout(1700);
+  await snapStrip('接手中', [{ type: 'presence', state: 'engaged', mode: 'mouse', hand: 'right', occupied: false, edge: '', reason: '' }]);
+  await snapStrip('暫停', [{ type: 'presence', state: 'off', mode: '', hand: null, occupied: false, edge: '', reason: '' },
+    { type: 'lock', locked: true }], 400);
   const demo = await open(browser, null, { width: 1200, height: 520 });
   const b64 = (buf) => 'data:image/png;base64,' + buf.toString('base64');
   await demo.setContent(`<!doctype html><meta charset="utf-8"><style>
@@ -235,9 +263,13 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
     .side{position:absolute;right:0;top:0;height:calc(100% - 22px)}
     .cap{position:absolute;left:16px;bottom:34px;color:#e9ecff;text-shadow:0 2px 8px #000}
     .cap small{display:block;font-weight:400;color:#9aa1c8;margin-top:4px}
+    .legend{position:absolute;left:16px;right:16px;top:16px;display:flex;gap:14px;justify-content:center}
+    .legend figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px;font:600 11.5px sans-serif;color:#c9cdf0}
+    .legend img{width:12px;height:168px;border-radius:3px;outline:1px solid #23264a}
   </style>
-  <div class="scr"><div class="win"></div><img class="strip" src="${b64(stripPng)}"><div class="bar"></div>
-    <div class="cap">收起來：右邊一小條光<small>永遠在最上層、不佔工作列；點它或滑鼠碰右邊停 0.25 秒</small></div></div>
+  <div class="scr"><div class="win" style="top:230px;height:40%"></div><img class="strip" src="${b64(stripPng)}"><div class="bar"></div>
+    <div class="legend">${states.map(([label, png]) => '<figure><img src="' + b64(png) + '"><figcaption>' + label + '</figcaption></figure>').join('')}</div>
+    <div class="cap">收起來：右邊一小條光<small>看得到做到哪一步：看到手、停住（填滿）、準備好（綠）、沒滑成（琥珀＋為什麼）、接手中、暫停</small></div></div>
   <div class="scr"><div class="win"></div><img class="side" src="${b64(sidebarPng)}"><div class="bar"></div>
     <div class="cap">展開：球從下面彈上來<small>滑鼠離開 0.8 秒後收回去；設定、練習場開著時不收</small></div></div>`);
   await demo.waitForTimeout(300);

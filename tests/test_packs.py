@@ -19,7 +19,7 @@ from gesture_toy.gestures.library import catalog
 from gesture_toy.platform import DryRunPlatform
 from gesture_toy.settings import SettingsError, Store
 
-from conftest import BASE, TOKEN, auth
+from conftest import BASE, TOKEN, V030, auth
 
 ROOT = Path(__file__).resolve().parent.parent
 SEED = configmod.CONFIG_DIR / "actions.example.toml"
@@ -104,7 +104,7 @@ def slides():
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "actions.toml"
-    path.write_bytes(SEED.read_bytes())
+    path.write_bytes(V030.read_bytes())  # 一份有自己的選單、註解的設定（0.3.0 的種子）
     return Store(path)
 
 
@@ -262,7 +262,7 @@ def test_adding_merges_cleanly_and_a_second_click_changes_nothing(slides, store)
     assert after["launcher"]["items"] == before["launcher"]["items"] + ["slides"]
     assert [a["id"] for a in after["actions"]][: len(before["actions"])] == [a["id"] for a in before["actions"]]
     assert cfg.actions["slides.next"].keys == ("pagedown",) and cfg.actions["slides"].items == tuple(SLIDES_IDS[1:])
-    assert cfg.bindings == configmod.load(SEED).bindings  # 手勢一個都沒動
+    assert cfg.bindings == configmod.load(V030).bindings  # 手勢一個都沒動
     text = store.path.read_text(encoding="utf-8")
     assert "# GestureToy 設定檔" in text and "# ---- 桌面 ----" in text  # 你的註解還在
 
@@ -595,3 +595,11 @@ def test_no_private_product_names_in_the_repo():
         low = text.lower()
         hits += [f"{f.relative_to(ROOT)}：第 {i + 1} 個" for i, n in enumerate(needles) if n in low]
     assert hits == []
+
+
+def test_a_hotkey_that_collides_with_any_global_hotkey_in_the_one_table_is_reported(demo):
+    """全域快捷鍵只有一張表（[hotkeys]，P10 的 controls.effective）：撞到其中任何一格都說，不只叫出與空中滑鼠那兩格。"""
+    cfg = configmod.parse('[hotkeys]\n"ui.lock" = ["ctrl", "alt", "p"]\n')
+    found = packmod.conflicts(demo, cfg)
+    assert any("Ctrl+Alt+P" in c and "暫停" in c and "[hotkeys]" in c for c in found), found
+    assert not any("Ctrl+Alt+P" in c for c in packmod.conflicts(demo, configmod.parse("")))

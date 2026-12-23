@@ -234,7 +234,7 @@ window.GTNum = function (v) {
     else if (vs === 'watching') sub = S.points ? (poseNow() ? '看到：' + poseNow() : '張開手掌停住') : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
-    else if (vs === 'locked') sub = '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
+    else if (vs === 'locked') sub = unlockHow(); // 只看一隻手（num_hands = 1）時不能叫人雙手張開（P4：nav.js 的 GTIndicator.pauseHow）
     else if (vs === 'starting') sub = S.camera.message || '';
     else if (vs === 'error') sub = S.camera.message || '看訊息';
     if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
@@ -246,6 +246,12 @@ window.GTNum = function (v) {
     else if (vs === 'fired') p = 1;
     return { vs, label, sub, progress: p, on: camOn(), supported: camSupported(),
       privacy: camOn() && !(S.state || {}).fake_camera, hand: !!S.points && vs !== 'fired' };
+  }
+
+  // 暫停（手勢鎖）怎麼解開：一句話只在 nav.js 的 GTIndicator.pauseHow（狀態球、[hotkeys] 的 ui.lock、兩隻手時才說雙手張開）
+  function unlockHow() {
+    if (window.GTIndicator) return window.GTIndicator.pauseHow(S.config, true);
+    return '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
   }
 
   function renderStatus() {
@@ -859,7 +865,7 @@ window.GTNum = function (v) {
       case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
       case 'lock':
         S.locked = !!ev.locked;
-        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（雙手張開停住解開）' : '手勢鎖解開了');
+        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（' + unlockHow() + '）' : '手勢鎖解開了');
         pushFeed('info', 'lock', S.locked ? '手勢鎖上了' : '手勢鎖解開了');
         renderStatus();
         if (layout && layout.render) { layout.render(); }
