@@ -25,6 +25,10 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   （`tests/test_rules.py` 掃整個 repo）。
 - **文字 I/O 一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式的 `subprocess` 都帶 `encoding=`；
   讀設定檔用 `utf-8-sig`（吃 BOM）。擁有者的 Windows 系統編碼是 cp950，靠預設一定出事。`test_rules.py` 守著。
+- **路徑可能有中文**（台灣很多 Windows 使用者名稱是中文，安裝位置與 `%APPDATA%`／`%LOCALAPPDATA%` 都在它底下）：
+  **檔案交給原生程式庫一律給 bytes、不給路徑**——MediaPipe 在 Windows 上用 ANSI 開檔，手部模型一律經過 `camera.base_options`
+  （Python 讀、`model_asset_buffer`；`test_rules.py` 擋 `model_asset_path`）；捷徑的目標用 Unicode 的 API 讀（`IShellLinkW`、
+  `Shell.Application`），不用 `WScript.Shell`（讀成 `??`）。盤點與 CI 怎麼證明：docs/build.md「路徑裡有中文」。
 - **鏡頭隱私**：影像只在記憶體裡，不寫檔、不編碼、不上網、不送給網頁（網頁只拿 21 個點）。
   不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭啟動就開（擁有者決定的預設），但**只在套件與模型都已經在本機時**
   （`runtime.camera_ready`；啟動時不為它連網，`[camera] enabled = false` 照樣不開、`--camera on` 才會順便下載）；UI 一定看得到開關狀態
