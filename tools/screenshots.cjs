@@ -116,7 +116,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app = await startApp(8796, ['--camera', 'off']);
   page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
-  await page.waitForTimeout(330);
+  await page.waitForTimeout(180);  // 升起來全部約 0.35 秒（orbs.js 的 RISE）：停在半路上拍
   await page.evaluate(() => document.getAnimations().forEach((a) => a.pause()));
   await shot(page, 'sidebar-rise.jpg');
   await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
