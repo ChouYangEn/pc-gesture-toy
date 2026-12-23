@@ -88,6 +88,11 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/settings/import/preview`、`/import/apply` | 匯入 TOML／JSON：先算差異與驗證結果，套用時一樣過驗證器、要版本、先備份 |
    | `POST /api/settings/backups/restore` | `{"name", "rev"}`：名字要符合 `actions-<時間>.toml`，只在 `backups/` 裡找 |
    | `POST /api/settings/browse` | `{"kind": "file"｜"folder"｜"program"｜"audio"}`：開原生的選檔視窗，回傳**人選的**路徑；不讀、不開、不執行它 |
+   | `GET /api/settings/packs` | 擴充組（內建的 `config/packs/*.toml`＋你匯入的 `packs/*.toml`）：每一組有什麼、加了沒、現在的按鍵、建議的手勢、那個程式開著嗎（只看視窗標題） |
+   | `POST /api/settings/packs/import/preview` | `{"text"}`：人選的 .toml 的**內容**（沒有路徑，最多 64 KB）。過同一個驗證器、算出加進來會怎樣；不寫任何東西 |
+   | `POST /api/settings/packs/import/apply` | `{"text", "rev"}`：同上，再加進設定（同一個驗證器、版本、備份），然後存成你設定旁邊的 `packs/<id>.toml`（檔名只來自驗過的 id） |
+   | `POST /api/settings/packs/{id}/add` | `{"rev", "keys_text"?}`：「加入這組」／「讀按鍵檔」。`id` 要符合 `^[a-z][a-z0-9_-]{0,31}$` 而且是已經載入的那一組（沒有路徑）；多的欄位 422。只寫設定檔；`keys_text` 只收文字、最多 16 KB，只解析那一組 `[pack.env_map]` 裡的 key、只存按鍵 |
+   | `POST /api/settings/packs/{id}/forget` | 沒有參數：從清單拿掉**你匯入的**那一組（刪 `packs/<id>.toml`；同一個 id 規則、只在那個資料夾裡）。已經加進設定的東西不動；內建的 404 |
 
 9. **回應 header**：嚴格的 CSP（`default-src 'self'`、不准 inline script／style、`frame-ancestors 'none'`）、
    `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
@@ -121,6 +126,28 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   綁定還是要走設定畫面的寫入（同一個驗證器、備份）。刪掉一個自訂手勢時，網頁另外送一次 `set_bindings` 把它的綁定拿掉。
 - 原子寫入（暫存檔＋`os.replace`）、UTF-8；壞掉的檔案跳過、列在設定畫面，不會讓程式起不來；`schema` 比這一版新的不讀。
 - 引擎不是執行緒安全的：server 執行緒（錄製、改設定）跟鏡頭執行緒（每一格）共用 `runtime._det_lock`。
+
+## 擴充組（`gesture_toy/packs.py`、`settings.Store.add_pack`）
+
+一組＝一顆現成的球（一組常用按鍵，或另一個程式的「開它＋它自己註冊的快速鍵」）。寫法：[packs.md](packs.md)。
+
+- **兩個地方，位置只在 `paths.py`**：內建的 `paths.packs_dir()`（`config/packs/`，唯讀，exe 裡也有一份）、你匯入的
+  `paths.user_packs_dir()`（你的設定旁邊的 `packs/`）。請求只帶 id（過 `PACK_ID_RE`、而且要是載入了的）或**檔案的內容**，
+  從來沒有路徑；存匯入的那一組時檔名只來自驗過的 id，跳不出那個資料夾（跟自訂手勢一樣）。
+- **同一個驗證器**：一組只准帶 `[launcher]` 與 `[[actions]]`（不能改你的 `[app]`、鏡頭、手勢綁定），id 一律是「`<id>`」或「`<id>.`」開頭，
+  而且跟你的設定檔過同一個 `config.from_dict`；匯入先預覽（會新增什麼、保留你的什麼、加完過不過得了驗證器），人按了才寫。
+- **「加入這組」只寫設定檔**：同一個驗證器、要版本、先備份、什麼都沒變就不寫；**只加你還沒有的 id，你改過的不蓋**；
+  手勢一個都不綁（建議的手勢要一個一個按「綁上」，走一般的 `set_bindings`）。加完不執行任何東西
+  （`test_the_endpoints_list_import_add_and_never_run_anything`）。
+- **讀按鍵檔**（選配，那一組的 `[pack.env_map]` 有寫才有）：檔案是人在網頁上自己選的，網頁在本機讀、**只把對照表裡那幾個 key 的行送出來**；
+  server 也只解析那幾個 key，存下來的只有換好的按鍵（`keys`）。server 不讀使用者磁碟上的任何檔，所以「從請求來的檔案路徑」還是只有圖示與備份兩種。
+- **偵測**：加了那一組、而且它有寫視窗標題才問，最多每 2 秒一次，只問平台層「有沒有標題完全是 X 的視窗」（`Platform.has_window`），
+  不讀那個程式的任何東西；結果只改給畫面的那一份設定（球的說明、「開它」標亮），不影響執行。
+- **撞到 GestureToy 自己的全域快捷鍵**（`[app] summon_hotkey`、`[air_mouse] hotkey`）時在那一頁與預覽裡警告：
+  `RegisterHotKey` 誰先註冊誰拿到，而且送出去的按鍵可能按到 GestureToy 自己。
+- **GestureToy 不操作別人的網頁**：套件與設定裡沒有注入腳本、替人點網頁上的東西的程式（`test_gesturetoy_never_scripts_web_pages`）；
+  一組裡的「快速鍵」只是把你設定的按鍵送出去，那個程式收到之後做什麼是它的事。
+- **repo 是公開的**：內建的擴充組不寫私人產品（`test_no_private_product_names_in_the_repo`），私人的那一組留在使用者手上、用匯入的。
 
 ## 用手操作工具列（`gesture_toy/gestures/navigator.py`）
 

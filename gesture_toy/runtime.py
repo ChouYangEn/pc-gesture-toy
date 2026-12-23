@@ -18,6 +18,7 @@ from typing import Any
 
 from . import __version__, paths
 from . import config as configmod
+from . import packs as packmod
 from .actions import ActionResult, Dispatcher
 from .config import Config, ConfigError
 from .events import EventHub
@@ -43,6 +44,7 @@ CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
 # end＝一次導覽的捏結束了：選過、換過頁、捏住一陣子、捏著動了一點才放開（放開不進入），都是在操作工具列，
 # 放開之後把手移開不能變成滑動（讓給手勢庫的那一次是 runtime 自己 abort 的，不經過這裡）
 NAV_TAKES_HAND = ("move", "page", "activate", "summon", "end")
+PACK_POLL = 2.0                  # 擴充組的程式開著嗎：最多每幾秒問一次（只問視窗標題）
 MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
 
 
@@ -124,6 +126,11 @@ class Runtime:
             model_path=lambda: self.config.camera.model_path, on_done=self.camera_on,
         )
 
+        # 擴充組（內建的 config/packs＋你匯入的 packs/；匯入、拿掉時 reload_packs）與偵測的結果（只給畫面用）
+        self.packs = packmod.load_all()
+        self.pack_status: dict[str, bool | None] = {}
+        self._pack_polled = float("-inf")
+
         self.shell = None    # 原生視窗的外殼（shell/webview.py）；None＝瀏覽器視窗（下面的老路）
         self.panel = "none"  # 網頁現在開著哪個大畫面：none｜settings｜practice｜box（外殼看這個決定要不要自動收起）
 
@@ -148,7 +155,7 @@ class Runtime:
         return {
             "version": __version__,
             "title": WINDOW_TITLE,
-            "config": self.config.public(),
+            "config": self.config_public(),
             "camera": self.camera_state,
             "camera_supported": ok,
             "camera_unsupported_reason": why,
@@ -167,6 +174,33 @@ class Runtime:
             "panel": self.panel,
             "air_mouse": self.air_public(),
         }
+
+    # ------------------------------------------------------------ 擴充組（gesture_toy/packs.py）
+
+    def config_public(self) -> dict[str, Any]:
+        """給網頁的設定＋擴充組偵測的結果（球的說明寫「執行中」、沒在跑時「開它」標亮）。設定本身不動。"""
+        return packmod.decorate(self.config.public(), self.packs, self.pack_status)
+
+    def poll_packs(self, now: float | None = None) -> bool:
+        """server 的監看迴圈每秒叫一次；最多每 PACK_POLL 秒真的問一次平台。變了才推 ``packs`` 事件給網頁。"""
+        now = time.monotonic() if now is None else now
+        if now - self._pack_polled < PACK_POLL:
+            return False
+        self._pack_polled = now
+        status = packmod.status_of(self.packs, self.config, self.platform)
+        if status == self.pack_status:
+            return False
+        self.pack_status = status
+        self.hub.publish({"type": "packs", "packs": status, "config": self.config_public()})
+        return True
+
+    def packs_public(self) -> list[dict[str, Any]]:
+        return packmod.listing(self.packs, self.config, self.pack_status)
+
+    def reload_packs(self) -> None:
+        """匯入或拿掉一組之後：重讀內建＋你匯入的擴充組（偵測下一輪就跟上）。"""
+        self.packs = packmod.load_all()
+        self._pack_polled = float("-inf")
 
     def start(self) -> None:
         self._register_hotkey()
@@ -634,7 +668,7 @@ class Runtime:
                 self.camera_off()
                 self.camera_on()
         log.info("設定檔已重新載入（%d 個動作）", len(new.actions))
-        self.hub.publish({"type": "config", "config": new.public()})
+        self.hub.publish({"type": "config", "config": self.config_public()})
 
     # ------------------------------------------------------------ 手勢庫：綁定同步、目錄、自訂手勢
 

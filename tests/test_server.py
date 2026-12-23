@@ -163,6 +163,13 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/settings/import/apply"),
         (("POST",), "/api/settings/backups/restore"),
         (("POST",), "/api/settings/browse"),
+        # 擴充組：只收 id（已經載入的那一組）或人選的 .toml 的內容（沒有路徑）；只寫設定檔與 packs/<id>.toml、不執行
+        # （→ docs/security.md「擴充組」）
+        (("GET",), "/api/settings/packs"),
+        (("POST",), "/api/settings/packs/import/preview"),
+        (("POST",), "/api/settings/packs/import/apply"),
+        (("POST",), "/api/settings/packs/{pack_id}/add"),
+        (("POST",), "/api/settings/packs/{pack_id}/forget"),
         ((), "/static"),
     }
     for path in ("/docs", "/redoc", "/openapi.json", "/api/run", "/api/exec", "/api/open"):

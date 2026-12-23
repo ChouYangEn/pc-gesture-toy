@@ -359,6 +359,12 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .o-row.is-sel::after { opacity: 1; transform: translateX(110%); transition: transform .8s ease, opacity .2s; }
 .o-row:active { transform: translateX(-8px) scale(.98); }
 .o-row.is-disabled { opacity: .55; }
+/* 擴充組：要用的程式沒在跑時，「開它」那一項亮一點（packs.decorate 給 attention；沒有動畫） */
+.o-row.is-attention:not(.is-sel):not(:hover) {
+  border-color: color-mix(in srgb, var(--c) 70%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c) 35%, transparent), 0 0 22px -6px color-mix(in srgb, var(--c) 85%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .06);
+}
 
 .o-row-orb {
   position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;

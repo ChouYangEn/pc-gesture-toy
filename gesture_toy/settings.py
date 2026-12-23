@@ -26,6 +26,7 @@ import tomlkit
 from tomlkit.items import AoT, Table
 
 from . import config as configmod
+from . import packs as packmod
 from . import paths
 from .config import BUILTIN_ACTIONS, COMMON_FIELDS, TYPE_FIELDS, Config, ConfigError, flatten_bindings
 from .gestures import registry
@@ -401,6 +402,53 @@ def _merge_pack(doc, pack: dict) -> dict:
     return report
 
 
+def _add_pack(doc, pack: packmod.Pack, keys: dict[str, tuple[str, ...]]) -> dict:
+    """「加入這組」：只加你還沒有的 id、你改過的不蓋（``_merge_pack`` 的匯入是同 id 取代，這裡不是）。
+
+    - 你已經有的項目：原樣留著。唯一的例外是你剛選了那個程式的按鍵檔（``keys``）：那幾項只換 ``keys`` 這一格。
+    - 你本來就有這組的球：這次新加的項目接在它的選單後面（你自己拿掉、但動作還在的，不放回去）。
+    - 這組的球不在首頁、也不在任何選單裡：放到首頁最後面。
+    - 手勢一個都不綁（建議的手勢要在設定畫面一個一個按「綁上」）。
+    """
+    aot = _actions(doc)
+    have = {t.get("id") for t in aot}
+    report: dict[str, Any] = {"added": [], "kept": [], "keys": [], "menu_added": [], "launcher_added": []}
+    new_ids: list[str] = []
+    for a in pack.actions:
+        aid = a["id"]
+        if aid in have:
+            report["kept"].append(aid)
+            t = aot[_find(aot, aid)]
+            if aid in keys and t.get("type") == "hotkey" and _plain(t.get("keys")) != list(keys[aid]):
+                report["keys"].append({"id": aid, "label": t.get("label", aid), "from": _plain(t.get("keys")),
+                                       "to": list(keys[aid])})
+                t["keys"] = list(keys[aid])
+            continue
+        data = dict(a)
+        if aid in keys and data.get("type") == "hotkey":
+            data["keys"] = list(keys[aid])
+        _put_action(doc, data)
+        new_ids.append(aid)
+        report["added"].append({"id": aid, "label": a.get("label", ""), "type": a.get("type", "")})
+    if pack.menu in have and pack.menu not in new_ids:
+        t = aot[_find(aot, pack.menu)]
+        pack_items = next((a.get("items", []) for a in pack.actions if a["id"] == pack.menu), [])
+        if t.get("type") == "menu":
+            mine = [str(x) for x in t.get("items", [])]
+            extra = [x for x in pack_items if x in new_ids and x not in mine]
+            if extra:
+                t["items"] = mine + extra
+                report["menu_added"] = extra
+    in_menus = {str(x) for t in aot if t.get("type") == "menu" for x in t.get("items", [])}
+    want = (pack.fragment.get("launcher") or {}).get("items") or []
+    now = _effective_launcher(doc)
+    extra = [x for x in want if x not in now and x not in in_menus]
+    if extra:
+        _set_launcher(doc, now + extra)
+        report["launcher_added"] = extra
+    return report
+
+
 def _params_of(tbl: dict) -> dict[str, dict]:
     """[gestures.params] 不管寫成 ``"pose.fist" = { hold = 1 }`` 還是 ``[gestures.params.pose.fist]`` → {手勢: {參數: 值}}。"""
     out: dict[str, dict] = {}
@@ -569,6 +617,41 @@ class Store:
             cfg = self._validate(out)
             self._write(out)
             return cfg, report
+
+    def add_pack(self, pack: packmod.Pack, rev: Any, keys_text: Any = None) -> tuple[Config, dict]:
+        """設定畫面「加入這組」；``keys_text``＝人選的按鍵檔裡、這一組 ``[pack.env_map]`` 那幾個 key 的行（選配）。
+
+        只寫檔、不執行；過同一個驗證器、要版本、先備份。什麼都沒變就不寫（再按一次不會多一份備份）。"""
+        if keys_text is not None and (not isinstance(keys_text, str)
+                                      or len(keys_text.encode("utf-8")) > packmod.ENV_MAX):
+            raise SettingsError(f"按鍵檔要是文字（最多 {packmod.ENV_MAX // 1024} KB，只放這一組對照表裡的 key）")
+        found = packmod.read_keys(pack, keys_text) if keys_text else packmod.KeysResult()
+        with self._lock:
+            raw = self._check(rev)
+            doc = tomlkit.parse(self._text(raw))
+            report = _add_pack(doc, pack, found.keys)
+            out = tomlkit.dumps(doc)
+            cfg = self._validate(out)
+            report["changed"] = out != self._text(raw)
+            if report["changed"]:
+                self._write(out)
+        report["keys_file"] = found.public() if keys_text else None
+        report["conflicts"] = packmod.conflicts(pack, cfg)
+        return cfg, report
+
+    def preview_pack(self, pack: packmod.Pack) -> dict[str, Any]:
+        """匯入前先看：加進來會新增哪些、保留你的哪些、加完的設定過不過得了驗證器。不寫檔。"""
+        raw = self.raw()
+        doc = tomlkit.parse(self._text(raw))
+        report = _add_pack(doc, pack, {})
+        out = tomlkit.dumps(doc)
+        report["changed"] = out != self._text(raw)
+        try:
+            self._validate(out)
+            report.update(ok=True, problems=[])
+        except SettingsError as exc:
+            report.update(ok=False, problems=exc.problems or [exc.message])
+        return report
 
     def export(self, orb: str | None = None) -> tuple[str, str]:
         """整份（原樣，含註解）或一顆球（它跟它底下所有的東西）。回傳（檔名、內容）。"""

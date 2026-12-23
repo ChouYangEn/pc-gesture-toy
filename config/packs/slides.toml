@@ -1,0 +1,82 @@
+# GestureToy 擴充組：簡報遙控（範例；預設的設定裡沒有它）
+#
+# 加進你的設定：GestureToy → 設定 → 擴充組 →「加入這組」。只加你還沒有的 id，你改過的項目不會被蓋掉。
+# 也是擴充組的寫法範例：怎麼寫一組、怎麼接另一個程式（開它、送它的快速鍵、讀它的按鍵檔、偵測它開著沒）→ docs/packs.md。
+#
+# 這個檔的形狀：[pack]＝給 GestureToy 看的說明；[launcher]、[[actions]]＝設定檔的一小段，
+# 跟你的 actions.toml 一樣的寫法、過同一個驗證器。id 一律是「slides」或「slides.」開頭，之後也不改。
+
+[pack]
+id = "slides"
+name = "簡報遙控（範例）"
+summary = "大部分簡報軟體通用的按鍵：從頭播放、下一張、上一張、黑畫面、結束放映"
+docs = "docs/packs.md"
+menu = "slides"               # 這組的球（type = "menu" 的 id）
+
+[pack.suggested_bindings]
+# 建議的手勢：**預設不綁**。設定 → 擴充組 → 按「綁上」才寫進你的設定；那個手勢已經綁了別的就不給按。
+"motion.v_swipe_right" = "slides.next"   # 比 V 往右滑：下一張（不必先武裝）
+"motion.v_swipe_left" = "slides.prev"    # 比 V 往左滑：上一張
+
+[launcher]
+items = ["slides"]
+
+[[actions]]
+id = "slides"
+type = "menu"
+label = "簡報遙控"
+icon = "image"
+color = "#22d3ee"
+category = "簡報"
+items = ["slides.start", "slides.next", "slides.prev", "slides.black", "slides.end"]
+
+[[actions]]
+id = "slides.start"
+type = "hotkey"
+label = "從頭播放"
+icon = "play"
+color = "#22d3ee"
+category = "簡報"
+hint = "先收起選單，按鍵才會送到簡報的視窗"
+keys = ["f5"]
+hide_first = true
+
+[[actions]]
+id = "slides.next"
+type = "hotkey"
+label = "下一張"
+icon = "next"
+color = "#22d3ee"
+category = "簡報"
+keys = ["pagedown"]
+hide_first = true
+
+[[actions]]
+id = "slides.prev"
+type = "hotkey"
+label = "上一張"
+icon = "prev"
+color = "#22d3ee"
+category = "簡報"
+keys = ["pageup"]
+hide_first = true
+
+[[actions]]
+id = "slides.black"
+type = "hotkey"
+label = "黑畫面（再按一次回來）"
+icon = "moon"
+color = "#94a3b8"
+category = "簡報"
+keys = ["b"]
+hide_first = true
+
+[[actions]]
+id = "slides.end"
+type = "hotkey"
+label = "結束放映"
+icon = "stop"
+color = "#94a3b8"
+category = "簡報"
+keys = ["esc"]
+hide_first = true

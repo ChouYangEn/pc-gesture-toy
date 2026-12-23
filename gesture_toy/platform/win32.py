@@ -391,6 +391,27 @@ class WindowsPlatform(Platform):
         hwnd = self.find_window(title)
         return hwnd is not None and self.api.user32.GetForegroundWindow() == hwnd
 
+    def has_window(self, titles: Sequence[str]) -> bool | None:
+        """擴充組的偵測：有沒有標題完全是其中一個的最上層視窗（縮小、藏起來的也算：程式還開著）。"""
+        u = self.api.user32
+        want = set(titles)
+        longest = max((len(t) for t in want), default=0)
+        found: list[bool] = []
+
+        def visit(hwnd, _lparam):
+            n = u.GetWindowTextLengthW(hwnd)
+            if n <= 0 or n > longest:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value in want:
+                found.append(True)
+                return False
+            return True
+
+        u.EnumWindows(self.api.WNDENUMPROC(visit), 0)
+        return bool(found)
+
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
                        sidebar_width: int = 440) -> str:
         exe = browsers.find_browser(browser)

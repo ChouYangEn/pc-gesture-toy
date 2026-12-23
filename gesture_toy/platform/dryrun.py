@@ -36,6 +36,7 @@ class DryRunPlatform(Platform):
         self.cursor: tuple[int, int] | None = None  # 測試可以改它（假的滑鼠）
         self.screen = (browsers.Rect(0, 0, 1920, 1080), browsers.Rect(0, 0, 1920, 1040), 96)
         self.rects: dict[str, browsers.Rect] = {}
+        self.windows: set[str] = set()  # 假的「開著的視窗」標題（has_window）：測試可以放東西進去
 
     def _record(self, *call) -> None:
         self.calls.append(call)
@@ -93,6 +94,9 @@ class DryRunPlatform(Platform):
 
     def is_window_foreground(self, title: str) -> bool:
         return self.window_visible
+
+    def has_window(self, titles: Sequence[str]) -> bool | None:
+        return any(t in self.windows for t in titles)
 
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
                        sidebar_width: int = 440) -> str:

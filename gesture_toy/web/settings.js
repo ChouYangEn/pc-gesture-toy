@@ -57,6 +57,7 @@
         extra = (window.GTSettingsExtra && window.GTSettingsExtra({
           core, el, btn, section, field, input, segmented, toggle, note, save, go, setTitle, body, foot,
           snap: () => snap, readonly: () => readonly(), current: () => stack[stack.length - 1] || {}, render: () => render(),
+          reload: () => load(), // 別的端點寫了設定檔（擴充組的「加入這組」）：重讀 snapshot，版本才對得上
         })) || {};
       }
       return extra;

@@ -2,9 +2,10 @@
 
 | 什麼 | 在哪裡 |
 |---|---|
-| 你的設定 ``actions.toml``、備份 ``backups/``、自己的圖示 ``icons/``、自己錄的手勢 ``gestures/`` | ``GESTURE_TOY_HOME``；沒設的話 Windows 是 ``%APPDATA%\\GestureToy``，其他系統是 ``~/.config/gesture-toy`` |
+| 你的設定 ``actions.toml``、備份 ``backups/``、自己的圖示 ``icons/``、自己錄的手勢 ``gestures/``、匯入的擴充組 ``packs/`` | ``GESTURE_TOY_HOME``；沒設的話 Windows 是 ``%APPDATA%\\GestureToy``，其他系統是 ``~/.config/gesture-toy`` |
 | 本機狀態（模型、啟動器的瀏覽器設定檔、log） | ``GESTURE_TOY_HOME``；沒設的話從原始碼跑是 repo 的 ``var/``，exe 是 ``%LOCALAPPDATA%\\GestureToy`` |
 | 範例設定（第一次啟動時複製一份給你） | ``config/actions.example.toml``（exe 裡也有一份） |
+| 內建的擴充組（設定畫面「加入這組」才合進你的設定） | ``config/packs/<id>.toml``（exe 裡也有一份；唯讀） |
 
 第一次啟動：你的設定檔不存在 → 有舊的 ``config/actions.toml``（以前放在 repo 裡的那份）就搬過來，
 沒有就從範例複製一份。之後只讀寫你的那一份；範例只是種子。
@@ -22,6 +23,7 @@ from typing import Mapping
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_NAME = "actions.toml"
 GESTURES_NAME = "gestures"  # 自己錄的手勢：一個手勢一個 <id>.json（只有數字，沒有影像）
+PACKS_NAME = "packs"        # 你匯入的擴充組：一組一個 <id>.toml（設定畫面「擴充組」→「匯入」）
 SEED_NAME = "actions.example.toml"
 MOVED_SUFFIX = ".moved"  # 搬走之後，舊的那份改名成 actions.toml.moved（留著，不刪）
 
@@ -71,6 +73,11 @@ def seed_config() -> Path:
     return bundle_root() / "config" / SEED_NAME
 
 
+def packs_dir() -> Path:
+    """內建的擴充組（一顆現成的球）：``config/packs/<id>.toml``，唯讀，exe 裡也有一份。"""
+    return bundle_root() / "config" / "packs"
+
+
 def legacy_config() -> Path:
     """以前的位置：repo 裡的 config/actions.toml（不進版控的那份）。"""
     return REPO_ROOT / "config" / CONFIG_NAME
@@ -78,6 +85,11 @@ def legacy_config() -> Path:
 
 def user_config(env: Mapping[str, str] | None = None) -> Path:
     return config_dir(env) / CONFIG_NAME
+
+
+def user_packs_dir(env: Mapping[str, str] | None = None) -> Path:
+    """你匯入的擴充組放在哪：設定的旁邊（%APPDATA%\\GestureToy\\packs），跟著設定一起備份、搬家。"""
+    return config_dir(env) / PACKS_NAME
 
 
 def gestures_dir(env: Mapping[str, str] | None = None) -> Path:

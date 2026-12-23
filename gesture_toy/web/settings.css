@@ -451,3 +451,7 @@ input[type="number"].set-input { max-width: 140px; }
 .fx-cell:hover { border-color: rgba(255, 255, 255, .35); transform: scale(1.12); }
 .fx-cell:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .fx-panel > .fx-matrix { margin-top: 2px; }
+
+/* 擴充組（packs.js）：加入／讀 .env 之後的結果 */
+.set-pack-report .set-chips { margin-top: 0; }
+.set-pack-lines { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }

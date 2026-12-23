@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from . import packs as packmod
 from .actions import UnknownAction
 from .events import CLOSE
 from .gestures import registry
@@ -341,6 +342,96 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         await run_in_threadpool(rt.settings_applied, cfg)
         return JSONResponse({"ok": True, "settings": await run_in_threadpool(_snapshot)})
 
+    # ------------------------------------------------------------ 擴充組（只寫設定檔與 packs/<id>.toml；→ packs.py）
+
+    def _only(body: dict, *keys: str) -> None:
+        if set(body) - set(keys):
+            raise HTTPException(status_code=422, detail=("只收 " + "、".join(keys)) if keys else "不收任何參數")
+
+    def _pack_error(exc: packmod.PackError) -> JSONResponse:
+        return JSONResponse({"error": "這不是一個能用的擴充組", "problems": exc.problems}, status_code=422)
+
+    def _parse_import(text: Any) -> packmod.Pack:
+        pack = packmod.parse(text)
+        if pack.id in rt.packs and rt.packs[pack.id].builtin:
+            raise packmod.PackError([f"跟內建的擴充組同名（{pack.id!r}）：改 [pack].id 與每一項的 id 再匯入"])
+        return pack
+
+    @app.get("/api/settings/packs", dependencies=guarded)
+    async def settings_packs() -> dict:
+        """擴充組：每一組有什麼、你加了沒、現在的按鍵、建議的手勢、那個程式開著嗎。"""
+        return {"packs": await run_in_threadpool(rt.packs_public)}
+
+    @app.post("/api/settings/packs/import/preview", dependencies=guarded)
+    async def settings_pack_import_preview(request: Request) -> JSONResponse:
+        """{"text"}：人選的 .toml 的**內容**（沒有路徑）。過同一個驗證器、算出加進來會怎樣；不寫任何東西。"""
+        body = await _json(request)
+        _only(body, "text")
+        try:
+            pack = _parse_import(body.get("text"))
+            report = await run_in_threadpool(_store().preview_pack, pack)
+        except packmod.PackError as exc:
+            return _pack_error(exc)
+        except SettingsError as exc:
+            return _settings_error(exc)
+        return JSONResponse({"pack": packmod.describe(pack, rt.config), "report": report,
+                             "replaces": pack.id in rt.packs})
+
+    @app.post("/api/settings/packs/import/apply", dependencies=guarded)
+    async def settings_pack_import_apply(request: Request) -> JSONResponse:
+        """{"text", "rev"}：加進你的設定（同一個驗證器、版本、備份），再把這一組存成你設定旁邊的 packs/<id>.toml。"""
+        body = await _json(request)
+        _only(body, "text", "rev")
+        store = _store()
+        try:
+            pack = _parse_import(body.get("text"))
+            cfg, report = await run_in_threadpool(store.add_pack, pack, body.get("rev"))
+        except packmod.PackError as exc:
+            return _pack_error(exc)
+        except SettingsError as exc:
+            return _settings_error(exc)
+        builtin = frozenset(pid for pid, p in rt.packs.items() if p.builtin)
+        try:
+            await run_in_threadpool(packmod.save_user, body["text"], None, builtin)
+        except OSError as exc:
+            log.exception("存不了匯入的擴充組")
+            return JSONResponse({"error": f"設定加好了，但這一組存不了（之後讀按鍵檔、偵測會用不到）：{exc}"},
+                                status_code=500)
+        await run_in_threadpool(rt.reload_packs)
+        if report["changed"]:
+            await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "pack": pack.id, "report": report,
+                             "settings": await run_in_threadpool(_snapshot)})
+
+    @app.post("/api/settings/packs/{pack_id}/add", dependencies=guarded)
+    async def settings_pack_add(pack_id: str, request: Request) -> JSONResponse:
+        """「加入這組」／「讀按鍵檔」：{"rev", "keys_text"?}。只用 id 找已經載入的那一組（沒有路徑）；
+        keys_text＝人選的按鍵檔裡、這一組對照表那幾個 key 的行。只寫設定檔、不執行任何東西。"""
+        body = await _json(request)
+        _only(body, "rev", "keys_text")
+        pack = rt.packs.get(pack_id) if packmod.PACK_ID_RE.match(pack_id) else None
+        if pack is None:
+            raise HTTPException(status_code=404, detail="沒有這一組")
+        store = _store()
+        try:
+            cfg, report = await run_in_threadpool(store.add_pack, pack, body.get("rev"), body.get("keys_text"))
+        except SettingsError as exc:
+            return _settings_error(exc)
+        if report["changed"]:
+            await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "report": report, "settings": await run_in_threadpool(_snapshot)})
+
+    @app.post("/api/settings/packs/{pack_id}/forget", dependencies=guarded)
+    async def settings_pack_forget(pack_id: str, request: Request) -> JSONResponse:
+        """沒有參數：從清單拿掉**你匯入的**那一組（刪 packs/<id>.toml）。已經加進設定的球與項目不動；內建的拿不掉。"""
+        _only(await _json(request))
+        pack = rt.packs.get(pack_id) if packmod.PACK_ID_RE.match(pack_id) else None
+        if pack is None or pack.builtin:
+            raise HTTPException(status_code=404, detail="沒有你匯入的這一組")
+        await run_in_threadpool(packmod.forget_user, pack_id)
+        await run_in_threadpool(rt.reload_packs)
+        return JSONResponse({"ok": True})
+
     @app.post("/api/settings/browse", dependencies=guarded)
     async def settings_browse(request: Request) -> JSONResponse:
         """開原生的選檔視窗，回傳人選的路徑。kind 只能是固定的幾種；不讀、不開、不執行那個路徑。"""
@@ -463,3 +554,7 @@ async def _watch_config(rt: Runtime, interval: float) -> None:
             await run_in_threadpool(rt.reload_if_changed)
         except Exception:  # noqa: BLE001
             log.exception("重新載入設定檔失敗")
+        try:
+            await run_in_threadpool(rt.poll_packs)  # 擴充組的程式開著嗎（只問視窗標題；自己控制頻率）
+        except Exception:  # noqa: BLE001
+            log.exception("擴充組的偵測失敗")

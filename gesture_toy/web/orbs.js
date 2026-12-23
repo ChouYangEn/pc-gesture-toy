@@ -339,6 +339,7 @@
           meta.append(tag);
         }
       }
+      if (a.attention) b.classList.add('is-attention'); // 擴充組：要用的程式沒在跑，「開它」那一項亮一點（packs.decorate）
       b.title = a.label + (a.detail ? '\n' + a.detail : '') + '\n右鍵或旁邊的筆：編輯';
       b.append(orb, text, meta);
       const row = { a, el: b, depth, parent: parentId || null };
