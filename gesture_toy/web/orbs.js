@@ -70,6 +70,7 @@
 
     let glyphName = '';
     let lockShown = false;  // 狀態那一疊畫的時候手勢鎖是什麼（變了就重畫）
+    let airShown = false;   // 空中滑鼠是不是開著（一樣：變了就重畫）
     let kbd = false;        // 最近是用鍵盤（才畫焦點圈、移動時才跳名字）；一碰滑鼠就關掉
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
@@ -568,6 +569,22 @@
         lk, () => core.run('ui.lock'), '#fbbf24');
       lockRow.setAttribute('role', 'switch');
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');
+      // 用手操作工具列（nav.js）：在這裡說一次怎麼用；空中滑鼠（實驗室）打開了才出現，開關就在這裡
+      if ((S.config.navigation || {}).enabled !== false) {
+        add('pinch', '用手操作工具列', '捏住上下選・放開進入・左右換頁', null, () => { close(); core.openSettings({ view: 'navigation' }); }, '#22d3ee');
+      }
+      airShown = !!(S.air && S.air.active);
+      if ((S.config.air_mouse || {}).enabled) {
+        const am = el('span', 'o-switch');
+        am.setAttribute('aria-hidden', 'true');
+        am.dataset.on = airShown ? 'true' : 'false';
+        am.append(el('span', 'o-switch-knob'));
+        const keys = ((S.config.air_mouse || {}).hotkey || []).join('+');
+        const airRow = add('cursor', '空中滑鼠（實驗室）', airShown ? '開著：食指移動游標 · Esc 停' : '關著 · ' + (keys || '按這裡') + ' 開始',
+          am, () => core.api('/api/lab/air-mouse', { on: !(S.air && S.air.active) }).catch((e) => core.toast('err', e.message)), '#fbbf24');
+        airRow.setAttribute('role', 'switch');
+        airRow.setAttribute('aria-checked', airShown ? 'true' : 'false');
+      }
       add('target', '練習場', '看得到偵測到什麼、一步一步練，不會真的執行', null, () => { close(); core.openPanel('practice'); }, '#a3e635');
       add('box', '手勢盒', '用食指指、捏一下就執行（' + (((S.config.gesture_box || {}).menu && S.config.actions[S.config.gesture_box.menu]) ? S.config.actions[S.config.gesture_box.menu].label : '—') + '）',
         null, () => { close(); core.openPanel('box'); }, '#e879f9');
@@ -871,7 +888,7 @@
             setText($('#o-cam-sub'), st.sub);
             $('#o-cam-privacy').hidden = !st.privacy;
             const sw = $('#o-cam-switch');
-            if (sw.dataset.on !== String(st.on) || lockShown !== S.locked) renderStack(false);
+            if (sw.dataset.on !== String(st.on) || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
           }
         }
       },
