@@ -50,6 +50,17 @@
     let profiles = null;      // GET /api/settings/profiles
     let recording = null;     // 正在錄快捷鍵：{onKeys}
     let openNow = false;
+    // 別的檔案加的設定頁（lab.js：用手操作工具列、實驗室的空中滑鼠）：給它這裡的小零件，它回 {views, links, frame, onEvent}
+    let extra = null;
+    function extras() {
+      if (!extra) {
+        extra = (window.GTSettingsExtra && window.GTSettingsExtra({
+          core, el, btn, section, field, input, segmented, toggle, note, save, go, setTitle, body, foot,
+          snap: () => snap, readonly: () => readonly(), current: () => stack[stack.length - 1] || {}, render: () => render(),
+        })) || {};
+      }
+      return extra;
+    }
 
     // ---------------------------------------------------------------- 小零件
     function btn(label, cls, onClick, icon, aria) {
@@ -249,7 +260,7 @@
       root.dataset.view = v.view;
       const views = { home: viewHome, menu: viewMenu, edit: viewEdit, icons: viewIcons, bindings: viewGestures,
         gestures: viewGestures, gesture: viewGesture, record: viewRecord,
-        data: viewData, importPreview: viewImport, loose: viewLoose, shell: viewShell };
+        data: viewData, importPreview: viewImport, loose: viewLoose, shell: viewShell, ...(extras().views || {}) };
       (views[v.view] || viewHome)(v);
       body.classList.remove('slide-fwd', 'slide-back');
       if (dir) { void body.offsetWidth; body.classList.add(dir === 'back' ? 'slide-back' : 'slide-fwd'); }
@@ -278,10 +289,11 @@
       body.append(section('更多'));
       const more = el('div', 'set-list set-links');
       more.append(
-        linkRow('hand', '手勢', '30 個內建＋自己錄的：綁動作、分左右手、門檻、錄新的', () => go({ view: 'gestures' })),
+        linkRow('hand', '手勢', '基本手勢、手指組合滑動、自己錄的：綁動作、分左右手、門檻', () => go({ view: 'gestures' })),
         linkRow('sidebar', '浮動與收起', '貼在右邊、滑鼠碰邊緣展開、系統匣', () => go({ view: 'shell' })),
         linkRow('download', '匯入／匯出、備份', '分享一整組、還原到之前的樣子', () => go({ view: 'data' })),
       );
+      (extras().links || []).forEach((l) => more.append(linkRow(l.icon, l.label, l.sub, () => go({ view: l.view }))));
       const loose = looseIds();
       if (loose.length) more.append(linkRow('box', '沒有放在任何球裡的', loose.length + ' 個動作（手勢可以綁它們）', () => go({ view: 'loose' })));
       body.append(more);
@@ -957,10 +969,13 @@
       setTimeout(() => search.focus(), 60);
     }
 
-    // ---------------------------------------------------------------- 手勢：30 個內建＋自己錄的（GET /api/gestures）
+    // ---------------------------------------------------------------- 手勢：內建＋自己錄的（GET /api/gestures）
     // 一列一個手勢（照分類）→ 點進去：綁哪個動作（分左右手）、試試、參數（門檻）、自己錄的改名／刪除。
+    // 手指組合（15 種組合 × 上左右）不一列一列列：用選擇器（fingers.js）挑一個，就地綁定；小表看哪些綁了。
     // 錄新的手勢是一步一步的（viewRecord）：要開著鏡頭，錄的時候手勢不會觸發任何動作。
-    const CAT_COLOR = { static: '#8b5cf6', motion: '#22d3ee', two: '#f472b6', custom: '#fbbf24' };
+    const CAT_COLOR = { static: '#8b5cf6', motion: '#22d3ee', fingers: '#a3e635', two: '#f472b6', custom: '#fbbf24' };
+    const F = window.GTFingers;
+    let fpick = { mask: '1100', dir: 'up' };   // 手指組合的選擇器現在選哪一個（換畫面回來還在）
     const RISK_TONE = { low: 'ok', medium: 'warn', high: 'err' };
     const PARAM_NAME = {
       hold: '停住幾秒', cooldown: '觸發後冷卻（秒）', distance: '至少滑多遠（手掌）', min_distance: '最短距離（畫面高）',
@@ -1013,15 +1028,18 @@
       }
       const all = gestures.gestures || [];
       const bound = boundIds();
+      const nCount = (cat) => all.filter((g) => g.category === cat).length;
+      const nFingers = F.MASKS.length * F.DIRS.length;
       const intro = el('div', 'set-card set-intro');
-      intro.append(el('b', '', all.length + ' 個手勢可以綁：30 個內建＋你自己錄的'),
+      intro.append(el('b', '', all.length + ' 個手勢可以綁：基本 ' + (nCount('static') + nCount('motion') + nCount('two'))
+        + ' 個、手指組合 ' + nCount('fingers') + ' 個' + (nCount('custom') ? '、你錄的 ' + nCount('custom') + ' 個' : '，再加上你自己錄的')),
         el('small', '', '只有綁了動作的手勢會被偵測（綁得少、誤觸少）。點一個手勢：綁動作、分左右手、調門檻、試試。'));
       const acts = el('div', 'set-row');
       const rec = btn('錄一個自己的手勢', 'btn-small btn-primary', () => go({ view: 'record' }), 'plus');
       rec.disabled = readonly();
       acts.append(rec, btn('練習場', 'btn-small', () => practiceThis(null), 'target'));
       intro.append(acts);
-      body.append(intro);
+      body.append(intro, sensitivityCard());
       (gestures.custom_errors || []).forEach((e) => body.append(note('讀不了的自訂手勢（跳過了）：' + e, 'warn')));
       const dangling = Object.keys(snap.bindings || {}).filter((k) => /(^|\.)custom\./.test(k) && !gestureById(k.replace(/^(left|right)\./, '')));
       if (dangling.length) {
@@ -1038,7 +1056,7 @@
         body.append(n);
       }
       const filters = [['all', '全部 ' + all.length], ['bound', '已綁 ' + bound.size]]
-        .concat((gestures.categories || []).map((c) => [c.id, c.label + ' ' + all.filter((g) => g.category === c.id).length]));
+        .concat((gestures.categories || []).map((c) => [c.id, c.label + ' ' + (c.id === 'fingers' ? nFingers : nCount(c.id))]));
       const seg = segmented(filters, gfilter, (k) => { gfilter = k; drawList(); }, '顯示哪些手勢');
       seg.classList.add('set-filter');
       body.append(seg);
@@ -1048,6 +1066,15 @@
         wrap.textContent = '';
         let shown = 0;
         (gestures.categories || []).forEach((c) => {
+          if (c.id === 'fingers' && (gfilter === 'all' || gfilter === 'fingers')) {
+            // 手指組合：「全部」只放一張摘要（點了打開選擇器）；選「手指組合」＝選擇器＋小表
+            const n = all.filter((g) => g.category === 'fingers').length;
+            if (!n) return;
+            shown += n;
+            wrap.append(section(c.label, el('span', 'set-count', nFingers + ' 種')));
+            wrap.append(gfilter === 'fingers' ? fingerPanel() : fingerSummary(all, () => { gfilter = 'fingers'; render(); }));
+            return;
+          }
           const list = all.filter((g) => g.category === c.id && (gfilter === 'all' || gfilter === c.id || (gfilter === 'bound' && bound.has(g.id))));
           if (!list.length) {
             if (c.id === 'custom' && (gfilter === 'all' || gfilter === 'custom')) {
@@ -1066,6 +1093,116 @@
       }
       drawList();
     }
+    // 手指組合的摘要（「全部」裡）：一段說明＋小表（哪些綁了；點一格＝打開選擇器、選那一格）
+    function fingerSummary(all, open) {
+      const card = el('div', 'set-card fx-card');
+      const idx = F.index(all);
+      const b = snap.bindings || {};
+      const n = F.MASKS.reduce((k, m) => k + F.DIRS.filter(([d]) => {
+        const g = idx.resolve(m, d);
+        return g && g.category === 'fingers' && F.bindingMark(b, g.id).mark;
+      }).length, 0);
+      card.append(el('b', 'fx-title', '食指、中指、無名指、小指任選＋往上／左／右滑'),
+        el('small', 'set-help', '伸出幾根手指、停住 0.2 秒、快速滑：每一種組合可以綁不同的事，也可以只綁左手或右手。'
+          + (n ? '現在綁了 ' + n + ' 個。' : '還沒綁任何一個。')));
+      card.append(F.matrix(el, idx, b, fpick, (p) => { fpick = p; open(); }));
+      const r = el('div', 'set-row');
+      r.append(btn('選一個手指組合來綁', 'btn-small btn-primary', open, 'hand'));
+      card.append(r);
+      return card;
+    }
+
+    // 滑動的靈敏度（[gestures] sensitivity）：三組數字。選一組時，設定檔裡另外寫的滑動數字一起拿掉（不然選了也沒用）。
+    // 「約幾成」是比較像真人的滑動量出來的（python -m gesture_toy.gestures.swipelab；docs/gestures.md「滑動為什麼難」）。
+    const LEVELS = [['easy', '容易', '真人的滑動約 9 成滑得成（預設）'], ['normal', '一般', '約 7 成滑得成'],
+      ['strict', '嚴格', '舊版的規則：約 4 成，最不會誤觸']];
+    function sensitivityCard() {
+      const g = (S().config || {}).gestures || {};
+      const presets = g.presets || {};
+      const file = ((snap.sections || {}).gestures) || {};
+      const cur = file.sensitivity || g.sensitivity || 'easy';
+      const card = el('div', 'set-card set-sens');
+      card.append(el('b', '', '滑動的靈敏度'));
+      const desc = el('small', 'set-help', '');
+      const describe = (k) => {
+        const p = presets[k] || {};
+        const lv = LEVELS.find((x) => x[0] === k) || LEVELS[0];
+        desc.textContent = lv[2] + '。一筆滑 ' + p.stroke_distance + ' 個手掌（約 ' + Math.round(p.stroke_distance * 9) + ' 公分）、'
+          + p.stroke_time + ' 秒內滑完就算' + (p.up_scale < 1 ? '；往上的距離打 ' + Math.round(p.up_scale * 100) + ' 折' : '')
+          + (p.exit_ratio < 1 ? '；滑出畫面邊緣也算' : '') + '。解鎖後 ' + p.arm_window + ' 秒內滑。';
+      };
+      const seg = segmented(LEVELS.map(([k, label]) => [k, label]), cur, (k) => {
+        const values = { sensitivity: k };
+        Object.keys(presets[k] || {}).forEach((key) => { if (key in file) values[key] = null; });
+        describe(k);
+        save([{ op: 'set_section', section: 'gestures', values }], '滑動的靈敏度：' + (LEVELS.find((x) => x[0] === k) || [])[1])
+          .then((ok) => { if (ok) render(); });
+      }, '滑動的靈敏度');
+      seg.classList.add('set-sens-seg');
+      if (readonly()) seg.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      describe(cur);
+      card.append(seg, desc);
+      const own = Object.keys(presets[cur] || {}).filter((key) => key in file);
+      if (own.length) {
+        card.append(note('你的設定檔另外寫了 ' + own.join('、') + '（蓋過這一組）。重新選一次就會拿掉、改用這一組的數字。', 'warn'));
+      }
+      const r = el('div', 'set-row');
+      r.append(btn('到練習場試滑', 'btn-small', () => practiceThis('motion.swipe_up'), 'target'));
+      card.append(r);
+      return card;
+    }
+
+    // 手指組合的選擇器：四根手指的開關＋方向 → 一個手勢；就地綁定（分左右手）、誤觸風險、小表
+    function fingerPanel() {
+      const box = el('div', 'fx-panel');
+      function draw() {
+        box.textContent = '';
+        const idx = F.index((gestures || {}).gestures);  // 每次重讀：剛綁好的「正在偵測」要對
+        const card = el('div', 'set-card fx-card');
+        card.append(F.picker(el, fpick, (p) => { fpick = p; draw(); }));
+        const g = fpick.mask === '0000' ? null : idx.resolve(fpick.mask, fpick.dir);
+        if (!g) {
+          card.append(note(fpick.mask === '0000' ? '至少伸出一根手指（四根都收起來是握拳）。' : '沒有這個組合。'));
+          box.append(card);
+          box.append(F.matrix(el, idx, snap.bindings, fpick, (p) => { fpick = p; draw(); }));
+          return;
+        }
+        const head = el('div', 'fx-head');
+        const t = el('div', 'set-item-text');
+        t.append(el('b', '', F.label(fpick.mask, fpick.dir)));
+        const sub = el('small', '');
+        if (g.category === 'fingers') {
+          sub.append(el('code', 'set-code', g.id));
+        } else {
+          sub.append(document.createTextNode('就是原本的「' + g.name + '」 '), el('code', 'set-code', g.id));
+        }
+        t.append(sub);
+        const tags = el('div', 'set-tags');
+        tags.append(tag('誤觸風險：' + g.risk_label, RISK_TONE[g.risk]), tag(g.evaluated ? '正在偵測' : '沒在偵測（沒綁）', g.evaluated ? 'ok' : ''));
+        t.append(tags);
+        head.append(gestureOrb(g, true), t);
+        card.append(head);
+        if (g.category !== 'fingers') card.append(el('small', 'set-help set-fact', fpick.mask === '1111'
+          ? '四指全開＝張開手掌：要先張開手掌停住 ' + (((S().config || {}).gestures || {}).arm_hold || 0.5) + ' 秒武裝，再滑（大拇指也要張開）。'
+          : '食指＋中指左右滑就是「V 手勢左右滑」：大拇指要收起來，比 V 停一下再滑。'));
+        if (g.risk_note) card.append(note(g.risk_note, g.risk === 'low' ? '' : 'warn'));
+        bindingControls(g, () => draw()).forEach((n) => card.append(n));
+        const r = el('div', 'set-row');
+        r.append(btn('更多：停多久、冷卻、試試', 'btn-small', () => {
+          stack[stack.length - 1].scroll = body.scrollTop;
+          go({ view: 'gesture', id: g.id });
+        }, 'gear'), btn('到練習場練這個', 'btn-small', () => practiceThis(g.id), 'target'));
+        card.append(r);
+        box.append(card);
+        box.append(section('哪些綁了', el('span', 'set-count', '點一格＝選它')));
+        box.append(F.matrix(el, idx, snap.bindings, fpick, (p) => { fpick = p; draw(); }));
+        const legend = el('small', 'set-help set-fact', '● 哪隻手都可以　左／右＝只綁那隻手　淡的格子＝原本就有的手勢（四指全開＝武裝後滑動、食指＋中指左右＝V 手勢）');
+        box.append(legend);
+      }
+      draw();
+      return box;
+    }
+
     function gestureRow(g, isBound) {
       const li = el('li', 'set-item set-gesture' + (isBound ? ' is-bound' : ''));
       li.dataset.id = g.id;
@@ -1085,12 +1222,13 @@
       return li;
     }
 
-    // 綁定：揮手這種誤觸風險高、又不用先武裝的，綁之前先問一次
-    function bindGesture(g, key, value, sel) {
+    // 綁定：揮手這種誤觸風險高、又不用先武裝的，綁之前先問一次（手指組合的「高」是很難比穩，要先停住再滑，不問）
+    // after：存好、重讀目錄之後要做什麼（預設整個畫面重畫）
+    function bindGesture(g, key, value, sel, after) {
       const label = (key.startsWith('left.') ? '左手' : key.startsWith('right.') ? '右手' : '') + g.name;
       const doIt = () => save([{ op: 'set_bindings', bindings: { [key]: value || null } }],
-        value ? label + ' → ' + labelOf(value) : label + '：不綁了').then(() => loadGestures()).then(() => render());
-      if (value && g.risk === 'high' && !g.clutch) {
+        value ? label + ' → ' + labelOf(value) : label + '：不綁了').then(() => loadGestures()).then(() => (after ? after() : render()));
+      if (value && g.risk === 'high' && !g.clutch && g.category !== 'fingers') {
         const m = core.modal({
           title: '「' + g.name + '」很容易誤觸', icon: 'shield', tone: 'warn',
           body: [el('p', 'modal-text', g.risk_note || '誤觸風險高。'),
@@ -1126,6 +1264,10 @@
       const arm = (S().config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
       if (g.clutch) facts.push('為什麼要先武裝（張開手掌停住 ' + arm.arm_hold + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；武裝後 ' + arm.arm_window + ' 秒內做才算。');
       if (g.gate && !g.clutch) facts.push('要先比「' + core.gestureMeta(g.gate).text + '」。');
+      if (g.category === 'fingers') {
+        facts.push('停住就是開關：這幾根手指比好、停 ' + (g.effective.hold !== undefined ? g.effective.hold : g.params.hold) + ' 秒，再從那裡快速滑出去（不必先張開手掌）。大拇指不管。');
+        facts.push('滑多遠、多快跟「向上滑」用同一組數字（設定檔 [gestures] 的 swipe_distance、swipe_time）；這裡只調停多久、冷卻。');
+      }
       if (g.uses) facts.push('建議用途：' + g.uses);
       facts.forEach((f) => body.append(el('small', 'set-help set-fact', f)));
       if (g.risk_note) body.append(note((g.risk === 'high' ? '誤觸風險高：' : g.risk === 'medium' ? '要注意：' : '') + g.risk_note, g.risk === 'low' ? '' : 'warn'));
@@ -1134,28 +1276,7 @@
       if (!g.bindable) {
         body.append(note('這是連續的手勢：只送位置、比例，沒有「觸發」的那一下，所以不能綁動作。在練習場看得到它的數值。'));
       } else {
-        const sel = select(actionOptions(), (snap.bindings || {})[g.id] || '');
-        sel.disabled = readonly();
-        sel.setAttribute('aria-label', g.name + ' 綁到');
-        sel.addEventListener('change', () => bindGesture(g, g.id, sel.value, sel));
-        body.append(field(g.two_hands ? '兩隻手一起比' : '哪隻手都可以', sel,
-          g.two_hands ? '雙手手勢不分左右手。' : '左手、右手要做不同的事：打開下面的「分左右手」。'));
-        if (!g.two_hands) {
-          const split = ['left', 'right'].some((h) => (snap.bindings || {})[h + '.' + g.id]);
-          const det = el('details', 'set-hands set-hands-wide');
-          det.open = split;
-          det.append(el('summary', '', '分左右手'));
-          const row = el('div', 'set-row-2');
-          ['left', 'right'].forEach((h) => {
-            const key = h + '.' + g.id;
-            const hs = select(actionOptions('（跟上面一樣）'), (snap.bindings || {})[key] || '');
-            hs.disabled = readonly();
-            hs.addEventListener('change', () => bindGesture(g, key, hs.value, hs));
-            row.append(field(handName(h), hs));
-          });
-          det.append(row);
-          body.append(det);
-        }
+        bindingControls(g).forEach((n) => body.append(n));
       }
       const tryRow = el('div', 'set-row');
       if (g.bindable) tryRow.append(btn('試試（不用開鏡頭）', 'btn-small', () => simulateGesture(g.id), 'spark'));
@@ -1234,10 +1355,39 @@
       const foot2 = el('small', 'set-help set-fact');
       foot2.append(document.createTextNode('設定檔裡寫 '));
       foot2.append(el('code', 'set-code', g.id));
-      if ((g.aliases || []).length) foot2.append(document.createTextNode('（舊名字 ' + g.aliases.join('、') + ' 也認得）'));
+      if ((g.aliases || []).length) foot2.append(document.createTextNode('（也認得：' + g.aliases.join('、') + '）'));
       if (!g.two_hands && g.bindable) foot2.append(document.createTextNode('；只綁一隻手：前面加 left. 或 right.'));
       body.append(foot2);
     }
+    // 一個手勢的綁定：哪隻手都可以＋「分左右手」（手勢頁、手指組合的選擇器共用）
+    function bindingControls(g, after) {
+      const out = [];
+      const sel = select(actionOptions(), (snap.bindings || {})[g.id] || '');
+      sel.disabled = readonly();
+      sel.setAttribute('aria-label', g.name + ' 綁到');
+      sel.addEventListener('change', () => bindGesture(g, g.id, sel.value, sel, after));
+      out.push(field(g.two_hands ? '兩隻手一起比' : '哪隻手都可以', sel,
+        g.two_hands ? '雙手手勢不分左右手。' : '左手、右手要做不同的事：打開下面的「分左右手」。'));
+      if (!g.two_hands) {
+        const split = ['left', 'right'].some((h) => (snap.bindings || {})[h + '.' + g.id]);
+        const det = el('details', 'set-hands set-hands-wide');
+        det.open = split;
+        det.append(el('summary', '', '分左右手'));
+        const row = el('div', 'set-row-2');
+        ['left', 'right'].forEach((h) => {
+          const key = h + '.' + g.id;
+          const hs = select(actionOptions('（跟上面一樣）'), (snap.bindings || {})[key] || '');
+          hs.disabled = readonly();
+          hs.setAttribute('aria-label', g.name + ' ' + handName(h) + '綁到');
+          hs.addEventListener('change', () => bindGesture(g, key, hs.value, hs, after));
+          row.append(field(handName(h), hs));
+        });
+        det.append(row);
+        out.push(det);
+      }
+      return out;
+    }
+
     function deleteCustom(g) {
       const keys = Object.keys(snap.bindings || {}).filter((k) => k.replace(/^(left|right)\./, '') === g.id);
       const lines = [el('p', 'modal-text', '「' + g.name + '」的檔案會刪掉，之後不會再認得這個手勢。')];
@@ -1614,11 +1764,13 @@
         if (!openNow || body.querySelector('.set-preview')) return;
         const v = stack[stack.length - 1] || {};
         const reload = ['gestures', 'gesture', 'record', 'bindings'].includes(v.view) ? loadGestures().catch(() => {}) : Promise.resolve();
-        Promise.all([load(), reload]).then(() => render()).catch(() => {});
+        const keep = body.scrollTop;  // 重畫時留在原地（例如在手指組合的選擇器裡綁了一個，不要跳回最上面）
+        Promise.all([load(), reload]).then(() => { v.scroll = keep; render(); }).catch(() => {});
       },
       // 錄自訂手勢的畫面跟著鏡頭的每一格更新（detector 事件帶著 lib.recording）
       onEvent(ev) {
         if (!openNow) return;
+        if (extras().onEvent) extras().onEvent(ev);
         const v = stack[stack.length - 1];
         if (!v || v.view !== 'record') return;
         if (ev.type === 'detector' && v.stage === 'live') {
@@ -1634,6 +1786,7 @@
       },
       frame() {
         if (!openNow) return;
+        if (extras().frame) extras().frame(stack[stack.length - 1] || {});
         const cv = $('#set-rec-canvas');
         if (cv) core.drawHand(cv, 200, '#fbbf24', 2.6); // 跟著手走、放大：錄的時候看得清楚手指
       },

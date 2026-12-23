@@ -27,3 +27,22 @@ Thumbs.db
 # node（只用來截圖）
 node_modules/
 config/actions.toml.moved
+
+# 開源前補的（tests/test_rules.py::test_gitignore_keeps_local_state_out 守著）
+# 秘密與本機環境變數：這個專案不用任何 token，但誰都可能順手放一個
+.env
+.env.*
+*.pem
+*.key
+# log、手部模型（7.8 MB，執行時下載或建置時快取在 build/model/；不進版控）
+*.log
+*.task
+*.tflite
+# 截圖工具在 repo 裡 npm i playwright 時會留下的
+/package.json
+/package-lock.json
+# 其他工具的快取
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/

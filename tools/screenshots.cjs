@@ -2,7 +2,7 @@
 //
 //   node tools/screenshots.cjs [python 執行檔] [檔名 …]
 //
-// 給了檔名（例如 settings-gestures.jpg practice.jpg）就只重拍那幾張、其他的不動（git 裡的圖不會每次全部換掉）；
+// 給了檔名（例如 settings-gestures.jpg practice-swipe-miss.jpg）就只重拍那幾張、其他的不動（git 裡的圖不會每次全部換掉）；
 // 沒給就全部重拍。
 // 需要 Node 與 playwright（npm i -g playwright && npx playwright install chromium）。
 // 只是開發用的工具，GestureToy 本身不需要 Node。不連網：鏡頭安裝的對話框用攔截 API 的方式拍（假的進度），
@@ -284,7 +284,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
   await page.waitForTimeout(1200);
-  await page.click('#o-status');
+  if (!await page.$('#o-cam')) await page.click('#o-status');  // 啟動時狀態那一疊本來就開著（[app] start_view）
   // 「已武裝」只有 0.6～1.4 秒，而這麼多模糊的玻璃，截一張就要半秒以上：
   // 先截，截完再確認還是「已武裝」（中間不可能跳走又跳回來），不是的話等下一輪
   const armed = '#o-cam[data-state="armed"].has-hand';
@@ -420,6 +420,186 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   }, null, { timeout: 60000, polling: 30 });
   await shot(page, 'practice-pose.jpg');
   await page.context().close();
+  app.child.kill();
+  }
+
+  // 9) 手指組合（模擬鏡頭）：設定裡的選擇器（四根手指＋方向，分左右手綁）、小表（哪些綁了）、
+  //    練習場用同一個選擇器挑、「手勢庫看到的」顯示看到的組合（模擬鏡頭會比 V＝1100）
+  if (anyOf('settings-fingers.jpg', 'settings-fingers-matrix.jpg', 'practice-fingers.jpg')) {
+  app = await startApp(8794, ['--fake-camera']);
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.o-slot');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await page.evaluate(() => {
+    const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
+    return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
+      method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_bindings', bindings: {
+        'right.fingers.1000.swipe_right': 'next-track', 'left.fingers.1000.swipe_right': 'desktop-next',
+        'fingers.1001.swipe_up': 'play-pause', 'fingers.0001.swipe_left': 'vol-down', 'right.fingers.0110.swipe_up': 'snip' } },
+      // 比 V 要停 3 秒才算 pose.v_sign（合成的手只比 1.4 秒）：練習場那張拍得到「停好了：滑！」，不會被觸發的大字蓋住
+      { op: 'set_gesture_params', gesture: 'pose.v_sign', values: { hold: 3 } }] }) }));
+  });
+  await page.waitForTimeout(600);
+  await page.keyboard.press(',');
+  await page.waitForSelector('.set-link');
+  await page.click('.set-link >> text=手勢');
+  await page.waitForSelector('.set-filter');
+  await page.click('.set-filter .set-seg-btn >> text=手指組合');
+  await page.waitForSelector('.fx-chips');
+  // 選「食指 → 右滑」：點小表的那一格（第 1 欄、第 3 列）
+  await page.click('.fx-panel > .fx-matrix .fx-cell[aria-label^="食指 右滑"]');
+  await page.waitForSelector('.fx-chip[data-finger="index"][aria-pressed="true"]');
+  await page.evaluate(() => { const y = document.querySelector('.fx-panel').getBoundingClientRect().top; const b = document.querySelector('#set-body'); b.scrollTo(0, b.scrollTop + y - 150); });
+  await page.waitForTimeout(500);
+  await shot(page, 'settings-fingers.jpg');
+  await page.evaluate(() => { const y = document.querySelector('.fx-panel > .fx-matrix').getBoundingClientRect().top; const b = document.querySelector('#set-body'); b.scrollTo(0, b.scrollTop + y - 420); });
+  await page.waitForTimeout(400);
+  await shot(page, 'settings-fingers-matrix.jpg');
+  await page.context().close();
+  page = await open(browser, app.url, PRACTICE);
+  await page.waitForSelector('.o-slot');
+  await page.waitForTimeout(600);
+  await post(page, '/api/actions/ui.practice');
+  await page.waitForSelector('#practice:not([hidden])');
+  await page.click('.pr-tabs .set-seg-btn >> nth=1');
+  await page.waitForSelector('.pr-free .pr-pick');
+  await page.selectOption('.pr-free .pr-pick', '__fingers');
+  await page.waitForSelector('.pr-free .fx-chips');
+  // 模擬鏡頭比 V：手勢庫看到的那一欄寫「食指＋中指（1100）停好了：滑！」
+  await page.waitForFunction(() => [...document.querySelectorAll('.pr-live-mask[data-tone="ready"]')].some((m) => /1100/.test(m.textContent)),
+    null, { timeout: 60000, polling: 20 });
+  await page.waitForTimeout(150);
+  await shot(page, 'practice-fingers.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
+
+  // 10) 滑動（模擬鏡頭）：練習場「上滑」那一步——沒滑成的原因與量表（模擬的手每一輪有一次太短的上滑）；
+  //    狀態球點開——鏡頭的整個畫面（小地圖）、兩隻手都看得到
+  if (anyOf('practice-swipe-miss.jpg', 'sidebar-coverage.jpg')) {
+  app = await startApp(8793, ['--fake-camera']);
+  if (wanted('practice-swipe-miss.jpg')) {
+    page = await open(browser, app.url, PRACTICE);
+    await page.waitForSelector('.o-slot');
+    await page.waitForTimeout(600);
+    await post(page, '/api/actions/ui.practice');
+    await page.waitForSelector('#practice:not([hidden])');
+    await page.click('.pr-step >> text=上滑');
+    await page.waitForSelector('.pr-meter');
+    await page.waitForFunction(() => {
+      const m = document.querySelector('.pr-meter');
+      const tip = document.querySelector('#pr-tip');
+      return m && m.dataset.state === 'miss' && tip && /距離不夠/.test(tip.textContent);
+    }, null, { timeout: 60000, polling: 50 });
+    await page.waitForTimeout(500);  // 提示的抖動播完
+    // 示範動畫停在「手正往上滑、圈是綠的」那一刻（一輪 2.8 秒的 44%）
+    await page.evaluate(() => document.querySelectorAll('.pr-demo *').forEach((n) => n.getAnimations().forEach((a) => {
+      a.pause(); a.currentTime = 1230;
+    })));
+    await shot(page, 'practice-swipe-miss.jpg');
+    await page.context().close();
+  }
+  if (wanted('sidebar-coverage.jpg')) {
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.waitForTimeout(800);
+    if (!await page.$('.o-cover')) await page.click('#o-status');  // 啟動時狀態那一疊本來就開著（[app] start_view）
+    await page.waitForSelector('.o-cover');
+    // 模擬的手每一輪有一段兩隻手（左手握拳、右手捏）：等兩個點都在、而且右手不是剛好在觸發
+    await page.waitForFunction(() => {
+      const c = document.querySelector('.o-cover');
+      const cam = document.querySelector('#o-cam');
+      return c && c.dataset.n === '2' && cam && cam.dataset.state !== 'fired';
+    }, null, { timeout: 60000, polling: 50 });
+    await page.waitForTimeout(150);
+    await shot(page, 'sidebar-coverage.jpg');
+    await page.context().close();
+  }
+  app.child.kill();
+  }
+
+  // 11) 用手操作工具列（捏住上下選、左右換頁）與實驗室的空中滑鼠。真的手勢要真的鏡頭：這裡把 server 會送的
+  //    nav／air_mouse 事件直接從 /api/events 送給頁面（跟 5) 一樣攔截），手是合成的 21 個點（--fake-camera 同一個產生器）
+  if (anyOf('sidebar-nav.jpg', 'settings-lab.jpg', 'settings-nav.jpg')) {
+  app = await startApp(8851, ['--camera', 'off']);
+  const pinchHand = (x, y, pose) => JSON.parse(require('child_process').execFileSync(PY, ['-c',
+    'import json, sys; from gesture_toy.gestures.synthetic import hand; '
+    + 'print(json.dumps([[round(a, 4), round(b, 4)] for a, b in hand(float(sys.argv[1]), float(sys.argv[2]), 0.16, '
+    + 'pose=sys.argv[3], handedness="right").points]))', String(x), String(y), pose], { cwd: ROOT, encoding: 'utf8' }));
+  const watching = (st, extra) => Object.assign(st, { camera: { state: 'watching', message: '' }, camera_supported: true }, extra || {});
+  const scripted = async (page, extra, events) => {
+    await page.route('**/api/state', async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: watching(await r.json(), extra) });
+    });
+    let served = false;
+    await page.route('**/api/events*', async (route) => {
+      if (served) return route.abort();  // 只送一次：不要重播
+      served = true;
+      const token = new URL(route.request().url()).searchParams.get('token');
+      const r = await route.fetch({ url: route.request().url().replace(/\/api\/events.*/, '/api/state'), headers: { 'X-GestureToy-Token': token } });
+      const evs = [{ type: 'hello', state: watching(await r.json(), extra) }, ...events];
+      await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' },
+        body: 'retry: 600000\n\n' + evs.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join('') });
+    });
+  };
+  const hands = (pts, pinch) => ({ type: 'landmarks', points: pts, aspect: 1.3333,
+    hands: [{ hand: 'right', points: pts, pointer: pts[8], pinch, open: false }] });
+
+  if (wanted('sidebar-nav.jpg')) {
+    page = await open(browser, null, SIDEBAR);
+    // 狀態那一疊開著（啟動的樣子）→ 捏住往下三格（到「工具」）→ 往左（進到它的選項）→ 再往下一格
+    await scripted(page, {}, [hands(pinchHand(0.58, 0.55, 'pinch'), true),
+      { type: 'detector', state: 'idle', hand: true, lib: { hands: [{ hand: 'right', present: true, pose: 'pose.ok' }] } },
+      { type: 'nav', op: 'start', hand: 'right', visible: true }, { type: 'nav', op: 'move', hand: 'right', delta: 1 },
+      { type: 'nav', op: 'move', hand: 'right', delta: 1 }, { type: 'nav', op: 'move', hand: 'right', delta: 1 },
+      { type: 'nav', op: 'page', hand: 'right', dir: 'in' }, { type: 'nav', op: 'move', hand: 'right', delta: 1 }]);
+    await page.goto(app.url);
+    await page.waitForSelector('#nav-hint:not([hidden])', { timeout: 10000 });
+    await page.waitForTimeout(1300);
+    await page.evaluate(() => {
+      document.querySelectorAll('.toast').forEach((t) => t.remove());  // 第一次啟動的提示
+      document.querySelectorAll('[data-conn]').forEach((e) => { e.dataset.ok = 'true'; });  // 事件只送一次：不是斷線
+    });
+    await shot(page, 'sidebar-nav.jpg');
+    await page.context().close();
+  }
+
+  if (anyOf('settings-lab.jpg', 'settings-nav.jpg')) {
+    page = await open(browser, app.url, SIDEBAR);  // 先打開實驗室（跟設定畫面同一條路寫設定檔）
+    await page.waitForSelector('.o-slot');
+    await page.evaluate(() => {
+      const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
+      return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
+        method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_section', section: 'air_mouse',
+          values: { enabled: true, margin_x: 0.18 } }] }) }));
+    });
+    await page.context().close();
+    page = await open(browser, null, SIDEBAR);
+    await scripted(page, { air_mouse: { active: true, enabled: true, hotkey: 'ctrl + alt + m', dry_run: false } },
+      [hands(pinchHand(0.62, 0.42, 'open'), false)]);
+    await page.goto(app.url);
+    await page.waitForSelector('.o-slot');
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await page.keyboard.press(',');
+    await page.waitForSelector('.set-link');
+    await page.click('.set-link >> text=實驗室');
+    await page.waitForSelector('#lab-preview');
+    await page.waitForTimeout(900);
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await shot(page, 'settings-lab.jpg');
+    if (wanted('settings-nav.jpg')) {
+      await page.click('#set-back');
+      await page.waitForTimeout(300);
+      await page.click('.set-link >> text=用手操作工具列');
+      await page.waitForSelector('.lab-map');
+      await page.waitForTimeout(700);
+      await page.evaluate(() => { document.body.classList.remove('is-airmouse'); document.querySelector('#air-banner').hidden = true; });
+      await shot(page, 'settings-nav.jpg');
+    }
+    await page.context().close();
+  }
   app.child.kill();
   }
 

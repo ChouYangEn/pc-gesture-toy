@@ -12,6 +12,7 @@ doctor 檢查的是**這台電腦**（Python、.venv、pip、port）；selftest 
 - 一行一個結果，格式跟 doctor 一樣（``[OK]``／``[!!]``／``[XX]``／``[--]``）。給了 REPORT 就也寫進那個檔
   （UTF-8）：exe 是視窗程式，沒有主控台可以印。
 - 一項檢查出例外不會拖垮其他項：每一項各自 try，例外本身就是那一項的 ``[XX]``。
+- 「請結束」訊號（安裝程式的 ``--stop`` 靠它）：用一個只給這次自我檢查的名字，建、發、收一次。
 """
 
 from __future__ import annotations
@@ -382,6 +383,32 @@ def check_webview_runtime(r: Report, webview) -> None:
     r.add(OK, "pywebview's Windows runtime: WebView2 assemblies present, pythonnet loads")
 
 
+def check_stop_signal(r: Report) -> None:
+    """安裝程式升級、解除安裝前會跑 ``GestureToy.exe --stop``（gesture_toy/instance.py）：它靠的訊號在這台電腦上建得起來、
+    發得出去、收得到。名字只給這次自我檢查用，不會碰到真的在跑的那一份。"""
+    from . import instance
+    from .platform import get_platform
+
+    platform = get_platform(dry_run=os.name != "nt")
+    name = f"{instance.signal_name()}-selftest-{os.getpid()}"
+    got = threading.Event()
+    close = platform.listen_for_stop(name, got.set)
+    if close is None:
+        r.add(FAIL, "The stop signal for --stop cannot be created on this computer.",
+              "The installer could not ask a running GestureToy to quit before an upgrade or uninstall.")
+        return
+    try:
+        sent = platform.request_stop(name)
+        heard = got.wait(5.0)
+    finally:
+        close()
+    gone = not platform.is_listening(name)
+    if not (sent and heard and gone):
+        r.add(FAIL, f"The stop signal for --stop does not work (sent {sent}, heard {heard}, released {gone}).")
+        return
+    r.add(OK, f"Stop signal for --stop works ({platform.name})")
+
+
 # ---------------------------------------------------------------- 全部
 
 CHECKS: tuple[tuple[str, Callable], ...] = (
@@ -389,6 +416,7 @@ CHECKS: tuple[tuple[str, Callable], ...] = (
     ("imports", check_imports),
     ("web", check_web),
     ("gestures", check_gestures),
+    ("stop", check_stop_signal),
 )
 
 

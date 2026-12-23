@@ -9,14 +9,14 @@
     python packaging/ci_report.py text reports/selftest.txt --title selftest   # [XX]→::error、[!!]→::warning
     python packaging/ci_report.py tail reports/pyinstaller.txt --title PyInstaller   # 最後幾行 → 一個 ::error
     python packaging/ci_report.py grep reports/pyinstaller.txt --title PyInstaller --pattern WARNING
-    python packaging/ci_report.py bundle dist/GestureToy dist/GestureToy-windows-x64.zip   # 壓 zip、量大小
+    python packaging/ci_report.py installer dist/GestureToy dist/GestureToy-Setup-0.3.0.exe --pruned build/pruned.txt
+                                                                 # 程式資料夾與安裝檔的大小、最大的幾樣、瘦身拿掉了什麼
     python packaging/ci_report.py files dist/GestureToy reports/dist-files.txt   # 記下 exe 資料夾裡有哪些檔
     python packaging/ci_report.py newfiles dist/GestureToy reports/dist-files.txt --title selftest  # 多了檔＝寫在 exe 旁邊
-    python packaging/ci_report.py userdata <資料夾>…  --title "user data"   # 列出 exe 寫到哪裡去了 → ::notice
     python packaging/ci_report.py verdict                        # 讀 OUTCOME_*／SUMMARY_* 環境變數，有失敗就 exit 1
     python packaging/ci_report.py version                        # pyproject.toml 的版本（跟 gesture_toy.__version__ 不一樣就 exit 1）
-    python packaging/ci_report.py notes packaging/release-notes.md dist/GestureToy-windows-x64.zip reports/release-notes.md \
-        --version 0.2.0                                          # Release 的說明：範本＋zip 的 SHA-256＋來源
+    python packaging/ci_report.py notes packaging/release-notes.md dist/GestureToy-Setup-0.3.0.exe reports/release-notes.md \
+        --version 0.3.0                                          # Release 的說明：範本＋安裝檔的 SHA-256＋來源
 
 GitHub 一個 step 最多 10 個 error（與 10 個 warning）annotation、一個 job 最多 50 個：每一步都有上限，
 超過的只寫一行「還有 N 個」，完整清單在 summary；最後的 verdict 一定排得進去。
@@ -29,7 +29,6 @@ import hashlib
 import os
 import platform
 import re
-import shutil
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
@@ -229,34 +228,41 @@ def _mb(n: int) -> str:
     return f"{n / 1_000_000:.0f} MB"
 
 
-def bundle(folder: Path, zip_path: Path) -> int:
-    exe = next(iter(sorted(folder.glob("GestureToy*"))), None) if folder.is_dir() else None
-    if exe is None:
-        annotate("error", f"{folder} has no GestureToy executable", title="bundle")
-        output(summary="no bundle")
+def installer(folder: Path, setup: Path, pruned: Path | None = None) -> int:
+    """程式資料夾（PyInstaller 建的）與安裝檔（Inno Setup 包的）：大小、檔數、最大的幾樣、瘦身拿掉了什麼。"""
+    exe = folder / "GestureToy.exe"
+    if not exe.is_file() and not any(folder.glob("GestureToy*")):
+        annotate("error", f"{folder} has no GestureToy executable", title="installer")
+        output(summary="no app folder")
         return 1
     files = len(_files(folder))
     size = _size(folder)
-    zip_path.parent.mkdir(parents=True, exist_ok=True)
-    made = Path(shutil.make_archive(str(zip_path.with_suffix("")), "zip",
-                                    root_dir=str(folder.parent), base_dir=folder.name))
-    if made.resolve() != zip_path.resolve():
-        made.replace(zip_path)
-    zsize = zip_path.stat().st_size
     internal = folder / "_internal"
     biggest = []
     if internal.is_dir():
         parts = [(p.name, _size(p) if p.is_dir() else p.lstat().st_size) for p in internal.iterdir()]
         biggest = sorted(parts, key=lambda x: -x[1])[:8]
-    line = f"{_mb(size)} in {files} files, zip {_mb(zsize)}"
-    print(f"bundle: {line}")
-    md = [f"### GestureToy.exe bundle\n\n`{folder.name}/`: {line}"]
+    line = f"app {_mb(size)} in {files} files"
+    md = [f"### Installer\n\n`{folder.name}/`: {_mb(size)} in {files} files"]
+    if pruned is not None and pruned.is_file():
+        first = _read(pruned).splitlines()[0] if _read(pruned).strip() else ""
+        md.append(f"Left out by `packaging/prune.py`: {first}\n\n{_code_block(_read(pruned))}")
+    if setup.is_file():
+        ssize = setup.stat().st_size
+        digest = sha256_file(setup)
+        line += f", {setup.name} {_mb(ssize)}"
+        md.append(f"`{setup.name}`: {_mb(ssize)}, SHA-256 `{digest}`")
+        output(setup_mb=f"{ssize / 1_000_000:.0f}", sha256=digest)
+    else:
+        line += ", no installer"
+        annotate("error", f"{setup} was not built", title="installer")
     if biggest:
         md.append("| biggest in `_internal` | size |\n|---|---|")
         md += [f"| `{n}` | {_mb(s)} |" for n, s in biggest]
+    annotate("notice" if setup.is_file() else "error", line, title="installer")
     summary("\n\n".join(md))
-    output(summary=line, size_mb=f"{size / 1_000_000:.0f}", zip_mb=f"{zsize / 1_000_000:.0f}")
-    return 0
+    output(summary=line, size_mb=f"{size / 1_000_000:.0f}", files=str(files))
+    return 0 if setup.is_file() else 1
 
 
 # ---------------------------------------------------------------- exe 不准把使用者資料寫在自己旁邊
@@ -285,17 +291,6 @@ def newfiles(folder: Path, listing: Path, title: str, limit: int = 5) -> int:
     return 1 if added else 0
 
 
-def userdata(folders: list[Path], title: str) -> int:
-    found = []
-    for folder in folders:
-        found += [f"{folder.parent.name}/{folder.name}/{n}" for n in _listing(folder)]
-    msg = ", ".join(found[:30]) + (f" ... (+{len(found) - 30})" if len(found) > 30 else "") if found else "nothing"
-    annotate("notice", f"files the exe wrote outside its folder: {msg}", title=title)
-    summary(f"### {title}\n\n" + ("\n".join(f"- `{x}`" for x in found) or "nothing"))
-    output(summary=f"{len(found)} files")
-    return 0
-
-
 # ---------------------------------------------------------------- 最後一步：一行看完全部
 
 AREAS = (
@@ -304,8 +299,8 @@ AREAS = (
     ("STARTBAT", "start.bat check"),
     ("BUILD", "PyInstaller build"),
     ("SELFTEST", "GestureToy.exe --selftest"),
-    ("LIVE", "GestureToy.exe live start"),
-    ("BUNDLE", "zip"),
+    ("INSTALLER", "Inno Setup installer"),
+    ("SMOKE", "install, run, upgrade, uninstall"),
 )
 
 
@@ -326,7 +321,8 @@ def verdict(env=os.environ) -> int:
     if failed:
         annotate("error", "Not green: " + ", ".join(failed), title="verdict")
         return 1
-    annotate("notice", "All green: tests, start.bat check, exe build, selftest, live start, zip", title="verdict")
+    annotate("notice", "All green: tests, start.bat check, exe build, selftest, installer, install/upgrade/uninstall",
+             title="verdict")
     return 0
 
 
@@ -359,11 +355,12 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def notes(template: Path, zip_path: Path, out: Path, ver: str, env=os.environ) -> int:
-    """Release 的說明＝checked-in 的範本（{version} 換掉）＋這一次建出來的 zip 的 SHA-256 與來源。"""
-    digest = sha256_file(zip_path)
+def notes(template: Path, setup: Path, out: Path, ver: str, env=os.environ) -> int:
+    """Release 的說明＝checked-in 的範本（{version} 換掉）＋這一次建出來的安裝檔的 SHA-256 與來源。"""
+    digest = sha256_file(setup)
     body = _read(template).replace("{version}", ver).rstrip()
-    rows = [f"| 檔案 | `{zip_path.name}`（{_mb(zip_path.stat().st_size)}） |", f"| SHA-256 | `{digest}` |"]
+    rows = [f"| 檔案 | `{setup.name}`（{_mb(setup.stat().st_size)}） |", f"| SHA-256 | `{digest}` |",
+            f"| 核對檔 | `{setup.name}.sha256`（內容：`<SHA-256> *{setup.name}`） |"]
     sha = env.get("GITHUB_SHA", "")
     if sha:
         rows.append(f"| 原始碼 | commit `{sha[:12]}` |")
@@ -377,14 +374,15 @@ def notes(template: Path, zip_path: Path, out: Path, ver: str, env=os.environ) -
             built.append(f"{name} {metadata.version(name)}")
         except metadata.PackageNotFoundError:
             pass
-    rows.append(f"| 建置環境 | Python {platform.python_version()}" + (f"、{'、'.join(built)}" if built else "") + " |")
+    rows.append(f"| 建置環境 | Python {platform.python_version()}" + (f"、{'、'.join(built)}" if built else "")
+                + "、Inno Setup 6.7.4 |")
     table = "\n".join(rows)
     body += (f"\n\n## 檔案核對\n\n| | |\n|---|---|\n{table}\n\n"
-             f"核對（PowerShell）：`Get-FileHash .\\{zip_path.name} -Algorithm SHA256`，"
+             f"核對（PowerShell）：`Get-FileHash .\\{setup.name} -Algorithm SHA256`，"
              "結果要跟上面的 SHA-256 一樣（大小寫不拘）。\n")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(body, encoding="utf-8")
-    annotate("notice", f"{zip_path.name} SHA-256 {digest}", title="release")
+    annotate("notice", f"{setup.name} SHA-256 {digest}", title="release")
     output(sha256=digest)
     return 0
 
@@ -407,9 +405,10 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--title", required=True)
     g.add_argument("--pattern", required=True)
     g.add_argument("--max", type=int, default=3)
-    b = sub.add_parser("bundle")
+    b = sub.add_parser("installer")
     b.add_argument("folder", type=Path)
-    b.add_argument("zip", type=Path)
+    b.add_argument("setup", type=Path)
+    b.add_argument("--pruned", type=Path)
     fl = sub.add_parser("files")
     fl.add_argument("folder", type=Path)
     fl.add_argument("out", type=Path)
@@ -417,14 +416,11 @@ def main(argv: list[str] | None = None) -> int:
     nf.add_argument("folder", type=Path)
     nf.add_argument("listing", type=Path)
     nf.add_argument("--title", required=True)
-    ud = sub.add_parser("userdata")
-    ud.add_argument("folders", type=Path, nargs="+")
-    ud.add_argument("--title", required=True)
     sub.add_parser("verdict")
     sub.add_parser("version")
     nt = sub.add_parser("notes")
     nt.add_argument("template", type=Path)
-    nt.add_argument("zip", type=Path)
+    nt.add_argument("setup", type=Path)
     nt.add_argument("out", type=Path)
     nt.add_argument("--version", required=True)
     args = ap.parse_args(argv)
@@ -441,18 +437,16 @@ def main(argv: list[str] | None = None) -> int:
         return tail(args.file, args.title, args.lines)
     if args.cmd == "grep":
         return grep(args.file, args.title, args.pattern, args.max)
-    if args.cmd == "bundle":
-        return bundle(args.folder, args.zip)
+    if args.cmd == "installer":
+        return installer(args.folder, args.setup, args.pruned)
     if args.cmd == "files":
         return files(args.folder, args.out)
     if args.cmd == "newfiles":
         return newfiles(args.folder, args.listing, args.title)
-    if args.cmd == "userdata":
-        return userdata(args.folders, args.title)
     if args.cmd == "version":
         return version()
     if args.cmd == "notes":
-        return notes(args.template, args.zip, args.out, args.version)
+        return notes(args.template, args.setup, args.out, args.version)
     return verdict()
 
 

@@ -1,0 +1,138 @@
+/* 用手操作工具列（nav.js）與實驗室（lab.js、空中滑鼠的橫幅）。只有原生 CSS；prefers-reduced-motion 時不播動畫。 */
+
+/* ---------------------------------------------------------------- 焦點圈：用手在選的時候更亮、會呼吸 */
+
+body.is-nav .orbs-root .o-slot.is-focus .o-orb {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--c) 60%, rgba(255, 255, 255, .25)),
+    inset 0 -10px 16px -8px color-mix(in srgb, var(--c) 80%, transparent),
+    0 0 0 3px rgba(7, 8, 18, .85), 0 0 0 5px color-mix(in srgb, var(--c) 70%, white 30%),
+    0 0 26px 6px color-mix(in srgb, var(--c) 55%, transparent);
+  animation: nav-glow 1.6s ease-in-out infinite;
+}
+body.is-nav .orbs-root .o-status.is-focus .o-status-orb {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25), 0 0 0 3px rgba(7, 8, 18, .85), 0 0 0 5px rgba(255, 255, 255, .8),
+    0 0 26px 4px color-mix(in srgb, var(--state) 60%, transparent);
+}
+body.is-nav .o-row.is-sel {
+  border-color: color-mix(in srgb, var(--c) 85%, white 15%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 70%, white 20%),
+    0 0 28px -4px color-mix(in srgb, var(--c) 80%, transparent), inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+@keyframes nav-glow { 50% { filter: brightness(1.18); } }
+
+/* 每走一格「喀」一下：往移動的方向輕輕一推（像滾輪的段落） */
+.nav-tick { animation: nav-tick .26s cubic-bezier(.2, 1.4, .4, 1); }
+.nav-tick-up { --nav-dy: -5px; }
+.nav-tick-down { --nav-dy: 5px; }
+@keyframes nav-tick { 35% { translate: 0 var(--nav-dy, 0); scale: 1.06; } }
+.nav-press { animation: nav-press .42s ease-out; }
+@keyframes nav-press { 30% { scale: .92; filter: brightness(1.5); } }
+
+/* ---------------------------------------------------------------- 捏的指示：焦點那一格的左邊，捏住時收緊 */
+
+.nav-pinch {
+  position: fixed; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; z-index: 22; pointer-events: none;
+  transform: translate(var(--x, -99px), var(--y, -99px)); opacity: 0; transition: opacity .2s, transform .18s var(--ease-out);
+}
+.nav-pinch.is-on { opacity: 1; }
+.nav-pinch-ring {
+  position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .85);
+  box-shadow: 0 0 12px rgba(34, 211, 238, .8); transition: transform .18s var(--ease-spring);
+}
+.nav-pinch-dot {
+  position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%;
+  background: var(--cyan); box-shadow: 0 0 10px var(--cyan); transition: transform .18s var(--ease-spring);
+}
+.nav-pinch.is-pinched .nav-pinch-ring { transform: scale(.62); border-color: var(--cyan); }
+.nav-pinch.is-pinched .nav-pinch-dot { transform: scale(1.25); background: #fff; }
+
+/* ---------------------------------------------------------------- 提示：左上角那一列（選項那一疊從它下面開始，不會被蓋到） */
+
+.nav-hint {
+  position: fixed; left: 8px; right: calc(var(--rail-w, 0px) + 8px); top: 4px; z-index: 22; pointer-events: none;
+  padding: 4px 11px 5px; border-radius: 14px;
+  background: rgba(12, 14, 30, .86); border: 1px solid rgba(34, 211, 238, .35);
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, .8), 0 0 24px -10px rgba(34, 211, 238, .7);
+  backdrop-filter: blur(10px);
+  animation: nav-hint-in .32s var(--ease-out);
+}
+.nav-hint-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.nav-hint-where { flex: none; font: 650 10.5px/1.4 var(--mono); color: var(--cyan); letter-spacing: .04em; }
+.nav-hint-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.nav-hint-how { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 1px; font-size: 11px; color: var(--muted); }
+.nav-hint-step { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.nav-hint-step .ico { width: 13px; height: 13px; color: var(--cyan); }
+.nav-hint-dot { color: var(--faint); }
+.nav-hint.is-tick .nav-hint-label { animation: nav-label .24s var(--ease-out); }
+.nav-hint.is-point { border-color: rgba(163, 230, 53, .45); }
+.nav-hint.is-point .nav-hint-where, .nav-hint.is-point .nav-hint-step .ico { color: var(--lime); }
+@keyframes nav-hint-in { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes nav-label { from { opacity: .3; transform: translateY(4px); } }
+body.has-settings .nav-hint, body.has-settings .nav-pinch, body.is-hidden .nav-hint, body.is-hidden .nav-pinch { display: none; }
+body.is-nav .orbs-root .o-top { visibility: hidden; } /* 提示蓋在最上面那一列 */
+
+/* ---------------------------------------------------------------- 實驗室：空中滑鼠開著的時候（一定看得到） */
+
+/* 平常：左上角那一列（右邊那一排球、狀態球照樣看得到）；開著設定、練習場：放到最下面，那一片往上讓出位置 */
+.air-banner {
+  position: fixed; left: 8px; right: calc(var(--rail-w, 0px) + 6px); top: 6px; z-index: 45;
+  display: flex; align-items: center; gap: 9px; padding: 6px 6px 6px 8px; border-radius: 16px;
+  background: linear-gradient(100deg, rgba(251, 113, 133, .28), rgba(251, 191, 36, .22)), rgba(16, 10, 18, .92);
+  border: 2px solid rgba(251, 191, 36, .85);
+  box-shadow: 0 0 0 4px rgba(251, 113, 133, .18), 0 12px 32px -10px rgba(251, 113, 133, .7);
+  animation: air-pulse 1.8s ease-in-out infinite;
+}
+.air-banner-icon { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: rgba(251, 191, 36, .2); color: var(--amber); }
+.air-banner-icon .ico { width: 18px; height: 18px; }
+.air-banner-words { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.air-banner-words b { font-size: 14px; letter-spacing: .02em; }
+.air-banner-how { font-size: 11px; color: #fde6a8; overflow-wrap: anywhere; }
+.air-banner-tag { flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: #1a1205; background: var(--amber); white-space: nowrap; }
+.air-banner-stop {
+  flex: none; padding: 6px 11px; border-radius: 11px; cursor: pointer; font-weight: 700;
+  color: #fff; background: rgba(251, 113, 133, .35); border: 1px solid rgba(251, 113, 133, .8);
+}
+.air-banner-stop:hover, .air-banner-stop:focus-visible { background: rgba(251, 113, 133, .6); outline: none; }
+.air-banner.is-click { animation: air-click .3s ease-out, air-pulse 1.8s ease-in-out infinite .3s; }
+@keyframes air-pulse { 50% { border-color: rgba(251, 113, 133, .95); box-shadow: 0 0 0 7px rgba(251, 113, 133, .12), 0 12px 32px -10px rgba(251, 191, 36, .7); } }
+@keyframes air-click { 40% { transform: scale(.985); filter: brightness(1.4); } }
+body.is-airmouse .orbs-root .o-top { visibility: hidden; } /* 橫幅蓋在最上面那一列 */
+body.has-settings .air-banner, body.has-practice .air-banner { top: auto; bottom: 8px; right: 8px; }
+body.is-airmouse .set, body.is-airmouse .pr { bottom: 64px; }
+@media (max-width: 480px) { .air-banner-tag { display: none; } }
+
+/* 收成右邊一條時：那一條變成紅黃色、快一點的呼吸 */
+body.is-airmouse .edge-strip span {
+  background: linear-gradient(180deg, var(--amber), var(--red));
+  box-shadow: 0 0 10px var(--red), 0 0 22px var(--amber);
+  animation-duration: 1s;
+}
+
+/* ---------------------------------------------------------------- 設定：用手操作工具列、實驗室 */
+
+.lab-map { display: grid; gap: 6px; margin: 10px 0 4px; }
+.lab-map-row {
+  display: grid; grid-template-columns: minmax(0, 9.5em) auto minmax(0, 1fr); align-items: center; gap: 8px;
+  padding: 7px 10px; border-radius: 12px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line);
+}
+.lab-map-gesture { font-weight: 650; font-size: 13px; }
+.lab-map-what { font-size: 12px; color: var(--muted); }
+.lab-map-row kbd { justify-self: start; }
+.lab-warn { margin-bottom: 4px; }
+.lab-save { margin-top: 8px; }
+.lab-live { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.lab-state { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lab-state b { font-size: 14px; }
+.lab-state small { font-size: 11.5px; color: var(--muted); }
+.lab-state.is-on b { color: var(--amber); }
+.lab-preview {
+  display: block; width: 100%; height: 170px; margin-top: 8px; border-radius: 14px;
+  background: radial-gradient(120% 120% at 20% 20%, rgba(52, 211, 153, .06), rgba(8, 9, 20, .6));
+  border: 1px solid var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.is-nav .orbs-root .o-slot.is-focus .o-orb, .air-banner { animation: none; }
+  .nav-tick, .nav-press, .nav-hint { animation: none; }
+}

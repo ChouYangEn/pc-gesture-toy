@@ -12,8 +12,8 @@
 | 5 | 設定：裝好之後一切都是我的資料；開 CLI、網址、檔案，預設或自訂圖示，不同帳號、有痕無痕，隨時改網址 | **做了**：設定檔在 `%APPDATA%\GestureToy`（第一次從範例複製、搬舊的）；設定畫面可以管球與項目（新增、改、刪、排序、搬、子選單），各類型都有表單；圖示庫、emoji、上傳圖片；匯入匯出（先看差異）、自動備份與還原；選單裡的筆／右鍵直接改 | `settings.py`、`icons.py`、`web/settings.js` |
 | 6 | 音樂：基本控制以外可以移除，也可以放自己的音樂或連結 | **做了**：「媒體」類型＝媒體鍵（可以刪）＋我的音樂（網址：瀏覽器、帳號、無痕都能選；檔案或播放清單） | `web/settings.js` |
 | 7 | 手勢盒：項目照手部動作反應 | **做了，沒用真鏡頭驗證**：食指尖是指標（平滑、捏的時候定住），停在哪格亮哪格，捏一下執行；放哪一顆球可以選 | `gestures/hands.py`、`web/practice.js` |
-| 8 | 練習區：顯示偵測到的手勢；雙手模式 | **做了，沒用真鏡頭驗證**：練習場畫兩隻手、每隻手的狀態、一步一步練（每個 3 次）、沒滑成的原因；兩隻手各自偵測、綁定分左右手、雙手張開停住＝手勢鎖；「任選一個手勢」練 30 個內建＋自己錄的，「手勢庫看到的」顯示姿勢、五根手指、停住的進度 | `gestures/hands.py`、`web/practice.js` |
-| 9 | 很多預設手勢可以綁，也可以自己做一個 | **做了，沒用真鏡頭驗證**：手勢庫（30 個內建：靜態 13、動態 12、雙手 5）接上鏡頭（兩隻手、3D 點），**只有它會觸發**（一個動作不會觸發兩次）；正式名稱＝目錄的 id，舊名字 `swipe_up`、`both_palms` 照樣能用；只偵測有綁的；設定畫面「手勢」綁任何一個（分左右手、誤觸風險、門檻 `[gestures.params]`）；一步一步錄自己的手勢（姿勢或動作、5 次、太像內建的會說跟誰像），存在 `%APPDATA%\GestureToy\gestures\`（只有數字）；`--selftest` 用合成的手跑一次 | `gestures/library/`、`gestures/link.py`、`gestures/registry.py`、`web/settings.js`、docs/gestures.md |
+| 8 | 練習區：顯示偵測到的手勢；雙手模式 | **做了，沒用真鏡頭驗證**：練習場畫兩隻手、每隻手的狀態、一步一步練（每個 3 次）、沒滑成的原因；兩隻手各自偵測、綁定分左右手、雙手張開停住＝手勢鎖；「任選一個手勢」練內建的（手指組合用選擇器挑）＋自己錄的，「手勢庫看到的」顯示姿勢、看到的手指組合、五根手指、停住的進度 | `gestures/hands.py`、`web/practice.js` |
+| 9 | 很多預設手勢可以綁，也可以自己做一個 | **做了，沒用真鏡頭驗證**：手勢庫（70 個內建：靜態 13、動態 12、雙手 5、手指組合滑動 40）接上鏡頭（兩隻手、3D 點），**只有它會觸發**（一個動作不會觸發兩次）；正式名稱＝目錄的 id，舊名字 `swipe_up`、`both_palms` 照樣能用；只偵測有綁的；設定畫面「手勢」綁任何一個（分左右手、誤觸風險、門檻 `[gestures.params]`）；一步一步錄自己的手勢（姿勢或動作、5 次、太像內建的會說跟誰像），存在 `%APPDATA%\GestureToy\gestures\`（只有數字）；`--selftest` 用合成的手跑一次 | `gestures/library/`、`gestures/link.py`、`gestures/registry.py`、`web/settings.js`、docs/gestures.md |
 
 ## 沒做的、之後可以做的
 
@@ -25,10 +25,15 @@
 - 手勢盒的指標可以改用手勢庫的 `motion.pinch_drag`（1€ 濾波過的位置、捏住拖曳）；現在還是舊的指標＋捏（`hands.py`），能用就先不動。
 - 練習場「沒滑成的原因」還是照 `[gestures]` 的數字算；用 `[gestures.params]` 逐個調了滑動門檻時，提示可能跟真的門檻差一點。
 - 自訂手勢的匯出／匯入（現在跟著 `%APPDATA%\GestureToy\gestures\` 資料夾走；設定的匯出不含它們）。
+- **macOS 的空中滑鼠**：`platform/mouse.py` 的 `MacMouse` 還是 stub（TODO：Quartz `CGEventPost`，要「輔助使用」權限）；
+  用手操作工具列是網頁的事，平台無關。
+- 空中滑鼠只用主螢幕；之後可以讓它跨多螢幕（虛擬桌面的換算已經在 `mouse.absolute`）。
 
 ## 交給別的工作同時做的
 
 - **exe 與 GitHub Actions**（第 3 項）：PyInstaller one-folder、Windows 上跑測試與 `start.bat check`（用 `GESTURE_TOY_NONINTERACTIVE=1`）、
-  打包、冒煙測試、上傳 artifact。
+  打包、冒煙測試、上傳 artifact。v0.3.0 起改成 KaraStrum／MuSheefacT 那樣的 Inno Setup 安裝程式（`GestureToy-Setup-<版本>.exe`，
+  per-user、開始功能表、解除安裝、升級前 `--stop`），CI 真的裝／升級／解除安裝一輪才發 Release（docs/build.md）。
+  repo 公開之後：CI 在 push 到 `main`、每一個 PR、手動按時跑整套；**只有 push 到 `main` 會發 prerelease**。
 - **手勢庫**（做完、接上了，見第 9 項）：更多靜態手勢（握拳、比讚、V…）、動態手勢（畫圈、推拉…）、自己錄的手勢。
   名字由 `gestures/registry.py` 從目錄登記（`pose.*`、`motion.*`、`two.*`、`custom.*`），綁定走同一個 `Config.resolve_binding`。

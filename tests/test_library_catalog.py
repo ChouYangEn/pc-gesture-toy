@@ -12,9 +12,10 @@ import pytest
 from gesture_toy.gestures.library import (BUILTIN_IDS, BY_ID, CATEGORIES, DROPPED, Frame, GestureEngine,
                                           catalog, validate_overrides)
 from gesture_toy.gestures.library.__main__ import bench, demo_frames, main, run_demo
+from gesture_toy.gestures.library import finger_swipes
 from gesture_toy.gestures.library.catalog import RISKS
-from gesture_toy.gestures.library.synth import (ASPECT, Script, circle, fired, morph, move, play, still, wave,
-                                                zoom)
+from gesture_toy.gestures.library.synth import (ASPECT, Script, circle, finger_pose, fired, morph, move, play, still,
+                                                wave, zoom)
 
 ROOT = Path(__file__).resolve().parent.parent
 LIB = ROOT / "gesture_toy" / "gestures" / "library"
@@ -31,7 +32,7 @@ def test_catalog_is_json_and_well_formed():
     ids = [r["id"] for r in rows]
     assert len(ids) == len(set(ids)) == len(BUILTIN_IDS)
     for r in rows:
-        assert re.fullmatch(r"(pose|motion|two)\.[a-z_]+", r["id"]), r["id"]
+        assert re.fullmatch(r"(pose|motion|two)\.[a-z_]+|fingers\.[01]{4}\.swipe_(up|left|right)", r["id"]), r["id"]
         assert r["category"] in CATEGORIES and r["category_label"] == CATEGORIES[r["category"]]
         assert CJK.search(r["name"]) or r["id"] in ("pose.ok",), r["id"]
         assert CJK.search(r["how"]) and r["uses"], r["id"]
@@ -44,8 +45,10 @@ def test_catalog_is_json_and_well_formed():
 
 
 def test_catalog_has_the_promised_gestures():
-    cats = {c: [r["id"] for r in catalog() if r["category"] == c] for c in ("static", "motion", "two")}
+    cats = {c: [r["id"] for r in catalog() if r["category"] == c] for c in ("static", "motion", "fingers", "two")}
     assert len(cats["static"]) == 13 and len(cats["motion"]) == 12 and len(cats["two"]) == 5
+    # 手指組合：15 種組合 × 上／左／右＝45，扣掉跟武裝滑動（1111）、V 手勢左右滑（1100）是同一下的 5 個
+    assert cats["fingers"] == list(finger_swipes.IDS) and len(cats["fingers"]) == 15 * 3 - 5
     assert "two.clap" in DROPPED and "two.clap" not in BY_ID
 
 
@@ -121,6 +124,16 @@ SCENARIOS = {
     "two.both_open": lambda: Script(seed=1).add(1.5, still("open_palm", (0.3, 0.5), **L), still("open_palm", (0.7, 0.5), **R)).build(),
     "two.both_fists": lambda: Script(seed=1).add(1.5, still("fist", (0.3, 0.5), **L), still("fist", (0.7, 0.5), **R)).build(),
 }
+
+
+def _finger_swipe(mask, direction):
+    p = finger_pose(mask)
+    b = {"up": (0.5, 0.5 - 2.4 * 0.15), "left": (0.5 - 2.4 * SC, 0.5), "right": (0.5 + 2.4 * SC, 0.5)}[direction]
+    return Script(seed=1).add(0.35, still(p)).add(0.22, move(p, (0.5, 0.5), b)).add(0.3, still(p, b)).build()
+
+
+SCENARIOS.update({gid: (lambda m=m, d=d: _finger_swipe(m, d))
+                  for gid in finger_swipes.IDS for m, d in [finger_swipes.parse(gid)]})
 
 
 def test_every_catalog_entry_has_a_scenario():

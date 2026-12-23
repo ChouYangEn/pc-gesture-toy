@@ -20,7 +20,9 @@ from typing import Any
 
 from . import paths
 from .gestures import registry
-from .gestures.detector import DetectorConfig
+from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
+from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
+from .lab.air_mouse import AirMouseConfig
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
@@ -46,6 +48,8 @@ WINDOW_MODES = ("sidebar", "app", "fullscreen")  # sidebar＝貼在主螢幕右�
 LAYOUTS = ("orbs", "grid")                       # orbs＝右邊一排球；grid＝舊的方塊格
 SHELLS = ("auto", "webview", "browser")          # 畫面住在哪種視窗（→ gesture_toy/shell）
 DOCKS = ("edge", "tray", "minimize")             # 收起時：縮成右邊一條｜藏到系統匣｜縮到工作列
+START_VIEWS = ("status", "rail")                 # 啟動時：狀態那一疊打開（鏡頭狀態、手勢）｜只有一排球
+TOP_LEVEL = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse", "launcher", "actions")
 
 COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
 TYPE_FIELDS = {
@@ -158,11 +162,12 @@ class AppSettings:
     edge_dwell: float = 0.25
     collapse_delay: float = 0.8
     tray: bool = True
+    start_view: str = "status"  # 啟動時打開狀態那一疊（鏡頭狀態、手勢清單）；rail＝只有一排球
 
 
 @dataclass(frozen=True)
 class CameraSettings:
-    enabled: bool = False
+    enabled: bool = True  # 啟動時開鏡頭——只在鏡頭套件與手部模型都已經在的時候（runtime.start）；寫 false 就不開
     device: int = 0
     mirror: bool = True
     width: int = 640
@@ -189,6 +194,8 @@ class Config:
     source: Path | None = None
     gesture_box: GestureBoxSettings = GestureBoxSettings()
     gesture_params: dict[str, dict[str, float]] = field(default_factory=dict)  # [gestures.params]：逐個手勢的參數
+    navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、放開進入（gestures/navigator.py）
+    air_mouse: AirMouseConfig = AirMouseConfig()     # [air_mouse]：實驗室的空中滑鼠（lab/air_mouse.py），預設關
 
     def bound_gestures(self) -> set[str]:
         """有綁動作的手勢（正式名稱、不含手）：手勢庫只評估這些。"""
@@ -237,11 +244,26 @@ class Config:
                 "arm_hold": self.detector.arm_hold,
                 "arm_window": self.detector.arm_window,
                 "both_hold": self.detector.both_hold,
+                "sensitivity": self.detector.sensitivity,
+                # 這一組靈敏度的數字（練習場、設定畫面說明用）；跟預設不一樣的是設定檔裡逐個寫的
+                "swipe": {d: {"stroke_distance": round(sp.stroke_distance, 2), "stroke_time": sp.stroke_time,
+                              "distance": round(sp.distance, 2), "time": sp.time}
+                          for d, sp in ((d, self.detector.swipe_params(d)) for d in ("up", "down", "left", "right"))},
+                "custom": sorted(k for k, v in PRESETS[self.detector.sensitivity].items()
+                                 if getattr(self.detector, k) != v),
+                "presets": {k: dict(v) for k, v in PRESETS.items()},
             },
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
             "gesture_box": {"menu": self.box_menu()},
             "layout": self.app.layout,
             "window": self.app.window,
+            "start_view": self.app.start_view,
+            "navigation": {"enabled": self.navigation.enabled, "hand": self.navigation.hand,
+                           "pointer": self.navigation.pointer, "acceleration": self.navigation.acceleration},
+            "air_mouse": {"enabled": self.air_mouse.enabled, "hand": self.air_mouse.hand,
+                          "margin_x": self.air_mouse.margin_x, "margin_y": self.air_mouse.margin_y,
+                          "right_click": self.air_mouse.right_click, "scroll": self.air_mouse.scroll,
+                          "hotkey": [keymod.display(k) for k in self.air_mouse.hotkey]},
             "source": self.source.name if self.source else "",
         }
 
@@ -374,6 +396,7 @@ def _app(tbl: dict, p: _P) -> AppSettings:
         edge_dwell=_get(tbl, "edge_dwell", float, 0.25, "[app]", p, lo=0.0, hi=3.0),
         collapse_delay=_get(tbl, "collapse_delay", float, 0.8, "[app]", p, lo=0.1, hi=10.0),
         tray=_get(tbl, "tray", bool, True, "[app]", p),
+        start_view=_get(tbl, "start_view", str, "status", "[app]", p, choices=START_VIEWS),
     )
 
 
@@ -381,7 +404,7 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
     _unknown(tbl, [f.name for f in fields(CameraSettings)], "[camera]", p)
     w = "[camera]"
     return CameraSettings(
-        enabled=_get(tbl, "enabled", bool, False, w, p),
+        enabled=_get(tbl, "enabled", bool, True, w, p),
         device=_get(tbl, "device", int, 0, w, p, lo=0, hi=63),
         mirror=_get(tbl, "mirror", bool, True, w, p),
         width=_get(tbl, "width", int, 640, w, p, lo=160, hi=3840),
@@ -393,15 +416,66 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
     )
 
 
+# [navigation]／[air_mouse] 給人調的欄位（其他是程式裡的固定數字：tap、取消、點擊頻率…調錯了會變危險）
+NAV_FIELDS = ("enabled", "hand", "step", "page", "acceleration", "pointer", "summon_hold")
+AIR_FIELDS = ("enabled", "hand", "margin_x", "margin_y", "min_cutoff", "beta", "acceleration", "right_click",
+              "scroll", "lost_stop", "hotkey")
+
+
+def _navigation(tbl: dict, p: _P) -> NavConfig:
+    w = "[navigation]"
+    _unknown(tbl, NAV_FIELDS, w, p)
+    d = NavConfig()
+    hold = _get(tbl, "summon_hold", float, d.summon_hold, w, p, lo=0.0, hi=5.0)
+    if 0 < hold < 0.3:
+        p.add(f"{w}.summon_hold", f"0（不用捏住展開）或 0.3～5 秒，現在是 {hold!r}")
+        hold = d.summon_hold
+    return NavConfig(
+        enabled=_get(tbl, "enabled", bool, d.enabled, w, p),
+        hand=_get(tbl, "hand", str, d.hand, w, p, choices=HAND_CHOICES),
+        step=_get(tbl, "step", float, d.step, w, p, lo=0.15, hi=1.5),
+        page=_get(tbl, "page", float, d.page, w, p, lo=0.4, hi=3.0),
+        acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
+        pointer=_get(tbl, "pointer", bool, d.pointer, w, p),
+        summon_hold=hold,
+    )
+
+
+def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
+    w = "[air_mouse]"
+    _unknown(tbl, AIR_FIELDS, w, p)
+    d = AirMouseConfig()
+    hotkey = _str_list(tbl, "hotkey", w, p, d.hotkey)
+    if hotkey:
+        hotkey = _keys(hotkey, f"{w}.hotkey", p)
+    return AirMouseConfig(
+        enabled=_get(tbl, "enabled", bool, d.enabled, w, p),
+        hand=_get(tbl, "hand", str, d.hand, w, p, choices=HAND_CHOICES),
+        margin_x=_get(tbl, "margin_x", float, d.margin_x, w, p, lo=0.0, hi=0.4),
+        margin_y=_get(tbl, "margin_y", float, d.margin_y, w, p, lo=0.0, hi=0.4),
+        min_cutoff=_get(tbl, "min_cutoff", float, d.min_cutoff, w, p, lo=0.05, hi=10.0),
+        beta=_get(tbl, "beta", float, d.beta, w, p, lo=0.0, hi=50.0),
+        acceleration=_get(tbl, "acceleration", str, d.acceleration, w, p, choices=ACCELERATIONS),
+        right_click=_get(tbl, "right_click", bool, d.right_click, w, p),
+        scroll=_get(tbl, "scroll", bool, d.scroll, w, p),
+        lost_stop=_get(tbl, "lost_stop", float, d.lost_stop, w, p, lo=0.5, hi=30.0),
+        hotkey=hotkey,
+    )
+
+
 GESTURE_SUBTABLES = ("bindings", "params")  # [gestures] 底下的兩張表：綁定、逐個手勢的參數
 
 
 def _detector(tbl: dict, p: _P) -> DetectorConfig:
+    """[gestures] 的數字。``sensitivity``（easy｜normal｜strict）先決定滑動那幾個數字的預設，逐個寫的再蓋過去。"""
     known = [f.name for f in fields(DetectorConfig)]
     _unknown({k: v for k, v in tbl.items() if k not in GESTURE_SUBTABLES}, known, "[gestures]", p)
-    d = DetectorConfig()
-    kwargs: dict[str, Any] = {}
+    level = _get(tbl, "sensitivity", str, DEFAULT_SENSITIVITY, "[gestures]", p, choices=SENSITIVITIES)
+    d = DetectorConfig.preset(level)
+    kwargs: dict[str, Any] = {"sensitivity": level}
     for f in fields(DetectorConfig):
+        if f.name == "sensitivity":
+            continue
         default = getattr(d, f.name)
         kind = bool if isinstance(default, bool) else float
         lo, hi = DetectorConfig.LIMITS.get(f.name, (None, None))
@@ -523,7 +597,7 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
 
 def from_dict(data: dict, source: Path | None = None) -> Config:
     p = _P()
-    _unknown(data, ("app", "camera", "gestures", "gesture_box", "launcher", "actions"), "設定檔最上層", p)
+    _unknown(data, TOP_LEVEL, "設定檔最上層", p)
 
     def section(name: str) -> dict:
         v = data.get(name, {})
@@ -536,6 +610,10 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     camera = _camera(section("camera"), p)
     gest = section("gestures")
     detector = _detector(gest, p)
+    navigation = _navigation(section("navigation"), p)
+    air_mouse = _air_mouse(section("air_mouse"), p)
+    if air_mouse.hotkey and app.summon_hotkey and set(air_mouse.hotkey) == set(app.summon_hotkey):
+        p.add("[air_mouse].hotkey", "跟 [app].summon_hotkey 一樣了，換一組")
 
     actions: dict[str, Action] = {}
     raw_actions = data.get("actions", [])
@@ -585,7 +663,7 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
         raise ConfigError(list(p), source)
     return Config(app=app, camera=camera, detector=detector, bindings=bindings,
                   actions=all_actions, launcher=launcher, source=source, gesture_box=box,
-                  gesture_params=gesture_params)
+                  gesture_params=gesture_params, navigation=navigation, air_mouse=air_mouse)
 
 
 def _bindings(raw: Any, all_actions: dict[str, Action], p: _P) -> dict[str, str]:

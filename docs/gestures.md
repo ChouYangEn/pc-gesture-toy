@@ -2,7 +2,8 @@
 
 程式在 `gesture_toy/gestures/library/`，測試是 `tests/test_library_*.py`。
 舊的偵測器（`gestures/detector.py`）只認「張開手掌武裝 → 四個方向滑動」；這個手勢庫把能綁的手勢擴充成
-**30 個內建手勢＋使用者自己錄的手勢**，並且維持同一套「不要誤觸」的原則（→ [research.md](research.md)）。
+**70 個內建手勢（30 個基本＋40 個手指組合滑動）＋使用者自己錄的手勢**，並且維持同一套「不要誤觸」的原則
+（→ [research.md](research.md)）。
 
 - **純 Python、不 import MediaPipe／OpenCV**：吃的是每一格的手部關鍵點（0～2 隻手、各 21 個 3D 點），
   所以 Linux 與測試都能完整跑；鏡頭只是把點餵進來的其中一個來源。
@@ -51,10 +52,10 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
 
 | id | 名稱 | 怎麼做 | 前提 | 誤觸風險 | 建議用途 | 預設參數 |
 |---|---|---|---|---|---|---|
-| `motion.swipe_up` | 向上滑 | 快速往上滑 | 先武裝 | 低 | 叫出啟動器、上一個 | distance=1.6、min_distance=0.12、time=0.45、axis_ratio=1.6、blur_ratio=0.6、cooldown=0.8 |
-| `motion.swipe_down` | 向下滑 | 快速往下滑 | 先武裝 | 中：放下手的動作很像下滑；不建議綁重要的動作 | 收起、下一個 | 同上 |
-| `motion.swipe_left` | 向左滑 | 快速往左滑（畫面上的左） | 先武裝 | 低 | 切到左邊的虛擬桌面、上一首 | 同上 |
-| `motion.swipe_right` | 向右滑 | 快速往右滑（畫面上的右） | 先武裝 | 低 | 切到右邊的虛擬桌面、下一首 | 同上 |
+| `motion.swipe_up` | 向上滑 | 往上滑（滑出畫面上緣也算） | 先武裝 | 低 | 叫出啟動器、上一個 | 左右的距離打 `up_scale`（0.85）折：distance=1.19、stroke_distance=0.98、min_distance=0.102，其他同下 |
+| `motion.swipe_down` | 向下滑 | 往下滑 | 先武裝 | 中：放下手的動作很像下滑；不建議綁重要的動作 | 收起、下一個 | 同下 |
+| `motion.swipe_left` | 向左滑 | 往左滑（畫面上的左） | 先武裝 | 低 | 切到左邊的虛擬桌面、上一首 | distance=1.4、time=0.45、stroke_distance=1.15、stroke_time=1.0、stroke_speed=1.4、exit_ratio=0.65、min_distance=0.12、axis_ratio=1.6、blur_ratio=0.6、cooldown=0.8（`sensitivity = "easy"`） |
+| `motion.swipe_right` | 向右滑 | 往右滑（畫面上的右） | 先武裝 | 低 | 切到右邊的虛擬桌面、下一首 | 同上 |
 | `motion.push` | 往前推 | 手掌朝鏡頭推近（變大 1.3 倍） | 先武裝 | 中：前後只能從手變大變小看出來；手往前傾也會變大 | 開啟、播放／暫停 | ratio=1.3、time=0.6、max_shift=0.8、cooldown=0.8 |
 | `motion.pull` | 往回拉 | 手掌往後拉遠 | 先武裝 | 中：手放下或往後靠也會變小 | 關閉、返回 | 同上 |
 | `motion.circle_cw` | 順時針畫圈 | 伸出食指，在空中畫一整圈（畫面上看是順時針） | `pose.point` | 低 | 音量加、重新整理 | min_turn=300、min_radius=0.5、roundness=0.4、min_time=0.35、max_time=2.0、cooldown=1.0 |
@@ -65,7 +66,58 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
 | `motion.pinch_drag` | 捏住拖曳 | 捏住之後移動手，放開結束（**連續，沒有 fire**） | `pose.pinch` | 中：拿東西時也會捏 | 捲動、拖曳、調音量 | confirm=0.1、release=0.12、min_cutoff=1.0、beta=1.0 |
 
 滑動的門檻**直接讀舊偵測器的 `DetectorConfig` 預設值**（`test_swipe_thresholds_match_the_old_detector` 守著），
-武裝、掉格寬限、動態模糊的處理也是同一套規則，所以兩邊的手感一樣。
+「算不算滑動」兩邊交給同一個裁判（`gestures/strokes.py`），所以手感一樣、練習場說的原因跟真的觸發一致。
+四個滑動怎麼判、為什麼這樣定，見下面「滑動為什麼難」。
+
+### 手指組合滑動
+
+食指、中指、無名指、小指任一種「伸出／收起」的組合（**大拇指不管**），**停住 0.2 秒**，快速往**上、左、右**滑。
+15 種組合（2×2×2×2 扣掉四根都收起的 0000）× 3 個方向＝45 種，每一種都能綁不同的動作，也都能只綁左手或右手
+（`left.fingers.1000.swipe_right`）。程式在 `library/finger_swipes.py`，測試是 `tests/test_library_fingers.py`。
+
+- **名字** `fingers.<組合>.swipe_<方向>`：`<組合>` 是四個 0／1，**依序是食指、中指、無名指、小指**（1＝伸直），
+  例如 `fingers.1100.swipe_up`＝食指＋中指（比 V）往上滑、`fingers.1001.swipe_left`＝食指＋小指（搖滾）往左滑；
+  方向是畫面上的方向（`up`、`left`、`right`）。名字是固定的（四位數的組合不會變），中文名稱照手指拼出來（「食指＋中指 上滑」）。
+  寫錯的名字（`0000`、不是四位、不是 0／1、`swipe_down`）讀設定檔時會說錯在哪。
+- **停住就是離合器**：同一個組合、手大致不動，停 `hold` 秒（預設 0.2）才準備好；之後從停住的那一點滑出去才算。
+  所以不必先張開手掌武裝，也不會因為「比著某個手型順手一揮」就觸發。離開停住的地方太久（超過一筆的時間）還沒滑成、
+  或滑了但沒成（太慢、太短、斜掉），這次準備就作廢（要再停一次；收手不會變成反方向）。
+- **滑多遠、多快跟主滑動同一組數字、同一個裁判**：直接讀 `motion.swipe_<方向>` 的參數（`[gestures]` 的 `sensitivity`、
+  `swipe_distance`、`swipe_time`、`stroke_*`…，`[gestures.params]` 調了主滑動也一起變），算不算也是同一個
+  `strokes.SwipeJudge`（`motions.judge_for`）：快的一下、完整的一筆（慢一點、短一點也行）、滑出畫面、動態模糊，
+  所以手指組合跟武裝滑動一樣好滑（`test_a_slower_complete_stroke_counts_like_the_armed_swipe`、
+  `test_swiping_up_out_of_the_top_counts`）。逐個手勢能調的只有 `hold` 與 `cooldown`。
+- **跟原本的手勢是同一下動作的不重做**：四指全開（`1111`）就是張開手掌——它往上／左／右**就是** `motion.swipe_*`
+  （先張開手掌停 0.5 秒武裝的那一套）；`1100` 往左／右**就是** `motion.v_swipe_left`／`_right`。
+  這 5 個名字是別名：設定檔寫 `fingers.1111.swipe_up` 讀進來就是 `motion.swipe_up`，同一下動作只有一個偵測器在看、只觸發一次。
+- **往下滑不做**：比完任何手勢把手放下、往上滑完把手收回來，都是「停住的手型往下快速移動」，跟真的往下滑分不開
+  （舊的「V 手勢上下滑」也是因為這樣沒做）。往下的動作只拿來用掉這次準備：放下手再馬上舉起來不會被當成往上滑。
+- **一個動作只算一個**：觸發之後同一隻手的反方向 1 秒內不算（滑完把手收回來）；別的手勢先觸發了（例如比 V 停滿 0.6 秒＝`pose.v_sign`），
+  要先換個手型再比；捏著（大拇指碰食指，例如 OK）不算組合（那是捏、拖曳、縮放的事）。
+- **快速移動時看錯手指**：動態模糊最常把無名指、小指看錯。滑的途中看成別的組合 0.3 秒內、判不出來 0.5 秒內都還算原本的組合；
+  停住的時候則不讓步（換了組合就重新計時；已經準備好了、手還停著就換組合，0.15 秒後改算新的組合），所以手型一直變來變去不會觸發。
+- **比食指（`1000`）又開著畫圈時**：滑到了再多看 0.1 秒，路線一直轉彎＝在畫圈，不算滑動（畫圈照常）；所以這時要滑得直一點、晚 0.1 秒觸發。
+
+| 組合 | 伸出的手指 | 上滑 | 左滑 | 右滑 | 誤觸風險／好不好比 |
+|---|---|---|---|---|---|
+| `1000` | 食指 | `fingers.1000.swipe_up` | `fingers.1000.swipe_left` | `fingers.1000.swipe_right` | 中：指東西時很自然；也是畫圈的起手式：開著畫圈時要滑得直一點（走弧線＝在畫圈），而且晚 0.1 秒才觸發 |
+| `0100` | 中指 | `fingers.0100.swipe_up` | `fingers.0100.swipe_left` | `fingers.0100.swipe_right` | 中：只伸中指是罵人的手勢：視訊、直播時小心 |
+| `0010` | 無名指 | `fingers.0010.swipe_up` | `fingers.0010.swipe_left` | `fingers.0010.swipe_right` | 高：很難比：多數人的無名指沒辦法單獨伸直，鏡頭也常把它跟中指、小指看錯 |
+| `0001` | 小指 | `fingers.0001.swipe_up` | `fingers.0001.swipe_left` | `fingers.0001.swipe_right` | 中：無名指常會跟著小指一起伸出來，要刻意壓住 |
+| `1100` | 食指＋中指 | `fingers.1100.swipe_up` | ＝ `motion.v_swipe_left` | ＝ `motion.v_swipe_right` | 低（左右滑＝V 手勢左右滑：大拇指要收起） |
+| `1010` | 食指＋無名指 | `fingers.1010.swipe_up` | `fingers.1010.swipe_left` | `fingers.1010.swipe_right` | 高：很難比：中指要壓住、無名指要伸直，鏡頭常看錯 |
+| `1001` | 食指＋小指 | `fingers.1001.swipe_up` | `fingers.1001.swipe_left` | `fingers.1001.swipe_right` | 低：跟「搖滾」同一個手型 |
+| `0110` | 中指＋無名指 | `fingers.0110.swipe_up` | `fingers.0110.swipe_left` | `fingers.0110.swipe_right` | 高：很難比：食指與小指壓住、中間兩根伸直，鏡頭常看錯 |
+| `0101` | 中指＋小指 | `fingers.0101.swipe_up` | `fingers.0101.swipe_left` | `fingers.0101.swipe_right` | 高：很難比：無名指要單獨壓住，鏡頭常看錯 |
+| `0011` | 無名指＋小指 | `fingers.0011.swipe_up` | `fingers.0011.swipe_left` | `fingers.0011.swipe_right` | 高：很難比：食指、中指壓住，只伸無名指與小指，鏡頭常看錯 |
+| `1110` | 食指＋中指＋無名指 | `fingers.1110.swipe_up` | `fingers.1110.swipe_left` | `fingers.1110.swipe_right` | 中：無名指很難伸直、小指很難單獨壓住（跟「三」同一個手型） |
+| `1101` | 食指＋中指＋小指 | `fingers.1101.swipe_up` | `fingers.1101.swipe_left` | `fingers.1101.swipe_right` | 高：很難比：無名指要單獨壓住，鏡頭常看錯 |
+| `1011` | 食指＋無名指＋小指 | `fingers.1011.swipe_up` | `fingers.1011.swipe_left` | `fingers.1011.swipe_right` | 高：很難比：中指要單獨壓住，鏡頭常看錯 |
+| `0111` | 中指＋無名指＋小指 | `fingers.0111.swipe_up` | `fingers.0111.swipe_left` | `fingers.0111.swipe_right` | 中：食指壓住、其他三根伸直；大拇指碰到食指（OK）時算捏，不算這個 |
+| `1111` | 四指全開 | ＝ `motion.swipe_up` | ＝ `motion.swipe_left` | ＝ `motion.swipe_right` | 就是武裝後的滑動：先張開手掌（含大拇指）停 0.5 秒 |
+
+「高」在這一族主要是**很難比穩**：無名指沒辦法單獨伸直、中指或無名指要單獨壓住的組合，多數人做起來會帶到旁邊的手指，
+鏡頭也常看錯——不會亂觸發，但會時靈時不靈。好比的是 `1000`、`1100`、`1001`、`1110`、`0111`、`0001`。
 
 ### 雙手
 
@@ -86,7 +138,92 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
 | `two.clap` | 拍手：兩手碰在一起的那一瞬間，MediaPipe 常把兩隻手合成一隻或整個跟丟；拍手又是最快的動作（動態模糊最嚴重），便宜鏡頭幾乎抓不到；而且跟「雙手靠近」只差在速度，容易互相誤認。 |
 
 也刻意沒做：比「七」「八」這類要看手指交疊的姿勢（關鍵點互相遮住時不穩）、「上下揮手」（跟放下手太像）、
-「兩隻手指往上下滑」（V 手勢上下滑跟「比 V 然後放下手」分不開）。
+手指組合的**往下滑**（跟「比完手勢把手放下」分不開；往上滑有做：要先停住 0.2 秒再滑，見上面「手指組合滑動」）。
+
+## 滑動為什麼難（擁有者回報：「往上拉超級困難」）
+
+**量出來的原因**：舊規則是「武裝之後，任何 0.45 秒內走 1.6 個手掌、夠直」。把比較像真人的滑動
+（`gestures/library/realistic.py`）走一遍跟鏡頭一樣的路（`HandTracker` → `link` → 手勢庫，`gestures/swipelab.py`），
+舊規則的成功率只有：**往上 37%、往左 48%、往右 58%**（每個方向 100 次）。失敗幾乎都是同兩種：
+
+- **短一點的**（1.0～1.4 個手掌，約 9～13 公分）：往上只有 3/49 滑得成。往上本來就比較短——手舉在胸前、前臂繞手肘往上轉，
+  手同時往鏡頭靠，畫面上看起來走得比左右短（合成的手往上的距離打 85 折）；手很大（靠近鏡頭）時往上滑不到兩個手掌，手指就出了畫面上緣。
+- **慢一點的**（0.5～0.9 秒）：往上 16/58。真人的速度是鐘形的（起步慢、中間快、收尾慢），0.45 秒的窗口只框得到中間那一段。
+
+手指邊滑邊放鬆、先往下沉一點再往上、斜 15° 以內、滑出畫面——這些舊規則大多已經接受（武裝之後就不看手掌有沒有張開）。
+
+「比較像真人的滑動」怎麼做的：隨機的人（手掌大小 0.11～0.25 個畫面高、左右手、手斜 ±20°）、張開手掌停住 0.6～1.2 秒，
+然後一筆 minimum-jerk（鐘形速度）的滑動：3 成短的（1.0～1.4 個手掌）、4 成快的（0.2～0.45 秒）／4 成中等／2 成慢的（0.7～0.9 秒）、
+偏 ±12°（最多 28°）、帶一點弧、4 成先往反方向沉 0.1～0.3 個手掌、一半的人手指邊滑邊放鬆；
+滑完停住、放下，或已經滑出畫面。鏡頭模型：手有 4 成以上的點在畫面外就看不到（MediaPipe 找不到大半在外面的手），
+手掌每秒快過 5 個手掌開始有機會因動態模糊掉格（越快越容易，最多 45%）。
+
+**現在的規則**（`gestures/strokes.py` 的 `SwipeJudge`；手勢庫與練習場共用）：
+
+1. **快的一下**（舊規則）：`time` 秒內走 `distance` 個手掌 → 滑到一半就觸發。
+2. **完整的一筆**：從停著開始動、到慢下來為止算一筆；整筆 ≥ `stroke_distance` 個手掌、≤ `stroke_time` 秒、
+   平均 ≥ `stroke_speed` 個手掌／秒 → 收尾時觸發。**整筆超過 `stroke_time` 的永遠不算**：慢慢把手挪過去（2 秒、3 個手掌）不會變成滑動。
+3. **滑出畫面**：還在動的一筆、手碰到它正要去的那個邊（或照速度 0.12 秒內會碰到）就不見了 → 走了 `exit_ratio` 的距離就算。
+4. **動態模糊**（舊規則）：高速中在畫面中間消失、走了 `blur_ratio` 的 `distance`、最後一段夠快。
+
+另外：武裝之後手指可以放鬆；有在試（走了門檻的 6 成）卻沒滑成的一筆會**用掉這次武裝**（收手不會變成反方向的滑動）；
+武裝時間到的那一刻還在滑的那一筆可以滑完。
+
+**靈敏度**（`[gestures] sensitivity`，設定畫面「手勢」最上面）：
+
+| | 完整的一筆 | 快的一下 | 往上 | 滑出畫面 | 解鎖後 | 成功率 上／左／右 | 日常動作誤觸 |
+|---|---|---|---|---|---|---|---|
+| **easy**（預設） | 1.15 個手掌、1.0 秒內、≥ 1.4／秒 | 1.4 個手掌、0.45 秒 | 打 85 折 | 走 65% 就算 | 2.5 秒 | **91% ／ 92% ／ 89%** | 2／240 |
+| normal | 1.35、0.8 秒、≥ 1.8／秒 | 1.6、0.45 秒 | 打 9 折 | 80% | 2.0 秒 | 70% ／ 76% ／ 77% | 1／240 |
+| strict（＝舊規則） | 1.6、0.45 秒 | 1.6、0.45 秒 | 不打折 | 100% | 2.0 秒 | 37% ／ 48% ／ 58% | 1／240 |
+
+「日常動作」：抓頭、伸手拿杯子、揮手打招呼、舉著手（武裝了）然後放下、武裝了又只是挪一下手、講話比手畫腳，各 40 次，
+綁著上／左／右滑（預設的綁法）。誤觸的那兩次：拿杯子時手剛好張開停在杯子旁邊夠久（武裝了）、收手那一下（舊規則也一樣）；
+武裝之後把手往上挪了一個手掌（easy 才有）。**往下滑**：武裝了又把手放下＝往下滑，三種靈敏度都是 39／40——這就是往下滑預設不綁的原因。
+
+`[gestures]` 裡逐個寫的數字（`swipe_distance`、`stroke_time`、`up_scale`…）蓋過那一組；
+舊的設定檔寫著 `swipe_distance = 1.6`、`swipe_time = 0.45`、`arm_window = 2.0`（舊範例）的話，「完整的一筆」照樣生效，
+但「快的一下」與解鎖時間還是舊的——在設定畫面重新選一次靈敏度就會拿掉這幾行。
+
+自己量：`python -m gesture_toy.gestures.swipelab`（三種靈敏度、每一種「難」的成功率、誤觸、沒成的原因）。
+`tests/test_swipe_realism.py` 守著預設的下限（上／左／右各 ≥ 80%、日常動作誤觸 ≤ 3／120）。
+**這是合成的手**：證明的是「規則能接受這些樣子、不會因為放寬而亂觸發」，真的手感還是要用練習場試。
+
+**練習場**的「上滑／左揮／右揮」那幾步：一段示範（停住 → 圈變綠 → 滑出去）、即時的量表（這一筆走了幾公分、花了幾秒，跟要的比；
+沒滑成時停在那一次），沒滑成的原因用白話說：
+
+| 原因 | 練習場說 |
+|---|---|
+| `too_slow` | 太慢了：0.8 秒內滑完（這次用了 1.2 秒） |
+| `too_short` | 距離不夠：再往上 3 公分（一個手掌約 9 公分） |
+| `diagonal` | 斜掉了：直直地往上 |
+| `exited_early` | 手跑出畫面太早：從畫面中間開始滑，或坐遠一點 |
+| `too_early` | 還沒解鎖就滑了：先停住，等圈跑滿、變綠再滑 |
+| `closed` | 手掌一動就合起來了：解鎖前要張開停住；解鎖後滑的時候手可以放鬆 |
+
+![練習場：上滑沒滑成——量表停在那一次（走了 6／9 公分），提示說再往上 3 公分](screenshots/practice-swipe-miss.jpg)
+
+## 鏡頭偵測範圍
+
+擁有者看到狀態球裡只有一隻放大的手，擔心「沒開練習場的時候只偵測一隻手、一小塊範圍」。查過整條路（`tests/test_camera_coverage.py` 守著）：
+
+- **整張畫面**送進 MediaPipe：只有鏡像翻轉、換色彩順序，**沒有裁切、沒有只看某一塊、沒有縮小**；
+  MediaPipe（VIDEO 模式）在整張畫面找手掌，再追蹤每隻手，跟丟了就回頭在整張畫面重找。
+- **永遠兩隻手**（`num_hands = 2`），不管有沒有開練習場。「只評估有綁的手勢」只是少算一些手勢規則，**兩隻手照樣追蹤**、
+  左右手照樣分好（`link.enabled_for` 只決定算哪些手勢，不決定看哪些手）。
+- 手有一部分出了畫面時，點照原樣送（可以在 0～1 外面），手勢庫才知道手正在滑出去。
+- **狀態球裡那顆圓只是畫面**：放大、跟著手走（看得清楚、快速滑動時看得出往哪衝），所以只畫一隻手。
+  點開狀態球，下面的**小地圖**是整個鏡頭畫面：每隻手一個點（左／右），兩隻都看到時寫「看到 2 隻手」（截圖 `sidebar-coverage.jpg`）。
+  只畫座標，沒有影像。
+
+  ![狀態球點開：上面是放大跟著手的圓，下面的小地圖是整個畫面，左右手各一個點](screenshots/sidebar-coverage.jpg)
+- 鏡頭真的給的畫面大小寫在狀態裡（「整個畫面 640×480」）：要 640×480 不一定拿到；鏡頭是 16:9 的話，有些驅動程式給 4:3 時會切掉兩邊。
+  想要整個寬的視野可以設 `[camera] width = 1280`、`height = 720`（MediaPipe 內部本來就會縮小，不會慢很多；但有些鏡頭 720p 只有 10～15 fps，揮快的時候更糊）。
+- 門檻：`min_detection_confidence = 0.6`（找手）、`min_tracking_confidence = 0.5`（追蹤），跟 MediaPipe 的預設差不多；
+  手很糊、大半在畫面外時信心掉到門檻以下就看不到——滑出畫面的規則就是為了這個。
+
+**左右手的綁定**：`left.`／`right.` 綁的是**你的**左右手（照 `[camera] mirror` 換算），mirror 開或關都對得上；
+方向是**畫面上的**方向（mirror 關著時，你往自己的左邊揮，畫面上是往右）。`test_camera_coverage.py` 從 MediaPipe 結果的樣子開始一路測到綁定。
 
 ## 怎麼判斷的
 
@@ -97,10 +234,13 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
   只有「讚／倒讚」看大拇指在畫面上朝上還是朝下（那本來就是它們的意思）；其他都跟旋轉無關。
 - **停住**（`tracking.PoseHold`）：連續出現 0.1 秒＝`start`；停住 `hold` 秒＝`fire`；放掉＝`end`。
   短暫判錯（< 0.15 秒）、手短暫消失（< 0.25 秒）都不算放掉。
-- **動態手勢**（`motions.py`）：軌跡只看一小段時間窗，所以慢慢飄移累積不了距離；
+- **動態手勢**（`motions.py`）：武裝後的滑動交給 `strokes.SwipeJudge`（上面「滑動為什麼難」的四條規則）；
+  其他的軌跡只看一小段時間窗，所以慢慢飄移累積不了距離；
   掉幾格不算手離開；高速移動中消失（動態模糊）、已經走了 6 成距離、而且最後一段速度夠快就算數；
   一格之內跳太遠＝追蹤跳到別的東西上，軌跡作廢。
   畫圈看指尖軌跡的切線方向累積轉了 300°，而且那一段夠圓、夠大；來回揮手在折返處會一次轉 180°，超過 120° 的急轉就不算圈。
+- **手指組合**（`finger_swipes.py`）：四根手指用上面同一套遲滯三態拼成組合（有一根不確定＝不知道，捏著＝不算），
+  停住 `hold` 秒＝準備好，從停住的地方照主滑動的規則找滑動；細節在上面「手指組合滑動」。
 - **一個動作只算一個手勢**：每個手勢有自己的冷卻（左右手分開算）；同一隻手觸發後 0.5 秒內不再觸發別的，
   而且那隻手所有偵測器的進度歸零（例如 V 手勢滑完、手停在 V，不會再觸發 `pose.v_sign`）。
   武裝後的滑動不管方向有沒有綁，都會用掉這次武裝（收手的反方向不會被算成另一個手勢）。
@@ -187,9 +327,10 @@ for ev in engine.update(frame):
   `two.zoom`：`data.ratio`、`change`。
 - **`engine.snapshot()`**：手勢盒／練習模式用（`pose` 一律有，沒綁任何手勢也看得到現在比的是什麼；練習模式要連觸發都看，
   就 `set_enabled(None)` 或另開一個 `enabled=None` 的引擎）——每隻手的 `present`、`pose`、`confidence`、`center`、`fingers`（五根手指的伸直程度）、
-  `pinched`、`hold`（哪個姿勢停到幾成）、`clutch`（武裝狀態）、`drag`；雙手的 `two`、`zoom`；最後一次觸發 `last`；錄製中的 `recording`。JSON 可序列化。
-- **`catalog()`**（或 `engine.catalog()`，含自訂）：`list[dict]`，每筆有 `id`、`name`、`how`、`category`（static／motion／two／custom）、
-  `category_label`（靜態手勢／動態手勢／雙手／自訂）、`hands`、`params`、`clutch`、`gate`、`risk`／`risk_label`／`risk_note`、
+  `pinched`、`mask`（四根手指的組合，例如 `"1100"`；有一根不確定＝`null`）、`hold`（哪個姿勢停到幾成）、`clutch`（武裝狀態）、
+  `finger_swipe`（有開手指組合時：`state` ＝ `holding`＋`progress` 或 `ready`、`mask`）、`drag`；雙手的 `two`、`zoom`；最後一次觸發 `last`；錄製中的 `recording`。JSON 可序列化。
+- **`catalog()`**（或 `engine.catalog()`，含自訂）：`list[dict]`，每筆有 `id`、`name`、`how`、`category`（static／motion／fingers／two／custom）、
+  `category_label`（靜態手勢／動態手勢／手指組合／雙手／自訂）、`hands`、`params`、`clutch`、`gate`、`risk`／`risk_label`／`risk_note`、
   `uses`、`continuous`、`fires`、`phases`。
 - **`validate_overrides(overrides, custom_ids)`**：給 `config.py` 用，回錯誤訊息清單（打錯的 id、參數名稱、超出範圍）。
 - **錄製**：`engine.start_recording(kind, name, samples=5, sample_seconds=1.0, hold=None, start="still")` →
@@ -201,15 +342,16 @@ for ev in engine.update(frame):
 
 | 哪裡 | 做了什麼 | 測試 |
 |---|---|---|
-| `gestures/camera.py` | 最多兩隻手（`num_hands=2`）；每隻手的 21 個點**連深度 z**、左右手（已照 `[camera] mirror` 換成你的手）、信心分數，放在 `HandFrame`（`z`、`score`） | `test_gesture_link.py::test_camera_frames_carry_depth_and_handedness_into_the_library` |
+| `gestures/camera.py` | 整張畫面、永遠兩隻手（`num_hands=2`，`landmarker_options`）；每隻手的 21 個點**連深度 z**、左右手（已照 `[camera] mirror` 換成你的手）、信心分數，放在 `HandFrame`（`z`、`score`；`hands_from_result`） | `test_gesture_link.py::test_camera_frames_carry_depth_and_handedness_into_the_library`、`test_camera_coverage.py` |
 | `gestures/link.py` | `to_frame()`：`HandTracker` 分好的左右手 → `Frame`（引擎 `mirrored=True`，所以練習場的「左手」跟引擎的 `left` 一定是同一隻）；`engine_config()`：`[gestures]` 的武裝、滑動數字＋`[gestures.params]`；`enabled_for()`：有綁的手勢（練習場＝全部） | `test_params_reach_the_engine`、`test_ok_needs_depth_and_gets_it_from_the_camera_path` |
 | `runtime.py` | 一個 runtime 一個 `GestureEngine`（自訂手勢的資料夾＝`paths.gestures_dir()`，`%APPDATA%\GestureToy\gestures\`）。鏡頭執行緒每一格先給 `HandTracker`（武裝動畫、沒滑成的原因、捏、指標、骨架），再給引擎；**只有引擎的 `fire` 會去執行動作**。兩個都在 `_det_lock` 裡（server 執行緒錄製、改設定也拿同一把）。綁定、參數、練習場開關一改就 `set_config`＋`set_enabled` | `test_one_swipe_fires_once`、`test_both_palms_lock_fires_once`、`test_enabled_set_follows_hot_reload_and_settings_save`、`test_practice_evaluates_everything_but_never_runs_anything` |
-| `gestures/registry.py` | 能綁的名字＝目錄的 id（連續的 `two.zoom`、`motion.pinch_drag` 不能綁）＋格式正確的 `custom.<id>`；舊名字對照（下表）；`left.`／`right.` 前綴（雙手的不行） | `test_registry_knows_every_catalog_gesture_and_the_old_names` |
+| `gestures/registry.py` | 能綁的名字＝目錄的 id（連續的 `two.zoom`、`motion.pinch_drag` 不能綁）＋格式正確的 `custom.<id>`；舊名字對照（下表）與手指組合的 5 個別名；`left.`／`right.` 前綴（雙手的不行）；寫錯的手指組合有自己的錯誤訊息 | `test_registry_knows_every_catalog_gesture_and_the_old_names` |
 | `config.py` | `[gestures.bindings]` 讀進來一律是正式名稱；新舊名字都寫了＝錯誤；`[gestures.params]` 交給 `validate_overrides` | `test_old_config_keys_keep_working`、`test_binding_validation_covers_custom_ids_hands_and_continuous_gestures`、`test_params_are_checked_by_the_library_validator` |
 | `settings.py` | 設定畫面寫綁定時寫正式名稱、把同一個手勢的舊名字那一行拿掉；`set_gesture_params` 寫 `[gestures.params]`；同一個驗證器 | `test_settings.py::test_bindings_and_sections` |
 | `server.py` | `GET /api/gestures`（目錄＋自訂＋綁定＋參數＋正在偵測哪些＋錄製狀態）；錄自訂手勢的端點（`record/start`、`discard`、`cancel`、`finish`、`custom/{id}/rename`、`delete`），要 token、參數檢查、沒開鏡頭不能錄 | `test_catalog_endpoint_shape`、`test_recording_*`、`test_record_a_custom_pose_end_to_end` |
-| `web/settings.js` | 「手勢」：分類列表、綁定（分左右手）、誤觸風險高又不用武裝的（揮手）綁之前先問、參數、錄製精靈、改名刪除 | 截圖 `settings-gestures.jpg`、`settings-record*.jpg` |
-| `web/practice.js` | 「任選一個手勢」＋「手勢庫看到的」（`snapshot()`：姿勢、五根手指、停住進度、武裝、拖曳、縮放） | 截圖 `practice-pose.jpg` |
+| `web/settings.js` | 「手勢」：分類列表、綁定（分左右手）、誤觸風險高又不用武裝的（揮手）綁之前先問、參數、錄製精靈、改名刪除；滑動的靈敏度（容易／一般／嚴格）；「手指組合」不一列一列列出 40 個，而是**選擇器**（四根手指的開關＋方向 → 一個手勢：綁定、分左右手、誤觸風險）＋一張「哪些綁了」的小表 | 截圖 `settings-gestures.jpg`、`settings-fingers.jpg`、`settings-record*.jpg` |
+| `web/fingers.js` | 手指組合的選擇器與小表（設定畫面、練習場共用）：組合＋方向 → 正式名稱（含別名） | 同上、`practice-fingers.jpg` |
+| `web/practice.js` | 「任選一個手勢」（手指組合用同一個選擇器挑）＋「手勢庫看到的」（`snapshot()`：姿勢、**看到的手指組合**、五根手指、停住進度、武裝、拖曳、縮放）；滑動的示範、量表、沒滑成的原因 | 截圖 `practice-pose.jpg`、`practice-fingers.jpg`、`practice-swipe-miss.jpg` |
 | `selftest.py` | `--selftest` 用合成的手走一次同一條路（張開手掌停住→右滑、比讚），各觸發一次才算過 | `test_packaging.py::test_selftest_runs_the_gesture_library_on_synthetic_hands` |
 
 **舊名字**（第一版的偵測器只有這幾個；讀檔時換成正式名稱，舊設定檔不用改）：
@@ -219,19 +361,92 @@ for ev in engine.update(frame):
 | `swipe_up`／`swipe_down`／`swipe_left`／`swipe_right` | `motion.swipe_up`／`motion.swipe_down`／`motion.swipe_left`／`motion.swipe_right` |
 | `both_palms` | `two.both_open` |
 | `left.swipe_up`（任何手的前綴＋舊名字） | `left.motion.swipe_up` |
+| `fingers.1111.swipe_up`／`_left`／`_right`（四指全開＝張開手掌） | `motion.swipe_up`／`motion.swipe_left`／`motion.swipe_right` |
+| `fingers.1100.swipe_left`／`_right`（食指＋中指＝比 V） | `motion.v_swipe_left`／`motion.v_swipe_right` |
 
 **為什麼不會觸發兩次**：舊的 `detector.py`／`hands.py` 跟手勢庫都看得到同一下右揮，但舊的只給畫面用（它的 `gesture` 事件不執行任何東西），
 動作只從引擎的 `fire` 來；引擎裡同一隻手觸發後 `refractory` 秒內不觸發別的。兩邊的武裝、滑動用同一組數字（`link.engine_config`），
 所以狀態球的「已武裝」動畫跟真的觸發對得上。`[gestures.params]` 逐個調了滑動的門檻時，「沒滑成的原因」還是照 `[gestures]` 的數字算（只是提示）。
 
 **`[gestures]` 的舊數字**：`arm_hold`、`arm_window`、`still_tolerance`、`cooldown`、`smoothing`、`require_thumb`、`lost_grace` 是引擎的武裝規則；
-`swipe_distance`、`min_swipe_distance`、`swipe_time`、`axis_ratio`、`blur_ratio`、`cooldown` 是四個滑動的預設；`both_hold` 是 `two.both_open` 的 `hold`
+`sensitivity` 選一組滑動的數字；`swipe_distance`、`min_swipe_distance`、`swipe_time`、`axis_ratio`、`blur_ratio`、`stroke_distance`、
+`stroke_time`、`stroke_speed`、`exit_ratio`、`cooldown` 是四個滑動的預設（往上的距離再打 `up_scale` 折）；`both_hold` 是 `two.both_open` 的 `hold`
 （所以 GestureToy 裡「雙手張開停住」預設是 1 秒，不是目錄的 0.8 秒）。`[gestures.params]` 再逐個蓋過去。
+
+## 用手操作工具列：捏住上下選、放開進入（`gestures/navigator.py`）
+
+這**不是**一個綁定的手勢，而是跟滑鼠、鍵盤一樣的「輸入」：開著鏡頭、啟動器展開的時候，用捏來移動右邊那一排的焦點。
+`navigator.py` 是純 Python 的狀態機（吃 `HandTracker` 每隻手的捏、捏的那一點、手掌大小），**不執行任何動作**：
+它只送 `nav` 事件給網頁，網頁用跟鍵盤**同一條路**移動焦點（`orbs.js` 的 `nav()`＝按 ↑ ↓ ← → Enter），
+「進入」一個選項也跟按 Enter、用滑鼠點一樣，用 id 呼叫 `POST /api/actions/{id}`。
+
+| 手 | 等於 | 做什麼 |
+|---|---|---|
+| 捏住往上／往下 | `↑` `↓` | 在現在這一排移動焦點（球之間；打開了選項就在選項裡）。一格＝`step` 個手掌（預設 0.35），有段落感：抖一下不會來回跳 |
+| 放開 | `Enter` | 進入：打開那顆球（往左展開選項並走進去）、執行那個選項、展開子選單 |
+| 捏住往左 | `←` | **往裡面一頁**：打開那顆球的選項、展開子選單 |
+| 捏住往右 | `→` `Esc` | **退回上一頁**（往球那邊回去；最外層就把選項收起來） |
+| 捏一下就放開（幾乎沒動、0.45 秒內） | `Enter` | 點一下 |
+| 捏住不動超過 3 秒再放開 | — | 取消：什麼都不做 |
+| 收成右邊一條時：捏住不動 0.8 秒 | — | 展開啟動器（這一次捏到放開為止不再做別的） |
+
+**為什麼往左是「進去」、往右是「退回」**：跟鍵盤一模一樣（`←` 打開選項、`→`／`Esc` 退回），一套規則就好；
+而且選項本來就是從球**往左**展開的——手往左移，就是跟著那一疊走進去；往右是回到螢幕邊上那一排球。
+鏡頭是鏡像的（`[camera] mirror = true`），你的手往你的左邊，畫面上也往左。
+最後做的是換頁的話，放開**不會**再進入（換頁本身就是那一下）。
+
+- **加速**（`acceleration`：off｜low｜high）：像滑鼠的指標加速。手的速度（手掌／秒）從 1.5 到 6，每移動一個手掌走的格數平滑地變成
+  1～2 倍（low）或 1～3.5 倍（high）；慢慢動永遠是一格一格。一格畫面最多走 4 格（追蹤跳一下不會整排飛過去）。
+- **斜的不算**：左右要是上下的 1.5 倍、而且超過 `page`（0.9 個手掌）才算換頁；上下要至少是左右的 0.6 倍才算選。
+- **食指模式**（`pointer = true`）：比「食指」（只有食指伸直）停 0.15 秒，指尖的高度（畫面高度 20%～80% 那一段）對到清單的位置；
+  捏一下＝進入。食指往大拇指彎的那一下會把位置拖下來，所以開始捏的時候焦點退回 0.2 秒前的位置。開著時「食指」這個手勢不會觸發。
+- **安全**：手剛伸進畫面 0.3 秒內就捏的不算「點一下」（多半是要拿東西）；捏著的時候手離開畫面＝取消、不會進入；
+  一兩格的捏（< 0.08 秒）當成沒發生；**用手捏「進入」關不了鏡頭**（狀態那一疊的「鏡頭」那一列：關了就沒有手勢能把它開回來，按 `C` 或點）。
+- **不跟手勢打架**：正在操作的那隻手（含放開後 0.3 秒、食指模式指著的時候）不觸發任何手勢，另一隻手照常；
+  例外是**還沒選過、沒換過頁**的捏讓給手勢庫——綁了「OK」「捏」這種靜態手勢的人停住照樣觸發，那一次捏就不算導覽、放開也不會進入。
+  那隻手一旦選了、換了頁、進入了、展開了，它**之前的武裝也作廢**（`engine.interrupt`）：張開手舉起來本來就會武裝，
+  不作廢的話「捏住選一個 → 放開 → 把手移開」的最後那一下會在 2.5 秒內被當成左右揮
+  （`test_nav_runtime.py::test_moving_the_hand_away_after_navigating_is_not_a_swipe`）。
+- **什麼時候不導覽**：手勢鎖著、開著設定／練習場／手勢盒（它們自己用捏）、正在錄自訂手勢、空中滑鼠開著、`--fake-camera`（示範裡的捏會亂點）。
+- 設定：`[navigation]`（`enabled`、`hand` any｜left｜right、`step`、`page`、`acceleration`、`pointer`、`summon_hold`），
+  或「設定 → 用手操作工具列」。其他數字（點一下、取消、剛進畫面）刻意寫死在 `NavConfig`，調錯了會變危險。
+
+畫面上（`web/nav.js`）：焦點圈更亮、每走一格「喀」一下、焦點旁邊一個小小的捏的指示（捏住時收緊），
+左上角一行提示「捏住上下選・放開進入・左右換頁」＋現在停在哪一個。
+
+![用手操作工具列](screenshots/sidebar-nav.jpg)
+
+## 實驗室：空中滑鼠（`lab/air_mouse.py`、`platform/mouse.py`；測試中、預設關）
+
+食指尖移動電腦的滑鼠游標。**它可以點到任何東西**，所以預設關（`[air_mouse] enabled = false`），打開之後也要按一下才開始。
+
+- **位置**：鏡頭畫面四周各扣 `margin_x`／`margin_y`（預設 0.15），中間那一塊對到整個**主螢幕**（手不用伸到鏡頭邊上）；
+  1€ 濾波（`min_cutoff`、`beta`）去抖。`acceleration = "off"`（預設）時手指在哪、游標就在哪；low／high 改成看位移，
+  慢的時候 0.5～0.6 倍（準）、快的時候到 1.8～2.8 倍（遠），像滑鼠。
+- **左鍵**：捏一下（大拇指碰食指、0.35 秒內放開、沒怎麼動）＝點一下；捏住超過 0.35 秒或捏著移動 0.3 個手掌＝按住拖曳，放開＝放開。
+  食指往大拇指靠的時候游標先定住，點的位置才不會被拖走。
+- **右鍵**（`right_click`，預設開）：大拇指碰**中指**（食指沒碰）＝右鍵點一下（不能拖）。
+- **捲動**（`scroll`，預設關、還不穩）：比食指＋中指、其他收起，上下移動，每 0.25 個手掌滾一格。
+- **怎麼開始**：「設定 → 實驗室：空中滑鼠」打開它，然後按 **Ctrl+Alt+M**（`hotkey`）或那一頁的「開始」。沒開鏡頭會先開鏡頭。
+- **怎麼停**（任何一個都馬上停，停之前一定先放開按著的鍵）：**Esc**（開著的時候是全域的，停了就放掉）、**Ctrl+Alt+M**、
+  **雙手張開停住**（那一下只停空中滑鼠，不會同時把手勢鎖上）、橫幅上的「停止」、手勢鎖鎖上、**手離開鏡頭 `lost_stop` 秒**（預設 3）、
+  設定裡關掉、結束 GestureToy。
+- **不會亂點**：手剛進畫面 0.4 秒內、指尖或手掌在畫面邊上（4%：正在進來或離開）時的捏一律不點；點擊等 0.1 秒才送出，這段時間手不見了就取消；
+  兩次點擊至少隔 0.35 秒（拖曳的按下也算）；拖曳中手不見了**馬上放開**。這些數字刻意不給調。
+- **看得到它開著**：最上面一條紅黃色的橫幅「空中滑鼠開啟中」（開始時會把啟動器叫出來）；收成右邊一條時那一條變成紅黃色、閃得比較快。
+  控制游標的那隻手不觸發任何手勢；空中滑鼠開著時不導覽工具列。
+- **平台**：Windows 用 `SendInput`（`MOUSEINPUT`、`MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`，0～65535 對到整個虛擬桌面，
+  主螢幕的位置用 per-monitor DPI 讀，所以 125%／150% 縮放也對）；Linux 與測試只記錄（`DryRunMouse`）；
+  **macOS 還沒做**（`MacMouse` 會丟 `NotImplementedError`，TODO：Quartz `CGEventPost`，要「輔助使用」權限）。
+- 前景是「以系統管理員身分執行」的視窗時，Windows（UIPI）會擋掉模擬的滑鼠：空中滑鼠會停下來並說原因。
+
+![實驗室：空中滑鼠](screenshots/settings-lab.jpg)
 
 ## 效能
 
-每一格是純 Python。這台開發機（Linux）實測：一隻手、全部手勢都開，平均約 **30 µs／格**（p99 約 70 µs）；
-兩隻手約 70 µs；沒有手約 4 µs。自訂動作的 DTW 只在一段動作結束時算一次（5 次示範 × 32 點，約 1～2 ms）。
+每一格是純 Python。這台開發機（Linux）實測：一隻手、全部手勢都開，平均約 **40 µs／格**（p99 約 100 µs）；
+兩隻手約 70 µs；沒有手約 4 µs。手指組合 40 個全開（只開它們）平均約 34 µs／格（p99 約 60 µs），
+其中每隻手的幾何與姿勢分類本來就要算（什麼都沒綁也約 20 µs）——整族共用一個偵測器，沒綁任何一個時完全不跑。自訂動作的 DTW 只在一段動作結束時算一次（5 次示範 × 32 點，約 1～2 ms）。
 `python -m gesture_toy.gestures.library --bench` 可以在你的電腦上量；`tests/test_library_catalog.py` 用很寬的上限守著（平均 < 1 ms）。
 
 ## 已知限制
@@ -243,6 +458,8 @@ for ev in engine.update(frame):
 - **往前推／往回拉**只能從手變大變小看出來：手往前傾、往後靠也會變大變小；所以要先武裝、要在 0.6 秒內變 1.3 倍、手不能同時大幅橫移。
 - **畫圈**需要穩定的 30 fps：鏡頭掉到 15 fps 以下、或圈畫得太快（< 0.35 秒）時，指尖軌跡太稀，算不出轉了多少。
 - **揮手**誤觸風險高（視訊打招呼）；**向下滑**跟放下手很像。這兩個建議只綁無害的動作。
+- **手指組合**看的是每根手指伸直還是彎起：手側對鏡頭、手指互相擋住時最先看錯的是無名指與小指；
+  很難比的組合（表裡「高」）在真的鏡頭上會時靈時不靈。`1100` 左右滑是原本的 V 手勢（大拇指要收起），其他組合大拇指隨意。
 - **雙手**：兩隻手重疊、交叉時 MediaPipe 常跟丟一隻或左右對調；引擎會照上一格的位置把手分回去，但交叉的那一刻手勢會中斷。
   畫面沒有鏡像時 MediaPipe 的左右是反的——`EngineConfig(mirrored=False)`。
 - **自訂姿勢**的門檻是從你錄的樣本學的：錄的時候都很僵硬、角度都一樣，之後換個坐姿就會比較難觸發；
@@ -257,5 +474,12 @@ for ev in engine.update(frame):
 `test_library_static.py`（停住、只觸發一次、掉格、判錯、冷卻、亂動不觸發）、
 `test_library_motions.py`（每個動態手勢的「該觸發」與「不該觸發」、很多不同的人與速度）、
 `test_library_twohands.py`（雙手、左右手分配、縮放）、
+`test_library_fingers.py`（手指組合：每個組合 × 方向在很多人、左右手下都觸發；手型一直變、慢慢飄、別的組合、沒停住、收手、捏著、
+畫圈都不觸發；別名只觸發一次；設定檔與設定畫面收新名字、擋寫錯的組合；左右手的綁定一路到執行動作；效能）、
 `test_library_custom.py`（錄製流程、辨識沒看過的樣本、拒絕無關的、衝突、JSON 與版本）、
-`test_library_catalog.py`（目錄、覆寫檢查、每個內建手勢都觸發得了、效能、CLI、文件）。
+`test_library_catalog.py`（目錄、覆寫檢查、每個內建手勢都觸發得了、效能、CLI、文件）、
+`test_swipe_realism.py`（比較像真人的滑動的成功率、日常動作的誤觸、靈敏度、裁判的規則與原因）、
+`test_camera_coverage.py`（整個畫面、兩隻手、mirror 開關的左右手綁定）。
+用手操作工具列：`tests/test_navigator.py`（段落、加速、放開＝進入、點一下、捏太久取消、換頁、斜的不算、哪隻手、忙、收起時展開、食指模式）；
+空中滑鼠：`tests/test_air_mouse.py`（對應與邊、1€、點擊／拖曳／右鍵／捲動、頻率上限、手不見自動停、SendInput 的結構與座標）；
+接上 GestureToy：`tests/test_nav_runtime.py`（不跟手勢打架、鎖、雙手張開停空中滑鼠、端點、預設的啟動狀態、設定）。

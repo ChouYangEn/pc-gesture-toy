@@ -1,0 +1,48 @@
+name: 功能建議或新手勢（Feature request / new gesture）
+description: 想要它多做一件事，或想多一個能綁的手勢。
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        這是一個「保持小」的實驗：請先寫你遇到的情境，「沒有它的時候哪裡痛」比「要加什麼」更重要。
+        Keep it small: describe the situation and what hurts without it.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 種類 / Kind
+      options:
+        - 新手勢 / New gesture
+        - 新的動作種類（不是快捷鍵、CLI、網址、檔案、選單） / New action type
+        - 畫面、設定 / UI or settings
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 情境 / What are you trying to do
+      placeholder: 例：看影片時想不碰鍵盤就暫停，但「讚」在吃東西時常被誤觸。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想法 / Your idea
+      description: 你希望它怎麼運作。
+  - type: textarea
+    id: gesture_how
+    attributes:
+      label: 新手勢：怎麼比 / New gesture - how to make it
+      description: 一隻手或兩隻手、哪幾根手指、靜態姿勢還是動作（往哪個方向、多快）、要停多久。
+      placeholder: 例：右手比 V，往上滑一次（兩根手指一起，大約半秒）。
+  - type: textarea
+    id: gesture_bind
+    attributes:
+      label: 新手勢：想綁什麼 / New gesture - what it should trigger
+      placeholder: 例：下一首。
+  - type: textarea
+    id: gesture_risk
+    attributes:
+      label: 新手勢：會不會不小心比出來 / New gesture - accidental triggers
+      description: 日常生活裡（抓頭、喝水、打字、視訊時打招呼）會不會比出類似的手勢？內建的 30 個手勢、或「錄一個自己的手勢」做不到嗎？

@@ -116,6 +116,37 @@ class Platform(ABC):
         """註冊全域快捷鍵；回傳停止用的函式。不支援就回 None。"""
         return None
 
+    # ---- 「請結束」：安裝程式升級、解除安裝前的 --stop（gesture_toy/instance.py）----
+    def listen_for_stop(self, name: str, on_stop: Callable[[], None]) -> Callable[[], None] | None:
+        """建一個叫 ``name`` 的「請結束」訊號；有人發了就在另一條執行緒呼叫一次 ``on_stop``。
+
+        訊號在這個行程結束（或呼叫回傳的函式）之前都在：``is_listening`` 靠它判斷那一份還在不在。
+        不支援回 None。"""
+        return None
+
+    def request_stop(self, name: str) -> bool:
+        """發「請結束」給聽著 ``name`` 的那一份；沒有人在聽回 False。"""
+        return False
+
+    def is_listening(self, name: str) -> bool:
+        """還有沒有一份聽著 ``name``（它結束了就沒有）。"""
+        return False
+
+    def process_alive(self, pid: int, exe: str) -> bool:
+        """``pid`` 還活著、而且執行檔就是 ``exe``（pid 會被別的程式重用，所以一定比對執行檔）。"""
+        return False
+
+    def kill_process(self, pid: int, exe: str) -> bool:
+        """強制結束 ``pid``——只在它的執行檔就是 ``exe`` 時；結束了回 True。"""
+        return False
+
+
+def same_path(a: str, b: str) -> bool:
+    """兩個路徑是不是同一個檔（Windows 不分大小寫、``/`` 與 ``\\`` 一樣）。"""
+    if not a or not b:
+        return False
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
 
 def _creationflags(mode: str) -> int:
     if os.name != "nt":

@@ -21,7 +21,7 @@ from typing import Callable, Sequence
 
 from . import browsers
 from . import keys as keymod
-from .base import Platform, PlatformError, run_subprocess
+from .base import Platform, PlatformError, run_subprocess, same_path
 from .browsers import find_browser  # noqa: F401 — 舊的匯入位置（tests、其他模組）
 
 log = logging.getLogger(__name__)
@@ -64,6 +64,14 @@ MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 WM_QUIT = 0x0012
+
+# 「請結束」訊號（listen_for_stop）與 --stop 的最後手段（kill_process）
+EVENT_MODIFY_STATE = 0x0002
+SYNCHRONIZE = 0x00100000
+PROCESS_TERMINATE = 0x0001
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+WAIT_OBJECT_0 = 0x00000000
+WAIT_TIMEOUT = 0x00000102
 
 
 class MOUSEINPUT(Structure):
@@ -189,6 +197,23 @@ class _Win32Api:
         u.PostThreadMessageW.restype = w.BOOL
         k.GetCurrentThreadId.argtypes = ()
         k.GetCurrentThreadId.restype = w.DWORD
+        # 具名事件（「請結束」）與行程：HANDLE 是指標大小，restype 一定要設，不然 64 位元會被截成 int
+        k.CreateEventW.argtypes = (ctypes.c_void_p, w.BOOL, w.BOOL, w.LPCWSTR)
+        k.CreateEventW.restype = w.HANDLE
+        k.OpenEventW.argtypes = (w.DWORD, w.BOOL, w.LPCWSTR)
+        k.OpenEventW.restype = w.HANDLE
+        k.SetEvent.argtypes = (w.HANDLE,)
+        k.SetEvent.restype = w.BOOL
+        k.WaitForSingleObject.argtypes = (w.HANDLE, w.DWORD)
+        k.WaitForSingleObject.restype = w.DWORD
+        k.CloseHandle.argtypes = (w.HANDLE,)
+        k.CloseHandle.restype = w.BOOL
+        k.OpenProcess.argtypes = (w.DWORD, w.BOOL, w.DWORD)
+        k.OpenProcess.restype = w.HANDLE
+        k.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, POINTER(w.DWORD))
+        k.QueryFullProcessImageNameW.restype = w.BOOL
+        k.TerminateProcess.argtypes = (w.HANDLE, w.UINT)
+        k.TerminateProcess.restype = w.BOOL
 
         # 側邊欄：工作區、DPI、移動視窗。舊版 Windows 沒有的函式是 None（退回「當成 96 dpi」）。
         u.SystemParametersInfoW.argtypes = (w.UINT, w.UINT, ctypes.c_void_p, w.UINT)
@@ -543,3 +568,92 @@ class WindowsPlatform(Platform):
             u.PostThreadMessageW(state["tid"], WM_QUIT, 0, 0)
 
         return stop
+
+    # ---- 「請結束」：安裝程式的 --stop（gesture_toy/instance.py）----
+    def listen_for_stop(self, name: str, on_stop: Callable[[], None]) -> Callable[[], None] | None:
+        """具名的 manual-reset 事件。handle 一直開著到這個行程結束（或呼叫回傳的函式）：
+        ``is_listening`` 看得到它＝這一份還在。等待用 0.5 秒一圈，關 handle 的永遠是等待的那條執行緒。"""
+        k = self.api.kernel32
+        handle = k.CreateEventW(None, True, False, name)
+        if not handle:
+            log.warning("建不起「請結束」訊號 %s（錯誤碼 %s）：安裝程式只能等時間到再強制結束", name,
+                        ctypes.get_last_error())
+            return None
+        closing = threading.Event()
+
+        def wait() -> None:
+            fired = False
+            try:
+                while not closing.is_set():
+                    if fired:
+                        closing.wait(0.5)
+                    elif k.WaitForSingleObject(handle, 500) == WAIT_OBJECT_0:
+                        fired = True
+                        try:
+                            on_stop()
+                        except Exception:  # noqa: BLE001
+                            log.exception("收到「請結束」之後收尾失敗")
+            finally:
+                k.CloseHandle(handle)
+
+        thread = threading.Thread(target=wait, name="stop-signal", daemon=True)
+        thread.start()
+
+        def close() -> None:
+            closing.set()
+            thread.join(2.0)
+
+        return close
+
+    def request_stop(self, name: str) -> bool:
+        k = self.api.kernel32
+        handle = k.OpenEventW(EVENT_MODIFY_STATE, False, name)
+        if not handle:
+            return False
+        try:
+            return bool(k.SetEvent(handle))
+        finally:
+            k.CloseHandle(handle)
+
+    def is_listening(self, name: str) -> bool:
+        k = self.api.kernel32
+        handle = k.OpenEventW(SYNCHRONIZE, False, name)
+        if not handle:
+            return False
+        k.CloseHandle(handle)
+        return True
+
+    def _open_process(self, pid: int, exe: str, access: int):
+        """開 ``pid``——只在它的執行檔就是 ``exe`` 時（pid 會被重用）；不是或不在了回 None。"""
+        k, w = self.api.kernel32, self.api.w
+        handle = k.OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return None
+        buf = ctypes.create_unicode_buffer(32768)
+        size = w.DWORD(len(buf))
+        if not k.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) or not same_path(buf.value, exe):
+            k.CloseHandle(handle)
+            return None
+        return handle
+
+    def process_alive(self, pid: int, exe: str) -> bool:
+        k = self.api.kernel32
+        handle = self._open_process(pid, exe, SYNCHRONIZE)
+        if not handle:
+            return False
+        try:
+            return k.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
+        finally:
+            k.CloseHandle(handle)
+
+    def kill_process(self, pid: int, exe: str) -> bool:
+        k = self.api.kernel32
+        handle = self._open_process(pid, exe, PROCESS_TERMINATE | SYNCHRONIZE)
+        if not handle:
+            return False
+        try:
+            if not k.TerminateProcess(handle, 1):
+                return False
+            return k.WaitForSingleObject(handle, 5000) == WAIT_OBJECT_0
+        finally:
+            k.CloseHandle(handle)

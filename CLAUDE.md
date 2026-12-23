@@ -26,16 +26,28 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **文字 I/O 一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式的 `subprocess` 都帶 `encoding=`；
   讀設定檔用 `utf-8-sig`（吃 BOM）。擁有者的 Windows 系統編碼是 cp950，靠預設一定出事。`test_rules.py` 守著。
 - **鏡頭隱私**：影像只在記憶體裡，不寫檔、不編碼、不上網、不送給網頁（網頁只拿 21 個點）。
-  不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭預設關、UI 一定看得到開關狀態。
+  不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭啟動就開（擁有者決定的預設），但**只在套件與模型都已經在本機時**
+  （`runtime.camera_ready`；啟動時不為它連網，`[camera] enabled = false` 照樣不開、`--camera on` 才會順便下載）；UI 一定看得到開關狀態
+  （啟動時狀態那一疊是打開的、「鏡頭開啟中」）。
   唯一的對外連線是第一次下載模型（固定版本＋SHA-256）。
 - **不准放個人資料**：範例一律虛構（`C:/work/sandbox-app`、`C:/Users/me/…`、公開網站、example.com）；
   不放擁有者的名字、信箱、真的路徑。`config/actions.toml`（擁有者真正的設定）不進版控。
 - **.ps1、.bat 只能 ASCII**（Windows PowerShell 5.1 與 cmd.exe 都用 cp950 讀）；**.bat 一定 CRLF**（`.gitattributes` 守著，
   LF 結尾的 .bat 會被 cmd.exe 解析錯）、只用 `goto` 不用多行 `( )` 區塊（路徑裡有 `)` 就壞）。`tests/test_doctor.py` 掃這些。
+- **安裝程式（`packaging/gesture_toy.iss`，Inno Setup，照 KaraStrum／MuSheefacT 的做法，docs/build.md）**：
+  **AppId 永遠不准改**（升級、解除安裝靠它；`tests/test_packaging.py` 釘住）；「目前使用者」安裝、不要系統管理員；
+  升級與解除安裝前一律跑 `GestureToy.exe --stop`（`instance.py`：具名事件，**不加 HTTP 端點、token 不落地**）；
+  解除安裝只刪 GestureToy 自己寫的東西、只在叫 `GestureToy` 的資料夾、**使用者資料預設保留**（靜默一律保留，`/DELETEUSERDATA` 才刪），
+  找資料夾的規則跟 `paths.py` 一樣（`GESTURE_TOY_HOME` → `APPDATA`／`LOCALAPPDATA` 環境變數 → 已知資料夾）——改 `paths.py` 的位置或
+  新增寫進使用者資料夾的東西，要一起改 .iss 的刪除清單（測試會比對）。版本只在 `pyproject.toml`（＝`__init__.py`），
+  安裝檔名 `GestureToy-Setup-<版本>.exe`＋`.sha256`。.iss 是 UTF-8（build.ps1 編譯前轉 BOM＋CRLF）；`build.ps1`、`smoke_test.ps1` 是 ASCII。
+- **打包瘦身只在 `packaging/prune.py`**：每條規則寫理由；手部模型、網頁、範例設定、任何授權檔永遠不准拿掉（`NEVER`）。
+  拿掉什麼要靠 exe 的 `--selftest` 證明還能用。
 - **鏡頭是選配**：沒裝 OpenCV／MediaPipe 時其他功能一定要照常；`import cv2`／`mediapipe` 只能出現在真的開鏡頭的那條路上。
 - **平台相關的東西只在 `gesture_toy/platform/`**：Windows 的 Win32（ctypes）在 `win32.py`，其他系統與測試用 `dryrun.py`，
   選檔視窗在 `dialogs.py`。游標、主螢幕、搬視窗、拿掉工作列按鈕也是平台層的方法（`cursor_pos`、`primary_screen`、
-  `place_window`、`set_tool_window`）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
+  `place_window`、`set_tool_window`）。實驗室的空中滑鼠動游標、按鍵只在 `platform/mouse.py`（Windows `SendInput`、其他 dry-run、
+  macOS 是丟 `NotImplementedError` 的 stub）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
   之後要支援 macOS：加一個 `platform/macos.py`，不要把 Windows 的假設寫進別的地方。
 - **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
   測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
@@ -48,25 +60,32 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - **commit 訊息用英文**，標題寫「為什麼」不是「改了什麼」，內文補充細節。有 AI 參與的 commit 照實加署名。
 - 技術棧：Python 3.11+、FastAPI、Uvicorn、原生 JS／CSS。**沒有 SPA 框架、沒有 build step**、不從網路載字型或腳本（CSP 也不准）。
 - 網頁裡設定檔來的字一律 `textContent`，`innerHTML` 只放 `icons.js` 自己寫死的 SVG（`tests/test_web.py` 掃）。
-- 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來；
+- 網頁：`settings.js`（設定畫面）與 `practice.js`（練習場、手勢盒）是兩個獨立的疊層，由 `app.js` 的 core 叫起來
+  （`lab.js` 用 `window.GTSettingsExtra` 往設定畫面加「用手操作工具列」「實驗室」兩頁；`nav.js` 畫用手操作的焦點、空中滑鼠的橫幅）；
   開著時要告訴 server（`POST /api/ui/panel`）：外殼不自動收起、練習場裡手勢不執行。
 - 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、對話框、抽屜、顯示／收起），畫面是 layout 的事——
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
   動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
 - 一個概念一個地方：
-  **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：30 個內建＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
+  **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：70 個內建（含手指組合 `fingers.*`，`finger_swipes.py`）＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
   鏡頭的手怎麼接進去、引擎的參數、評估哪些（有綁的；練習場全部）只在 `gestures/link.py`；
   `gestures/detector.py`（一隻手的武裝動畫、沒滑成的原因）與 `gestures/hands.py`（兩隻手、捏、指標）只給畫面用，**不執行動作**
-  （一個動作只會觸發一次：`tests/test_gesture_link.py`）；
+  （一個動作只會觸發一次：`tests/test_gesture_link.py`）；武裝後「算不算滑動」只在 `gestures/strokes.py`
+  （`SwipeJudge`：手勢庫與偵測器共用，練習場說的原因跟真的觸發一致）；
   能綁的名字、舊名字（`swipe_up` → `motion.swipe_up`、`both_palms` → `two.both_open`）只在 `gestures/registry.py`
   （設定畫面、驗證器、模擬都讀它）；手勢庫不是執行緒安全的：鏡頭執行緒與 server 執行緒共用 `runtime._det_lock`；
   查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
+  **用手操作工具列**（捏住上下選、放開進入、左右換頁）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
+  網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
+  **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
 - 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫（武裝、四個滑動、`both_hold`）；
-  逐個手勢的在 `[gestures.params]`（手勢庫的 `validate_overrides` 檢查）。改預設值要跑 `test_detector.py` 與 `test_library_*.py`。
+  滑動那幾個數字的起點是 `[gestures] sensitivity`（easy｜normal｜strict，`detector.PRESETS`；預設 easy）。
+  逐個手勢的在 `[gestures.params]`（手勢庫的 `validate_overrides` 檢查）。改預設值要跑 `test_detector.py`、`test_library_*.py`
+  與 `test_swipe_realism.py`（比較像真人的滑動的成功率下限、日常動作的誤觸上限；數字用 `python -m gesture_toy.gestures.swipelab` 量）。
 - 錄自訂手勢的端點（`/api/gestures/record/*`、`/api/gestures/custom/{id}/*`）只動 `gestures/` 裡的數字檔：id 過 `custom.ID_RE`、
   沒開鏡頭不能錄、錄的時候什麼都不觸發（docs/security.md「自訂手勢」）。
 
@@ -78,6 +97,7 @@ gesture_toy/
   doctor.py     環境檢查（start.bat 呼叫；只用標準庫）；Python 範圍 PY_MIN／CAMERA_PY_MAX（start.bat 用同一組數字）
   paths.py      你的設定、備份、圖示、本機狀態放在哪；第一次複製範例、搬舊的 config/actions.toml
   selftest.py   --selftest：這一份程式本身（打包好的 exe 建完一定跑）
+  instance.py   一份在跑的 GestureToy：「請結束」訊號、run 檔、--stop（安裝程式升級與解除安裝前用）
   config.py     設定檔讀取與驗證（讀寫共用）；resolve_binding
   settings.py   設定畫面的寫入（tomlkit、保留註解、版本、備份、匯入匯出）
   icons.py      自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
@@ -87,17 +107,22 @@ gesture_toy/
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
   events.py     執行緒 → asyncio → SSE
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
-  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）
+  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
-                landmarks、detector（武裝動畫）、hands（兩隻手、捏、指標）、camera（選配）、model、synthetic
-  web/          index.html、app.css＋orbs.css＋settings.css＋practice.css、app.js（核心）＋orbs.js／grid.js（版面）＋
-                settings.js＋practice.js、icons.js、favicon.svg
+                landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
+                navigator（用手操作工具列：只送 nav 事件）、camera（選配）、model、
+                synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
+  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
+  web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
+                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js、icons.js、favicon.svg
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
-tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-exe.bat（自己建 exe）
-packaging/                    GestureToy.exe：PyInstaller spec、入口 launcher.py、圖示、授權清單、CI 報告工具（docs/build.md）
-.github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、上傳 zip、發 prerelease
+tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）
+packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單（notices.py＋
+                              third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
+                              安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
+.github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
 docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
@@ -110,10 +135,27 @@ python -m gesture_toy --doctor         # 檢查環境（start.bat 先跑它；--
 python -m gesture_toy --check          # 只檢查設定檔
 python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
 python -m gesture_toy --selftest out.txt  # 檢查這一份程式（exe：GestureToy.exe --selftest out.txt）
-tools\build-exe.bat                    # 在 Windows 上建 dist\GestureToy\GestureToy.exe（docs/build.md）
+python -m gesture_toy --stop           # 請同一個資料夾在跑的那一份結束（安裝程式用；docs/security.md）
+tools\build-installer.bat              # 在 Windows 上建 dist\GestureToy-Setup-<版本>.exe（docs/build.md）
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\smoke_test.ps1   # 試裝、跑、升級、解除安裝（不碰真的設定）
 python -m pytest                       # 全部測試（不需要鏡頭、不送真的按鍵、幾秒內跑完）
+GESTURE_TOY_E2E=1 python -m pytest tests/test_e2e.py   # 端到端：Chromium 點真的網頁（dry-run），主控台零錯誤（要 Node＋Playwright）
 node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node＋playwright）
 ```
+
+## 開源（公開 repo）
+
+這個 repo 是公開的，**歷史也是**：寫進 commit 的東西刪掉了還是看得到。
+
+- 給外人看的文件：[CONTRIBUTING.md](CONTRIBUTING.md)（開發、規矩、怎麼加動作與手勢、PR）、[SECURITY.md](SECURITY.md)
+  （私下回報漏洞，不放信箱）、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)、`.github/ISSUE_TEMPLATE/`（回報問題、功能建議或新手勢）、
+  `.github/PULL_REQUEST_TEMPLATE.md`。規矩改了，CONTRIBUTING 的表一起改。
+- 個資守門員（`tests/test_rules.py`）：`test_no_personal_data_in_repo` 掃 **git 會公開的每一個文字檔**（追蹤的＋沒被 .gitignore
+  擋的），抓真的使用者資料夾（Windows／macOS／Linux）、example 網域以外的信箱、各家 token 與私鑰、Claude session 連結、
+  Windows 預設電腦名稱、內網 IP、高亂度的長字串；`test_personal_data_rules_catch_real_looking_data` 釘住正反例；
+  `test_images_carry_no_metadata` 擋截圖裡的 EXIF／XMP；`test_gitignore_keeps_local_state_out` 確認設定、狀態、venv、
+  建置產物、模型、log、`.env` 不會被 `git add`。誤判了就改虛構的範例或補正反例，**不要放寬成什麼都過**。
+- 不寫進 repo 的：擁有者或任何人的名字（GitHub 帳號只出現在網址與發行者欄位）、信箱、真的路徑、帳號、私人專案的名字與內容。
 
 ## 測試
 
@@ -122,7 +164,18 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 - 偵測器：`tests/test_detector.py` 用 `gestures/synthetic.py` 產生的關鍵點序列（武裝、逾時、四個方向、慢慢飄、抖動、
   掉格、模糊消失、跳動、冷卻）；`tests/test_hands.py` 用 `frames2` 測兩隻手、捏的 hysteresis、指標、雙手張開、左右手、
   沒滑成的原因。新的手勢規則一定先寫一個「該觸發」和一個「不該觸發」的序列。
+- 滑動好不好滑：`tests/test_swipe_realism.py`（`library/realistic.py` 的真人滑動＋鏡頭模型，`swipelab` 走鏡頭的路）；
+  鏡頭偵測範圍與左右手：`tests/test_camera_coverage.py`（兩隻手、整個畫面、mirror 開關的左右手綁定）。
+- 網頁端到端：`tests/e2e/e2e.cjs`（`tests/test_e2e.py` 叫它；`GESTURE_TOY_E2E=1` 才跑、沒有 Chromium 自動 skip）：真的起 dry-run 的
+  GestureToy（鏡頭關、`--fake-camera` 各一份），點遍球、設定的每一種動作與流程、手勢分頁、練習場、手勢盒、小地圖、錄自訂手勢、
+  用手操作工具列（nav 事件從頁面的 EventSource 注入）、實驗室；**主控台錯誤一律算失敗**（故意要 409／422 的那一步用 `allow()`）。
+  改網頁就跑它；畫面疊層的順序另外有 `test_web.py` 的靜態檢查。
 - 外殼：`tests/test_shell.py` 用假的時鐘、假的游標測滑鼠碰邊的狀態機，用 dry-run 平台測展開／收起的順序。
+- 用手操作工具列：`tests/test_navigator.py`（合成的捏的軌跡：段落、加速、放開、點一下、取消、換頁、哪隻手、食指模式）；
+  空中滑鼠：`tests/test_air_mouse.py`（DryRunMouse、SendInput 的結構與座標）；接上 runtime、端點、預設的啟動狀態：`tests/test_nav_runtime.py`。
 - 設定：`tests/test_settings.py`（保留註解、同一個驗證器、版本衝突、備份、匯入匯出、圖示路徑、端點都要 token）。
 - 平台：測試一律 `DryRunPlatform`；`win32.py` 只驗結構大小與按鍵序列。真的 SendInput、視窗聚焦、鏡頭只能在 Windows 上手動驗。
 - server：`TestClient(app, base_url="http://127.0.0.1:8765")`（Host 檢查會擋掉預設的 `testserver`）。
+- 安裝程式與 `--stop`：`tests/test_instance.py`（dry-run 的「請結束」訊號在同一個行程裡對話；win32.py 用假的 kernel32）；
+  `tests/test_packaging.py` 用讀的驗 `.iss`、`build.ps1`、`smoke_test.ps1`、workflow 彼此一致（AppId、版本、檔名、刪除清單、
+  [Code] 只呼叫認得的函式）。Inno Setup 只能在 Windows 上跑：真的編、真的裝是 CI 的「Build the installer」與冒煙測試。

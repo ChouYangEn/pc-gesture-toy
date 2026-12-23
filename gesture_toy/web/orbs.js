@@ -15,6 +15,8 @@
 //   layout.gesture(ev, meta)         手勢觸發了
 //   layout.actionStart(id) / actionDone(id, ok)
 //   layout.drawer(open)              輸出抽屜開關了
+//   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
+//   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
 //
 // 動畫：CSS transform ＋ 這裡算出來的彈簧曲線（CSS linear()，沒有函式庫）；prefers-reduced-motion 一律不播。
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -68,6 +70,7 @@
 
     let glyphName = '';
     let lockShown = false;  // 狀態那一疊畫的時候手勢鎖是什麼（變了就重畫）
+    let airShown = false;   // 空中滑鼠是不是開著（一樣：變了就重畫）
     let kbd = false;        // 最近是用鍵盤（才畫焦點圈、移動時才跳名字）；一碰滑鼠就關掉
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
@@ -501,7 +504,7 @@
       priv.hidden = !st.privacy;
       words.append(b, sm, priv);
       cam.append(lens, words);
-      head.append(cam);
+      head.append(cam, coverageBox());
 
       let i = 0;
       const add = (icon, label, sub, meta, action, color) => {
@@ -537,6 +540,7 @@
       const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
         : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
       const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
+      camRow.dataset.navGuard = 'camera'; // 用手捏「進入」關不了鏡頭（關了就沒有手勢能把它開回來）
       camRow.setAttribute('role', 'switch');
       camRow.setAttribute('aria-checked', st.on ? 'true' : 'false');
       if (!st.supported && !inst.available) camRow.classList.add('is-disabled');
@@ -565,6 +569,22 @@
         lk, () => core.run('ui.lock'), '#fbbf24');
       lockRow.setAttribute('role', 'switch');
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');
+      // 用手操作工具列（nav.js）：在這裡說一次怎麼用；空中滑鼠（實驗室）打開了才出現，開關就在這裡
+      if ((S.config.navigation || {}).enabled !== false) {
+        add('pinch', '用手操作工具列', '捏住上下選・放開進入・左右換頁', null, () => { close(); core.openSettings({ view: 'navigation' }); }, '#22d3ee');
+      }
+      airShown = !!(S.air && S.air.active);
+      if ((S.config.air_mouse || {}).enabled) {
+        const am = el('span', 'o-switch');
+        am.setAttribute('aria-hidden', 'true');
+        am.dataset.on = airShown ? 'true' : 'false';
+        am.append(el('span', 'o-switch-knob'));
+        const keys = ((S.config.air_mouse || {}).hotkey || []).join('+');
+        const airRow = add('cursor', '空中滑鼠（實驗室）', airShown ? '開著：食指移動游標 · Esc 停' : '關著 · ' + (keys || '按這裡') + ' 開始',
+          am, () => core.api('/api/lab/air-mouse', { on: !(S.air && S.air.active) }).catch((e) => core.toast('err', e.message)), '#fbbf24');
+        airRow.setAttribute('role', 'switch');
+        airRow.setAttribute('aria-checked', airShown ? 'true' : 'false');
+      }
       add('target', '練習場', '看得到偵測到什麼、一步一步練，不會真的執行', null, () => { close(); core.openPanel('practice'); }, '#a3e635');
       add('box', '手勢盒', '用食指指、捏一下就執行（' + (((S.config.gesture_box || {}).menu && S.config.actions[S.config.gesture_box.menu]) ? S.config.actions[S.config.gesture_box.menu].label : '—') + '）',
         null, () => { close(); core.openPanel('box'); }, '#e879f9');
@@ -584,6 +604,56 @@
       feed.append(ol);
       list.append(feed);
       renderFeedInto(ol, 5);
+    }
+
+    // 鏡頭的整個畫面（小地圖）：每隻手一個點（左／右）。上面那顆圓是放大、跟著手走的畫面，偵測本身是整個畫面、兩隻手：
+    // 這裡讓人一眼看到。只有座標（手掌中心），沒有影像。
+    function coverageBox() {
+      const box = el('div', 'o-cover');
+      const map = el('div', 'o-cover-map');
+      map.id = 'o-cover-map';
+      map.setAttribute('aria-hidden', 'true');
+      ['left', 'right'].forEach((h) => {
+        const dot = el('span', 'o-cover-dot');
+        dot.dataset.hand = h;
+        dot.textContent = h === 'left' ? '左' : '右';
+        dot.hidden = true;
+        map.append(dot);
+      });
+      const text = el('div', 'o-cover-text');
+      const b = el('b');
+      b.id = 'o-cover-count';
+      const sm = el('small');
+      sm.id = 'o-cover-note';
+      text.append(b, sm);
+      box.append(map, text);
+      return box;
+    }
+    function updateCoverage() {
+      const map = $('#o-cover-map');
+      if (!map) return;
+      const on = core.camOn();
+      const hands = on ? (S.hands || []).filter((h) => h.points && h.points.length === 21) : [];
+      const ar = String(S.aspect || 4 / 3);
+      if (map.dataset.ar !== ar) { map.dataset.ar = ar; map.style.aspectRatio = ar; }
+      ['left', 'right'].forEach((h) => {
+        const dot = map.querySelector('.o-cover-dot[data-hand="' + h + '"]');
+        const hd = hands.find((x) => x.hand === h);
+        dot.hidden = !hd;
+        if (!hd) return;
+        const c = [0, 5, 9, 13, 17].reduce((a, i) => [a[0] + hd.points[i][0] / 5, a[1] + hd.points[i][1] / 5], [0, 0]);
+        dot.style.left = (Math.min(1, Math.max(0, c[0])) * 100).toFixed(1) + '%';
+        dot.style.top = (Math.min(1, Math.max(0, c[1])) * 100).toFixed(1) + '%';
+      });
+      const preview = ((S.config || {}).camera || {}).preview !== false;
+      let count = '鏡頭關著';
+      if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
+      const size = /(\d+×\d+)/.exec(S.camera.message || '');
+      const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
+        : '偵測整個畫面、兩隻手' + (size ? '（' + size[1] + '）' : '') + '；上面的圓只是放大跟著手';
+      setText($('#o-cover-count'), count);
+      setText($('#o-cover-note'), note);
+      map.parentNode.dataset.n = String(hands.length);
     }
 
     function openStatus(how) {
@@ -762,6 +832,7 @@
 
       show(opts) {
         if (opts.menu && S.config.actions[opts.menu]) openMenuById(opts.menu);
+        else if (opts.status && !open) openStatus('boot'); // 啟動時：鏡頭狀態、手勢清單、「鏡頭開啟中」一眼看得到
         if (opts.animate) rise(); else { cancelAnims(); rootEl().classList.remove('is-sunk'); }
         setTimeout(() => {
           if (zone === 'stack' && rows[sel]) rows[sel].el.focus({ preventScroll: true });
@@ -867,7 +938,7 @@
             setText($('#o-cam-sub'), st.sub);
             $('#o-cam-privacy').hidden = !st.privacy;
             const sw = $('#o-cam-switch');
-            if (sw.dataset.on !== String(st.on) || lockShown !== S.locked) renderStack(false);
+            if (sw.dataset.on !== String(st.on) || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
           }
         }
       },
@@ -884,6 +955,7 @@
         const big = open && open.kind === 'status' && $('#o-cam-canvas');
         if (big) {
           core.drawHand(big, 112, color, 2.4);
+          updateCoverage();
           const arc = $('#o-stack-head .o-cam-ring .o-arc');
           if (arc) { arc.style.strokeDashoffset = off; arc.style.opacity = vis; }
         }
@@ -915,6 +987,46 @@
       drawer(isOpen) {
         $('#o-out').hidden = !S.lastOutput;
         $('#o-out').classList.toggle('is-active', isOpen);
+      },
+
+      // ---------------------------------------------------------------- 用手操作（nav.js，server 的 nav 事件）
+      // 跟鍵盤是同一套，所以行為一定一樣：move ±n＝↑↓ 按 n 下、page in＝←（打開選項、展開子選單）、
+      // page out＝→（退回一層）、activate＝Enter、point y＝（食指模式）直接移到清單的那個位置（0～1）。
+      nav(op, arg) {
+        const key = (k) => this.onKey({ key: k, preventDefault() {} });
+        if (op === 'move') {
+          for (let i = 0; i < Math.abs(arg); i++) key(arg > 0 ? 'ArrowDown' : 'ArrowUp');
+        } else if (op === 'page') {
+          key(arg === 'in' ? 'ArrowLeft' : 'ArrowRight');
+        } else if (op === 'activate') {
+          const r = zone === 'stack' && open ? rows[sel] : null;
+          if (r && r.el.dataset.navGuard === 'camera' && core.camOn()) {
+            core.toast('info', '用手關不了鏡頭（關了就沒辦法用手開回來）：按 C 或用滑鼠點');
+            return this.navInfo();
+          }
+          key('Enter');
+        } else if (op === 'point') {
+          const info = this.navInfo();
+          const target = Math.min(info.count - 1, Math.max(0, Math.floor(arg * info.count)));
+          if (target !== info.index) this.nav('move', target - info.index);
+        }
+        return this.navInfo();
+      },
+      // 現在焦點在哪一排、第幾個、叫什麼（給提示那一行）；狀態球算 rail 的第 0 個
+      navInfo() {
+        if (zone === 'stack' && open && rows.length) {
+          const r = rows[sel];
+          const b = r && r.el.querySelector('b');
+          return { zone: 'stack', index: sel, count: rows.length, label: b ? b.textContent : '',
+            kind: r && r.a ? r.a.type : 'status' };
+        }
+        const o = orbs[focusOrb];
+        return { zone: 'rail', index: focusOrb + 1, count: orbs.length + 1,
+          label: focusOrb === -1 ? '鏡頭與手勢' : o ? o.a.label : '', kind: focusOrb === -1 ? 'status' : o ? o.a.type : '' };
+      },
+      navTarget() {
+        if (zone === 'stack' && open && rows[sel]) return rows[sel].el;
+        return focusOrb === -1 ? $('#o-status-orb') : orbs[focusOrb] && orbs[focusOrb].btn;
       },
     };
   };

@@ -746,6 +746,7 @@
     setCamera(st.camera);
     if (st.shell && st.shell.mode === 'strip') setStrip(true);
     S.locked = !!st.locked;
+    if (nav) nav.applyState(st);
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
@@ -777,6 +778,11 @@
         break;
       case 'gesture': onGesture(ev); break;
       case 'action': onAction(ev); break;
+      case 'nav': if (nav) nav.onEvent(ev); break; // 用手操作工具列（nav.js）
+      case 'air_mouse': // 實驗室的空中滑鼠（nav.js 畫那一條；設定的實驗室頁跟著更新）
+        if (nav) nav.onEvent(ev);
+        if (settings && settings.onEvent) settings.onEvent(ev);
+        break;
       case 'camera_install': onCameraInstall(ev); break;
       case 'ui':
         if (ev.op === 'show') { setStrip(false); setVisible(true, { menu: ev.menu }); }
@@ -828,6 +834,12 @@
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
     if (onModalKey(e)) return;
+    // 抽屜疊在設定、練習場上面（在那裡試跑的指令）：Esc 先關它，不要退回上一頁
+    if (e.key === 'Escape' && drawerOpen() && ((settings && settings.isOpen()) || (practice && practice.isOpen()))) {
+      e.preventDefault();
+      closeDrawer();
+      return;
+    }
     if (settings && settings.isOpen()) { settings.onKey(e); return; }
     if (practice && practice.isOpen()) { practice.onKey(e); return; }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -864,6 +876,7 @@
     }
     if (practice) practice.frame(now);
     if (settings && settings.frame) settings.frame(now);
+    if (nav) nav.frame(now);
     requestAnimationFrame(frame);
   }
 
@@ -882,6 +895,9 @@
     practice.open(name, opts);
   }
 
+  // ---------------------------------------------------------------- 用手操作工具列、空中滑鼠的畫面（nav.js）
+  let nav = null;
+
   // 設定畫面存檔後：server 會推 config 事件（畫面重畫），這裡只是把新的狀態補上
   function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
 
@@ -891,6 +907,7 @@
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
     openSettings, settingsSaved, iconImg, token, openPanel,
     TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion,
+    layout: () => layout,
   };
 
   // ---------------------------------------------------------------- 開始
@@ -903,10 +920,12 @@
     $('#edge-strip').addEventListener('click', () => api('/api/ui/show', {}).catch(() => {}));
     $('#banner-close').addEventListener('click', () => { $('#banner').hidden = true; });
     document.addEventListener('keydown', onKey);
+    if (window.GTNav) nav = window.GTNav(core);
     api('/api/state').then((st) => {
       applyState(st);
       document.body.classList.remove('is-booting');
-      layout.show({ animate: true });
+      // [app] start_view = "status"（預設）：一打開就看得到鏡頭狀態、手勢、「鏡頭開啟中」
+      layout.show({ animate: true, status: st.config.start_view === 'status' });
       connect();
     }).catch((e) => { if (e.message !== 'forbidden') toast('err', '連不上 GestureToy：' + e.message); });
     requestAnimationFrame(frame);

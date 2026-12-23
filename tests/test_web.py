@@ -22,9 +22,12 @@ HTML = (WEB / "index.html").read_text(encoding="utf-8")
 def test_index_has_both_layouts_and_loads_layouts_before_the_core():
     assert 'id="orbs-root"' in HTML and 'id="grid-root"' in HTML
     scripts = re.findall(r'<script src="/static/([\w.]+)"', HTML)
-    assert scripts == ["icons.js", "grid.js", "orbs.js", "settings.js", "practice.js", "app.js"]  # defer 照順序：layout 先登記
+    # defer 照順序：layout 先登記；fingers.js（手指組合的選擇器）給 settings.js、practice.js 用，要在它們前面
+    assert scripts == ["icons.js", "grid.js", "orbs.js", "fingers.js", "settings.js", "practice.js", "nav.js", "lab.js",
+                       "app.js"]
     assert all(re.search(r"<script [^>]*\bdefer\b", tag) for tag in re.findall(r"<script [^>]*>", HTML))
-    assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css"]
+    assert re.findall(r'href="/static/([\w.]+\.css)"', HTML) == ["app.css", "orbs.css", "settings.css", "practice.css",
+                                                                "nav.css"]
 
 
 def test_every_static_file_is_served(client):
@@ -101,3 +104,35 @@ def test_every_gesture_endpoint_the_pages_call_exists(client):
     assert called <= routes
     for verb in ("rename", "delete"):
         assert f"'/{verb}'" in text and f"/api/gestures/custom/{{gid}}/{verb}" in routes
+
+
+def _z(css: str, selector: str) -> int:
+    m = re.search(re.escape(selector) + r"\s*\{[^}]*?\bz-index:\s*(\d+)", css)
+    assert m, selector
+    return int(m.group(1))
+
+
+def test_toasts_and_the_output_drawer_stay_above_the_settings_and_practice_sheets():
+    """側邊欄 440 px 寬：設定那一片蓋住整個視窗。提示（存好了、存不了、設定檔被改過了…）與「存檔並試跑」的輸出抽屜
+    以前都在它底下，等於沒有（tests/e2e 找到的）。對話框還是最上面。"""
+    css = {p.name: p.read_text(encoding="utf-8") for p in WEB.glob("*.css")}
+    settings_z = _z(css["settings.css"], ".set ")
+    practice_z = _z(css["practice.css"], ".pr ")
+    toasts_z = _z(css["app.css"], ".toasts ")
+    modal_z = _z(css["app.css"], ".modal-layer ")
+    assert max(settings_z, practice_z) < toasts_z < modal_z
+    drawer_over = _z(css["settings.css"], "body.has-settings .drawer, body.has-practice .drawer ")
+    assert drawer_over > max(settings_z, practice_z)
+    # 同樣的權重，後載入的贏：這條規則要在 orbs.css（版面自己的抽屜 z-index）之後
+    order = re.findall(r'href="/static/([\w.]+\.css)"', HTML)
+    assert order.index("settings.css") > order.index("orbs.css")
+    app_js = (WEB / "app.js").read_text(encoding="utf-8")
+    on_key = app_js[app_js.index("function onKey(e)"):]
+    assert on_key.index("closeDrawer()") < on_key.index("settings.onKey(e)")  # Esc 先關疊在上面的抽屜
+
+
+def test_pinch_navigation_is_ignored_while_a_sheet_covers_the_toolbar():
+    nav_js = (WEB / "nav.js").read_text(encoding="utf-8")
+    block = re.search(r"const BLOCKING = \[([^\]]*)\]", nav_js)
+    assert block and {"'has-modal'", "'has-settings'", "'has-practice'"} <= {x.strip() for x in block.group(1).split(",")}
+    assert "BLOCKING.some(" in nav_js[nav_js.index("const canNav"):nav_js.index("const canNav") + 400]

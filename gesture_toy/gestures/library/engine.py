@@ -24,6 +24,7 @@ from typing import Iterable
 from ..detector import DetectorConfig
 from .catalog import BY_ID, catalog, params_for
 from .custom import CustomError, CustomGesture, CustomStore, MotionModel, PoseModel, Segmenter, ext5, trajectory
+from .finger_swipes import FingerSwipes, mask_of
 from .frame import Frame, GestureEvent, Hand
 from .geometry import HandGeometry
 from .motions import Circle, ClutchMotions, PinchDrag, VSwipe, Wave
@@ -130,7 +131,7 @@ class GestureEngine:
 
     def _new_dets(self) -> dict:
         return {"hold": PoseHold(), "clutch": ClutchMotions(), "circle": Circle(), "wave": Wave(),
-                "vswipe": VSwipe(), "pinch": PinchDrag(), "custom": CustomMotions(self.cfg)}
+                "vswipe": VSwipe(), "fingers": FingerSwipes(), "pinch": PinchDrag(), "custom": CustomMotions(self.cfg)}
 
     # ------------------------------------------------------------ 設定
 
@@ -265,6 +266,16 @@ class GestureEngine:
         for d in self._two:
             d.reset()
         self._cooldown.clear()
+
+    def interrupt(self, hand: str, t: float) -> None:
+        """這隻手在做別的事（例如捏住操作工具列，``gestures/navigator.py``）：它進行中的武裝、停住、準備全部作廢，
+        就像別的手勢剛觸發了一樣（``consumed_by_fire``），但不觸發任何東西、不進冷卻。
+        不然「張開手舉起來（武裝了）→ 捏住選一個 → 放開 → 把手移開」的最後那一下會被當成滑動，一個動作做了兩件事。"""
+        slot = self.slots.get(hand)
+        if slot is None:
+            return
+        for d in self._dets[hand].values():
+            d.consumed_by_fire(t, slot, self, False)
 
     def emit(self, name: str, hand: str, conf: float, phase: str, data: dict, t: float) -> None:
         self._events.append(GestureEvent(name, hand, conf, phase, data, t))
@@ -421,7 +432,8 @@ class GestureEngine:
                 g = s.geom
                 d.update(pose=s.label, confidence=round(s.conf, 3),
                          center=[round(v, 4) for v in g.center_norm], palm=round(g.palm, 4),
-                         fingers={f: round(v, 3) for f, v in g.ext.items()}, pinched=s.pinched)
+                         fingers={f: round(v, 3) for f, v in g.ext.items()}, pinched=s.pinched,
+                         mask=mask_of(s.classifier.states))  # 四根手指的組合（"1100"）；有一根不確定＝None
             dets = self._dets[name]
             hold = dets["hold"]
             if "hold" in self._active and hold.cur is not None and hold.started:
@@ -430,6 +442,10 @@ class GestureEngine:
                              "fired": hold.fired}
             if "clutch" in self._active:
                 d["clutch"] = dets["clutch"].snapshot(t, self)
+            if "fingers" in self._active:
+                fs = dets["fingers"].snapshot(t, self)
+                if fs is not None:
+                    d["finger_swipe"] = fs  # 手指組合：停住中（progress）或準備好了（可以滑）
             pd = dets["pinch"]
             if "pinch" in self._active and pd.state == "active":
                 d["drag"] = pd.data()

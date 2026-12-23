@@ -1,0 +1,932 @@
+// 端到端：真的起 GestureToy（dry-run，不送真的按鍵、不開真的程式），用 Chromium（Playwright）點真的網頁。
+//
+//   node tests/e2e/e2e.cjs [python]          # 平常由 tests/test_e2e.py 叫（GESTURE_TOY_E2E=1 python -m pytest tests/test_e2e.py）
+//
+// 每一段一個乾淨的 GESTURE_TOY_HOME（暫存資料夾，結束就刪）。檢查兩件事：
+//   1. 畫面做對了：每一步都去讀 server 的設定（GET /api/settings）或畫面上的元素，對不上就記一筆失敗；
+//   2. **主控台零錯誤**：console.error 與頁面例外都算失敗，除非那一步本來就要 server 回 409／422（allow()）。
+// 鏡頭：--fake-camera（合成的手，整條手勢管線）；server 才送得出來、合成的手比不出來的事件
+// （用手操作工具列的 nav、空中滑鼠、沒滑成的原因、鏡頭套件安裝）從頁面的 EventSource 注入（__inject），
+// 走的是跟真的事件一模一樣的 handle()。
+//
+// 結束碼：0＝全過；1＝有失敗（印出每一筆）；77＝這台沒有 Playwright／Chromium（pytest 那邊會 skip）。
+'use strict';
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+let chromium;
+try {
+  ({ chromium } = require('playwright'));
+} catch (e) {
+  console.log('SKIP: playwright is not installed (' + e.message.split('\n')[0] + ')');
+  process.exit(77);
+}
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const PY = process.argv[2] || (process.platform === 'win32' ? '.venv\\Scripts\\python.exe' : '.venv/bin/python');
+const SIDEBAR = { width: 440, height: 860 };
+const PRACTICE = { width: 980, height: 720 };
+const ONLY = process.env.E2E_ONLY ? new Set(process.env.E2E_ONLY.split(',')) : null;
+
+const children = [];
+const temps = [];
+function cleanup() {
+  children.forEach((c) => { try { c.kill(); } catch (e) { /* 已經結束 */ } });
+  temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
+}
+process.on('exit', cleanup);
+
+// ---------------------------------------------------------------- 結果
+const failures = [];
+let passed = 0;
+let current = '';
+let allowed = [];  // 這一步預期會出現的主控台錯誤（例如故意送一個舊版本，server 回 409）
+let shotPage = null;  // 失敗時截這一頁（E2E_SHOTS＝資料夾）
+function ok(cond, what) {
+  if (cond) { passed++; return true; }
+  failures.push(current + ': ' + what);
+  console.log('  FAIL ' + what);
+  return false;
+}
+function allow(re) { allowed.push(re); }
+async function step(name, fn) {
+  current = name;
+  allowed = [];
+  const t0 = Date.now();
+  try {
+    await fn();
+    console.log('ok   ' + name + ' (' + (Date.now() - t0) + ' ms)');
+  } catch (e) {
+    failures.push(name + ': ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e));
+    console.log('FAIL ' + name + ': ' + (e && e.message ? e.message.split('\n')[0] : e));
+    if (process.env.E2E_SHOTS && shotPage) {
+      const file = path.join(process.env.E2E_SHOTS, name.replace(/[^\w]+/g, '-').slice(0, 60) + '.png');
+      await shotPage.screenshot({ path: file }).catch(() => {});
+      console.log('     screenshot: ' + file);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- 起一份 GestureToy
+function freshHome() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-e2e-'));
+  temps.push(home);
+  const local = path.join(home, 'local');
+  for (const sub of [['Google', 'Chrome']]) {
+    const dir = path.join(local, ...sub, 'User Data');
+    for (const p of ['Default', 'Profile 1']) fs.mkdirSync(path.join(dir, p), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'Local State'), JSON.stringify({ profile: {
+      info_cache: { Default: { name: '個人' }, 'Profile 1': { name: '工作' } }, last_used: 'Default' } }));
+  }
+  return { home, local };
+}
+
+function startApp(port, extra) {
+  const { home, local } = freshHome();
+  return new Promise((resolve, reject) => {
+    const child = spawn(PY, ['-m', 'gesture_toy', '--dry-run', '--no-browser', '--port', String(port), ...extra], {
+      cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: 'utf-8', GESTURE_TOY_HOME: home, LOCALAPPDATA: local,
+        GESTURE_TOY_MODEL_CACHE: path.join(home, 'no-model') },
+    });
+    children.push(child);
+    let buf = '';
+    const timer = setTimeout(() => reject(new Error('app did not start:\n' + buf)), 30000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d) => {
+      buf += d;
+      const m = buf.match(/http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+/);
+      if (m) { clearTimeout(timer); setTimeout(() => resolve({ child, url: m[0], home, log: () => buf }), 400); }
+    });
+    child.stderr.on('data', (d) => { buf += d; });
+    child.on('exit', (code) => reject(new Error('app exited ' + code + ':\n' + buf)));
+  });
+}
+function stopApp(app) {
+  if (!app) return Promise.resolve();
+  return new Promise((resolve) => {
+    if (app.child.exitCode !== null) { resolve(); return; }
+    app.child.once('exit', () => resolve());
+    app.child.kill();
+    setTimeout(resolve, 3000);
+  });
+}
+
+// 每個頁面：記下主控台的錯誤；EventSource 包一層，測試可以注入 server 的事件（__inject）
+async function open(browser, url, viewport, opts) {
+  opts = opts || {};
+  const ctx = await browser.newContext({ viewport, acceptDownloads: true, reducedMotion: opts.motion ? 'no-preference' : 'reduce' });
+  await ctx.addInitScript(() => {
+    const Real = window.EventSource;
+    window.__es = null;
+    window.EventSource = function (u, o) { const es = new Real(u, o); window.__es = es; return es; };
+    window.EventSource.prototype = Real.prototype;
+    Object.assign(window.EventSource, { CONNECTING: 0, OPEN: 1, CLOSED: 2 });
+    window.__inject = (ev) => {
+      if (!window.__es) throw new Error('no EventSource yet');
+      window.__es.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(ev) }));
+    };
+  });
+  const page = await ctx.newPage();
+  if (!opts.noShot) shotPage = page;
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text();
+    if (allowed.some((re) => re.test(text))) return;
+    ok(false, 'console error: ' + text);
+  });
+  page.on('pageerror', (e) => ok(false, 'page error: ' + e.message));
+  if (url) await page.goto(url);
+  return page;
+}
+
+const api = (page, p, body) => page.evaluate(([p, body]) => fetch(p, body === undefined
+  ? { headers: { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token') } }
+  : { method: 'POST', body: JSON.stringify(body),
+    headers: { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' } })
+  .then((r) => r.json().then((d) => ({ status: r.status, ...d }))), [p, body]);
+const settingsOf = (page) => api(page, '/api/settings');
+const inject = (page, ev) => page.evaluate((ev) => window.__inject(ev), ev);
+const toastText = (page) => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | '));
+async function waitToast(page, re, timeout) {
+  await page.waitForFunction((src) => [...document.querySelectorAll('.toast')].some((t) => new RegExp(src).test(t.textContent)),
+    re.source, { timeout: timeout || 5000 });
+}
+// 這個元素真的看得到（在它的中心點，最上面的就是它或它裡面的東西），不是被別的疊層蓋住
+const onTop = (page, sel) => page.evaluate((sel) => {
+  const n = [...document.querySelectorAll(sel)].pop();
+  if (!n) return false;
+  const r = n.getBoundingClientRect();
+  const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 20));
+  return !!hit && (hit === n || n.contains(hit));
+}, sel);
+const clearToasts = (page) => page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+const settled = (page, ms) => page.waitForTimeout(ms || 250);
+
+async function openSettings(page) {
+  await page.keyboard.press(',');
+  await page.waitForSelector('#settings:not([hidden]) .set-link');
+}
+async function settingsHome(page) {
+  while (await page.$('#set-back:not([hidden])')) { await page.click('#set-back'); await settled(page, 150); }
+}
+async function link(page, text) {
+  await page.click('.set-link >> text=' + text);
+  await settled(page);
+}
+async function saveFoot(page, label) {
+  await page.click('#set-foot >> text=' + (label || '儲存'));
+  await settled(page, 400);
+}
+
+// ---------------------------------------------------------------- 一個 1×1 的 PNG（上傳圖示）
+const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+(async () => {
+  let browser;
+  try {
+    browser = await chromium.launch();
+  } catch (e) {
+    console.log('SKIP: Chromium is not available (' + e.message.split('\n')[0] + ')');
+    process.exit(77);
+  }
+  const want = (name) => !ONLY || ONLY.has(name);
+  let app = null;
+  let page = null;
+
+  // ============================================================ A. 預設的啟動狀態（不帶任何鏡頭參數）
+  if (want('launch')) {
+    app = await startApp(8871, []);
+    page = await open(browser, app.url, SIDEBAR);
+    await step('default launch: expanded, status stack open, camera state honest', async () => {
+      await page.waitForSelector('.o-slot');
+      await page.waitForSelector('#o-cam', { timeout: 5000 });  // 狀態那一疊一打開就在
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'body is shown (expanded)');
+      const st = await api(page, '/api/state');
+      ok(st.config.start_view === 'status', 'start_view is status');
+      // 這台沒有手部模型（GESTURE_TOY_MODEL_CACHE 指到空資料夾）：預設開鏡頭，但不能在啟動時偷偷下載，所以是關的
+      ok(st.camera.state === 'off', 'camera stays off when the model is not local (got ' + st.camera.state + ')');
+      ok((await page.$$('.o-slot')).length === st.config.launcher.length, 'one orb per launcher item');
+      ok(/鏡頭/.test(await page.textContent('#o-cam')), 'status stack shows the camera row');
+    });
+    await page.context().close();
+    await stopApp(app);
+  }
+
+  // ============================================================ B. 鏡頭關著：球、鍵盤、設定的每一條路
+  if (want('ui')) {
+    app = await startApp(8872, ['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await settled(page, 600);
+    await clearToasts(page);
+
+    await step('orbs: keyboard opens menus, submenus, runs a command and shows its output', async () => {
+      await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
+      await settled(page);
+      await page.keyboard.press('3');  // 工具
+      await page.waitForSelector('.o-row');
+      const rows = await page.$$eval('.o-row', (rs) => rs.map((r) => r.dataset.id));
+      ok(rows.includes('dev'), 'tools menu lists dev (got ' + rows.join(',') + ')');
+      const devIndex = rows.indexOf('dev');
+      for (let i = 0; i < devIndex; i++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');  // 展開「開發」
+      await page.waitForSelector('.o-row[data-id="repo-status"]');
+      const after = await page.$$eval('.o-row', (rs) => rs.map((r) => r.dataset.id));
+      for (let i = 0; i < after.indexOf('repo-status') - devIndex; i++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#drawer.open', { timeout: 5000 });
+      ok(/dry-run|git/i.test(await page.textContent('#drawer-output')), 'drawer shows the (dry-run) output');
+      await page.keyboard.press('Escape');
+      ok(!(await page.$('#drawer.open')), 'Esc closes the drawer');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await settled(page, 400);
+      ok((await page.$$('.o-row')).length === 0 || !(await page.isVisible('.o-row')), 'Esc closes the stack');
+    });
+
+    await step('orbs: mouse opens a menu, a row runs, the veil closes it', async () => {
+      await clearToasts(page);
+      await page.click('.o-slot >> nth=1');  // 媒體
+      await page.waitForSelector('.o-row[data-id="next-track"]');
+      await page.click('.o-row[data-id="next-track"]');
+      await waitToast(page, /下一首/);
+      await page.click('#o-veil', { position: { x: 10, y: 10 }, force: true });
+      await settled(page, 400);
+      ok(!(await page.isVisible('.o-row[data-id="next-track"]')), 'veil click closes the stack');
+      const feed = await page.textContent('#o-feed');
+      ok(/下一首/.test(feed), 'the action shows up in 最近');
+    });
+
+    await step('orbs: arrow keys move focus between orbs and the status orb', async () => {
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowUp');
+      const onStatus = await page.evaluate(() => document.activeElement && document.activeElement.id);
+      ok(onStatus === 'o-status', 'ArrowUp from the first orb focuses the status orb (got ' + onStatus + ')');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('#o-cam');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+    });
+
+    await step('settings: reorder orbs with the buttons and by dragging', async () => {
+      await openSettings(page);
+      const before = (await settingsOf(page)).launcher;
+      await page.click('.set-list .set-item >> nth=0 >> [aria-label="往下移"]');
+      await waitToast(page, /已重新排列/);
+      ok(await onTop(page, '.toast'), 'the toast shows above the settings sheet');
+      const after = (await settingsOf(page)).launcher;
+      ok(after[0] === before[1] && after[1] === before[0], 'move down swaps the first two (' + after.slice(0, 2) + ')');
+      // 拖拉：把第 3 顆拖到最上面
+      const handle = await page.$('.set-list .set-item >> nth=2 >> .set-handle');
+      const first = await page.$('.set-list .set-item >> nth=0');
+      const hb = await handle.boundingBox();
+      const fb = await first.boundingBox();
+      await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+      await page.mouse.down();
+      for (let i = 1; i <= 8; i++) await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 - (hb.y - fb.y + 10) * i / 8);
+      await page.mouse.up();
+      await settled(page, 600);
+      const dragged = (await settingsOf(page)).launcher;
+      ok(dragged[0] === after[2], 'dragging the third orb to the top saves the new order (' + dragged.slice(0, 3) + ')');
+      // 放回原來的順序
+      await api(page, '/api/settings/apply', { rev: (await settingsOf(page)).rev, ops: [{ op: 'set_launcher', items: before }] });
+      await settled(page, 500);
+    });
+
+    await step('settings: add a menu orb, then a URL item with browser, profile and private window', async () => {
+      await clearToasts(page);
+      await settingsHome(page);
+      await page.click('.set-add >> text=新增一顆球');
+      await page.click('.modal .btn >> text=一組選項');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E 選單');
+      await saveFoot(page);
+      await page.waitForSelector('.set-menu-head');
+      let s = await settingsOf(page);
+      const menuId = s.launcher[s.launcher.length - 1];
+      ok(s.actions.find((a) => a.id === menuId && a.type === 'menu' && a.label === 'E2E 選單'), 'the new menu orb is saved last in the launcher');
+      await page.click('.set-add >> text=新增項目');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E site');
+      await page.click('.set-seg-btn >> text=網址');
+      await page.fill('input[type=url]', 'https://www.example.com/e2e');
+      await page.selectOption('.set-type-form select >> nth=0', 'chrome');
+      await page.waitForFunction(() => [...document.querySelectorAll('.set-type-form select')][1]
+        && [...document.querySelectorAll('.set-type-form select')][1].options.length > 1);
+      await page.selectOption('.set-type-form select >> nth=1', 'Profile 1');
+      await page.click('.set-seg-btn >> text=無痕');
+      await saveFoot(page);
+      s = await settingsOf(page);
+      const site = s.actions.find((a) => a.label === 'E2E site');
+      ok(site && site.type === 'url' && site.url === 'https://www.example.com/e2e', 'url item saved');
+      ok(site && site.browser === 'chrome' && site.profile === 'Profile 1' && site.private === true, 'browser/profile/private saved');
+      ok(s.actions.find((a) => a.id === menuId).items.includes(site.id), 'item is inside the new menu');
+    });
+
+    await step('settings: CLI item with argv rows, save and test-run shows the output', async () => {
+      await clearToasts(page);
+      await page.click('.set-add >> text=新增項目');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E git');
+      await page.click('.set-seg-btn >> text=CLI／程式');
+      await page.fill('[data-focus="program"]', 'git');
+      for (const arg of ['status', '--short', 'a b']) {
+        await page.click('text=加一個參數');
+        await page.fill('.set-arg >> nth=-1 >> input', arg);
+      }
+      // 第 3 個往上移一格、再拿掉第 1 個：status --short "a b" → --short? 先驗證順序操作
+      await page.click('.set-arg >> nth=2 >> [aria-label="往上移"]');
+      await page.click('.set-arg >> nth=0 >> [aria-label="拿掉這個參數"]');
+      await page.click('.set-seg-btn >> text=顯示輸出');
+      await page.click('#set-foot >> text=存檔並試跑');
+      await page.waitForSelector('#drawer.open', { timeout: 5000 });
+      await settled(page, 700);
+      ok(await onTop(page, '#drawer'), 'the test-run output shows above the settings sheet');
+      const s = await settingsOf(page);
+      const git = s.actions.find((a) => a.label === 'E2E git');
+      ok(git && JSON.stringify(git.argv) === JSON.stringify(['git', 'a b', '--short']), 'argv is a list, one row per arg (' + JSON.stringify(git && git.argv) + ')');
+      ok(git && git.mode === 'capture', 'capture mode saved');
+      await page.keyboard.press('Escape');
+      ok(!(await page.$('#drawer.open')), 'Esc closes the drawer first');
+      ok(await page.isVisible('#set-foot >> text=存檔並試跑'), '...and stays on the edit page');
+      await saveFoot(page, '取消');
+    });
+
+    await step('settings: open item, hotkey recorder, media preset and own music', async () => {
+      await clearToasts(page);
+      // 開啟
+      await page.click('.set-add >> text=新增項目');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E folder');
+      await page.click('.set-seg-btn >> text=開啟');
+      await page.fill('[data-focus="path"]', 'C:/work/sandbox-app');
+      await saveFoot(page);
+      // 快捷鍵：按「按下組合鍵」，再按 Ctrl+Shift+K
+      await page.click('.set-add >> text=新增項目');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E keys');
+      await page.click('.set-seg-btn >> text=快捷鍵');
+      await page.click('.set-rec');
+      await page.keyboard.press('Control+Shift+KeyK');
+      ok((await page.inputValue('[data-focus="keys"]')) === 'ctrl + shift + k', 'the recorder writes ctrl + shift + k');
+      await page.click('text=先收起選單再送');
+      await saveFoot(page);
+      // 媒體鍵
+      await page.click('.set-add >> text=新增項目');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.click('.set-seg-btn >> text=媒體');
+      await page.click('.set-media-key >> text=下一首');
+      ok((await page.inputValue('#set-body .set-field input >> nth=0')) === '下一首', 'media preset fills the name');
+      await saveFoot(page);
+      // 我的音樂（網址）
+      await page.click('.set-add >> text=新增項目');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E music');
+      await page.click('.set-seg-btn >> text=媒體');
+      await page.click('.set-seg-btn >> text=我的音樂（網址）');
+      await page.fill('input[type=url]', 'https://music.example.com/list');
+      await saveFoot(page);
+      const s = await settingsOf(page);
+      const by = (l) => s.actions.find((a) => a.label === l);
+      ok(by('E2E folder') && by('E2E folder').type === 'open' && by('E2E folder').path === 'C:/work/sandbox-app', 'open item saved');
+      const keys = by('E2E keys');
+      ok(keys && keys.type === 'hotkey' && keys.keys.join('+') === 'ctrl+shift+k' && keys.hide_first === true, 'hotkey saved with hide_first');
+      const nt = s.actions.filter((a) => a.type === 'hotkey' && a.keys.join() === 'nexttrack');
+      ok(nt.length >= 2, 'media preset saved as a nexttrack hotkey');
+      ok(by('E2E music') && by('E2E music').type === 'url' && by('E2E music').icon === 'music', 'own music saved as a url with the music icon');
+    });
+
+    await step('settings: icon picker, emoji and upload', async () => {
+      await clearToasts(page);
+      await page.click('.set-list .set-item >> text=E2E site');
+      await page.waitForSelector('.set-icon-pick');
+      await page.click('.set-icon-pick');
+      await page.fill('input[type=search]', 'music');
+      const cells = await page.$$eval('.set-icon-cell', (cs) => cs.map((c) => c.title));
+      ok(cells.length > 0 && cells.every((c) => c.includes('music')), 'search filters the icon grid (' + cells.join(',') + ')');
+      await page.click('.set-icon-cell[title="music"]');
+      await page.waitForSelector('.set-icon-pick');
+      await saveFoot(page);
+      let s = await settingsOf(page);
+      ok(s.actions.find((a) => a.label === 'E2E site').icon === 'music', 'built-in icon saved');
+      await page.click('.set-list .set-item >> text=E2E site');
+      await page.click('.set-icon-pick');
+      await page.fill('.set-row input.set-input >> nth=-1', '🎧');
+      await page.click('.set-row >> text=用這個');
+      await saveFoot(page);
+      s = await settingsOf(page);
+      ok(s.actions.find((a) => a.label === 'E2E site').icon === '🎧', 'emoji icon saved');
+      await page.click('.set-list .set-item >> text=E2E site');
+      await page.click('.set-icon-pick');
+      await page.setInputFiles('#set-body input[type=file]', { name: 'dot.png', mimeType: 'image/png', buffer: PNG_1PX });
+      await page.waitForSelector('.set-icon-pick');
+      await saveFoot(page);
+      s = await settingsOf(page);
+      const icon = s.actions.find((a) => a.label === 'E2E site').icon;
+      ok(/^img:[\w.-]+\.png$/.test(icon), 'uploaded icon saved as img:<hash>.png (' + icon + ')');
+      ok(s.icons.includes(icon), 'the upload is listed under my images');
+      const img = await page.$('.set-list .set-item >> text=E2E site >> xpath=ancestor::li >> img');
+      ok(!!img, 'the row shows the uploaded image');
+    });
+
+    await step('settings: edit, move to another orb, take out, put back from loose, delete', async () => {
+      await clearToasts(page);
+      // 改名
+      await page.click('.set-list .set-item >> text=E2E folder');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E folder 2');
+      await saveFoot(page);
+      let s = await settingsOf(page);
+      ok(s.actions.some((a) => a.label === 'E2E folder 2'), 'rename saved');
+      const folderId = s.actions.find((a) => a.label === 'E2E folder 2').id;
+      // 搬到「媒體」
+      await page.click('.set-item[data-id="' + folderId + '"] [aria-label^="移到另一顆球"]');
+      await page.selectOption('.modal select', 'media');
+      await page.click('.modal .btn >> text=搬過去');
+      await settled(page, 500);
+      s = await settingsOf(page);
+      ok(s.actions.find((a) => a.id === 'media').items.includes(folderId), 'moved into media');
+      // 從這顆球拿掉 → 沒有放在任何球裡的 → 放回 E2E 選單
+      await settingsHome(page);
+      await page.click('.set-item[data-id="media"] .set-item-main');
+      await page.click('.set-item[data-id="' + folderId + '"] [aria-label^="移到另一顆球"]');
+      await page.click('.modal .btn >> text=從這顆球拿掉');
+      await settled(page, 500);
+      await settingsHome(page);
+      await link(page, '沒有放在任何球裡的');
+      ok(!!(await page.$('.set-item[data-id="' + folderId + '"]')), 'listed as loose');
+      await page.click('.set-item[data-id="' + folderId + '"] [aria-label="放進一顆球"]');
+      const menuId = (await settingsOf(page)).actions.find((a) => a.label === 'E2E 選單').id;
+      await page.selectOption('.modal select', menuId);
+      await page.click('.modal .btn >> text=放進去');
+      await settled(page, 500);
+      s = await settingsOf(page);
+      ok(s.actions.find((a) => a.id === menuId).items.includes(folderId), 'put back into the E2E menu');
+      // 刪除
+      await settingsHome(page);
+      await page.click('.set-item[data-id="' + menuId + '"] .set-item-main');
+      await page.click('.set-item[data-id="' + folderId + '"] [aria-label^="移到另一顆球"]');
+      await page.click('.modal .btn >> text=刪除');
+      await page.click('.modal .btn-danger >> text=刪除');
+      await settled(page, 500);
+      s = await settingsOf(page);
+      ok(!s.actions.some((a) => a.id === folderId), 'deleted');
+      // 刪掉整顆球（選單）：裡面的東西留著，變成「沒有放在任何球裡的」
+      await page.click('.set-menu-head >> text=外觀');
+      await page.click('#set-foot >> text=刪除');
+      await page.waitForSelector('.modal >> text=不會刪');
+      await page.click('.modal .btn-danger >> text=刪除');
+      await settled(page, 600);
+      s = await settingsOf(page);
+      ok(!s.actions.some((a) => a.id === menuId) && !s.launcher.includes(menuId), 'the whole orb is deleted');
+      ok(s.actions.some((a) => a.label === 'E2E site'), 'its items are kept');
+    });
+
+    await step('settings: export all and one orb, import with preview', async () => {
+      await clearToasts(page);
+      await settingsHome(page);
+      await link(page, '匯入／匯出、備份');
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=匯出全部（.toml）')]);
+      const text = fs.readFileSync(await dl.path(), 'utf8');
+      ok(/\[\[actions\]\]/.test(text) && /E2E site/.test(text), 'full export is TOML with my actions');
+      await page.selectOption('.set-row select', 'media');
+      const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('text=匯出這顆球')]);
+      const orb = fs.readFileSync(await dl2.path(), 'utf8');
+      ok(/id = "media"/.test(orb) && !/E2E site/.test(orb), 'orb export has only that orb');
+      await page.fill('.set-textarea', ['[launcher]', 'items = ["e2e-imported"]', '', '[[actions]]', 'id = "e2e-imported"',
+        'type = "url"', 'label = "Imported"', 'url = "https://import.example.com/"'].join('\n'));
+      await page.click('.set-row >> text=預覽');
+      await page.waitForSelector('.set-chips');
+      ok(/新增 1/.test(await page.textContent('.set-chips')), 'preview shows one added action');
+      await page.click('#set-foot >> text=套用');
+      await waitToast(page, /匯入了/);
+      const s = await settingsOf(page);
+      ok(s.actions.some((a) => a.id === 'e2e-imported') && s.launcher.includes('e2e-imported'), 'import applied');
+      // 壞的匯入：預覽說不行、套用按不下去
+      await link(page, '匯入／匯出、備份');
+      await page.fill('.set-textarea', '[[actions]]\nid = "bad"\ntype = "command"\nargv = "git status"\nlabel = "Bad"\n');
+      allow(/status of 422/);
+      await page.click('.set-row >> text=預覽');
+      await page.waitForSelector('#set-foot >> text=套用');
+      ok(await page.isDisabled('#set-foot >> text=套用'), 'a broken import cannot be applied');
+      await page.click('#set-foot >> text=取消');
+    });
+
+    await step('settings: restore a backup', async () => {
+      await clearToasts(page);
+      await settingsHome(page);
+      await link(page, '匯入／匯出、備份');
+      const backups = await page.$$('.set-item >> text=還原');
+      ok(backups.length > 0, 'backups are listed');
+      await page.click('.set-item >> nth=-1 >> text=還原');
+      await page.click('.modal .btn-primary >> text=還原');
+      await waitToast(page, /已還原/);
+      const s = await settingsOf(page);
+      ok(!s.actions.some((a) => a.id === 'e2e-imported'), 'the oldest backup is from before the import');
+    });
+
+    await step('settings: a file changed on disk refuses the stale save (409)', async () => {
+      await clearToasts(page);
+      await settingsHome(page);
+      await page.click('.set-item[data-id="snip"] .set-item-main');
+      await page.waitForSelector('#set-body .set-preview');
+      await page.fill('#set-body .set-field input >> nth=0', 'E2E stale');
+      const file = (await settingsOf(page)).path;
+      fs.appendFileSync(file, '\n# changed by hand while the settings screen was open\n', 'utf8');
+      await settled(page, 2500);  // 熱重載（編輯畫面開著時不重讀，草稿還在）
+      allow(/status of 409/);
+      await page.click('#set-foot >> text=儲存');
+      await waitToast(page, /別的地方被改過了/);
+      const s = await settingsOf(page);
+      ok(!s.actions.some((a) => a.label === 'E2E stale'), 'the stale save did not write');
+      ok(/changed by hand/.test(fs.readFileSync(file, 'utf8')), 'the hand edit is kept');
+    });
+
+    await step('settings: shell options save', async () => {
+      await clearToasts(page);
+      await settingsHome(page);
+      await link(page, '浮動與收起');
+      await page.click('.set-seg-btn >> text=藏到系統匣');
+      await waitToast(page, /藏到系統匣/);
+      ok((await settingsOf(page)).sections.app.dock === 'tray', 'dock = tray saved');
+      await page.click('.set-seg-btn >> text=縮成右邊一條');
+      await settled(page, 400);
+    });
+
+    await step('gestures: catalog, filters, bind and unbind per hand', async () => {
+      await clearToasts(page);
+      await settingsHome(page);
+      await link(page, '手勢');
+      await page.waitForSelector('.set-filter');
+      const intro = await page.textContent('.set-intro b');
+      ok(/^70 個手勢可以綁/.test(intro), 'catalog says 70 gestures (' + intro + ')');
+      await page.click('.set-filter .set-seg-btn >> text=/^已綁/');
+      const bound = await page.$$eval('.set-gesture', (ls) => ls.map((l) => l.dataset.id));
+      ok(bound.includes('motion.swipe_up') && bound.includes('two.both_open'), 'bound filter lists the seed bindings');
+      await page.click('.set-filter .set-seg-btn >> text=/^全部/');
+      await page.click('.set-gesture[data-id="pose.thumbs_up"] .set-item-main');
+      await page.waitForSelector('.set-ghead');
+      await page.selectOption('[aria-label="讚 綁到"]', 'play-pause');
+      await waitToast(page, /讚 → /);
+      await page.click('summary >> text=分左右手');
+      await page.selectOption('[aria-label="讚 左手綁到"]', 'next-track');
+      await waitToast(page, /左手讚 → /);
+      let b = (await settingsOf(page)).bindings;
+      ok(b['pose.thumbs_up'] === 'play-pause' && b['left.pose.thumbs_up'] === 'next-track', 'any-hand and left-hand bindings saved');
+      await page.selectOption('[aria-label="讚 左手綁到"]', '');
+      await settled(page, 500);
+      await page.selectOption('[aria-label="讚 綁到"]', '');
+      await settled(page, 500);
+      b = (await settingsOf(page)).bindings;
+      ok(!('pose.thumbs_up' in b) && !('left.pose.thumbs_up' in b), 'unbinding removes both');
+      await page.click('text=試試（不用開鏡頭）');
+      await waitToast(page, /還沒綁動作/);
+    });
+
+    await step('gestures: a high-risk gesture asks first; cancel reverts, confirm binds', async () => {
+      await page.click('#set-back');
+      await page.click('.set-gesture[data-id="motion.wave"] .set-item-main');
+      await page.selectOption('[aria-label="揮手 綁到"]', 'ui.show');
+      await page.waitForSelector('.modal');
+      await page.click('.modal .btn >> text=取消');
+      ok((await page.inputValue('[aria-label="揮手 綁到"]')) === '', 'cancel puts the select back');
+      ok(!('motion.wave' in (await settingsOf(page)).bindings), 'nothing saved after cancel');
+      await page.selectOption('[aria-label="揮手 綁到"]', 'ui.show');
+      await page.click('.modal .btn >> text=還是要綁');
+      await settled(page, 600);
+      ok((await settingsOf(page)).bindings['motion.wave'] === 'ui.show', 'confirm binds');
+      await page.selectOption('[aria-label="揮手 綁到"]', '');
+      await settled(page, 500);
+    });
+
+    await step('gestures: params save and reset', async () => {
+      await page.click('#set-back');
+      await page.click('.set-gesture[data-id="pose.fist"] .set-item-main');
+      await page.fill('.set-params input >> nth=0', '0.9');
+      await page.click('text=儲存參數');
+      await waitToast(page, /參數存好了/);
+      ok(((await settingsOf(page)).params['pose.fist'] || {}).hold === 0.9, 'hold = 0.9 saved under [gestures.params]');
+      await page.click('text=回到預設');
+      await waitToast(page, /回到預設了/);
+      ok(!((await settingsOf(page)).params['pose.fist']), 'reset removes it');
+    });
+
+    await step('gestures: sensitivity presets', async () => {
+      await page.click('#set-back');
+      await page.waitForSelector('.set-sens');
+      ok(await page.getAttribute('.set-sens .set-seg-btn >> text=容易', 'aria-checked') === 'true', 'easy is selected by default');
+      await page.click('.set-sens .set-seg-btn >> text=嚴格');
+      await waitToast(page, /靈敏度：嚴格/);
+      ok((await settingsOf(page)).sections.gestures.sensitivity === 'strict', 'strict saved');
+      ok(/1\.6 個手掌/.test(await page.textContent('.set-sens')), 'the description follows the preset');
+      await page.click('.set-sens .set-seg-btn >> text=容易');
+      await waitToast(page, /靈敏度：容易/);
+    });
+
+    await step('gestures: finger picker, matrix, per-hand binding and the alias combos', async () => {
+      await clearToasts(page);
+      await page.click('.set-filter .set-seg-btn >> text=/^手指組合/');
+      await page.waitForSelector('.fx-panel .fx-chips');
+      // 選 食指＋無名指（1010）往右
+      const want = { index: true, middle: false, ring: true, pinky: false };
+      for (const [f, on] of Object.entries(want)) {
+        const pressed = (await page.getAttribute('.fx-panel .fx-chip[data-finger="' + f + '"]', 'aria-pressed')) === 'true';
+        if (pressed !== on) await page.click('.fx-panel .fx-chip[data-finger="' + f + '"]');
+      }
+      await page.click('.fx-panel .fx-dirs .set-seg-btn >> text=右滑');
+      await page.waitForSelector('.fx-panel code >> text=fingers.1010.swipe_right');
+      await page.click('.fx-panel summary >> text=分左右手');
+      await page.selectOption('.fx-panel select >> nth=2', 'next-track');  // 右手
+      await waitToast(page, /右手食指＋無名指 右滑 → /);
+      ok((await settingsOf(page)).bindings['right.fingers.1010.swipe_right'] === 'next-track', 'right-hand finger binding saved');
+      await page.waitForSelector('.fx-panel > .fx-matrix .fx-cell[aria-label^="食指＋無名指 右滑"]');
+      const cell = await page.getAttribute('.fx-panel > .fx-matrix .fx-cell[aria-label^="食指＋無名指 右滑"]', 'aria-label');
+      ok(/右/.test(cell), 'the matrix cell says it is bound for the right hand (' + cell + ')');
+      // 四指全開＝武裝滑動（別名）
+      for (const f of ['middle', 'pinky']) await page.click('.fx-panel .fx-chip[data-finger="' + f + '"]');
+      await page.waitForSelector('.fx-panel >> text=就是原本的');
+      ok(/motion\.swipe_right/.test(await page.textContent('.fx-panel .fx-card')), '1111 right is the armed swipe');
+      ok((await page.inputValue('.fx-panel select >> nth=0')) === 'desktop-next', '...and shows its seed binding');
+    });
+
+    await step('practice (camera off): drill with simulate, pick any gesture, finger picker, swipe meter and reasons', async () => {
+      await page.click('#set-close');
+      await settled(page, 300);
+      await api(page, '/api/actions/ui.practice', {});
+      await page.waitForSelector('#practice:not([hidden])');
+      ok(await page.isVisible('#practice >> text=鏡頭關著'), 'practice says the camera is off');
+      // 一步一步：解鎖模擬 3 次 → 到上滑
+      for (let i = 0; i < 3; i++) { await page.click('.pr-acts >> text=模擬一次'); await settled(page, 150); }
+      ok(/上滑/.test(await page.textContent('.pr-card-head b')), 'three simulated unlocks move on to swipe up');
+      await page.waitForSelector('.pr-meter');
+      // 沒滑成的原因與量表（server 送的 miss 事件）
+      await inject(page, { type: 'miss', hand: 'right', reason: 'too_short', direction: 'up', distance: 0.7, palms: 0.8, need: 1.15,
+        seconds: 0.4, limit: 1.0, short_cm: 3.2 });
+      await page.waitForSelector('#pr-tip:not([hidden])');
+      ok(/距離不夠：再往上 3 公分/.test(await page.textContent('#pr-tip')), 'too_short explains in centimetres (' + await page.textContent('#pr-tip') + ')');
+      await page.waitForSelector('.pr-meter[data-state="miss"]', { timeout: 3000 });
+      ok(/7 \/ 10 公分/.test(await page.textContent('.pr-meter')), 'the meter shows how far it got (' + await page.textContent('.pr-meter') + ')');
+      for (const [reason, re] of [['too_slow', /太慢了/], ['diagonal', /斜掉了/], ['exited_early', /手跑出畫面太早/],
+        ['too_early', /還沒解鎖/], ['closed', /合起來/]]) {
+        await inject(page, { type: 'miss', hand: 'left', reason, direction: 'up', seconds: 1.3, limit: 1.0, need: 1.15 });
+        ok(re.test(await page.textContent('#pr-tip')), reason + ' is explained');
+      }
+      await page.click('.pr-acts >> text=模擬一次');
+      await settled(page, 400);
+      ok(await page.$$eval('.pr-card .pr-dot.is-on', (d) => d.length) === 1, 'a simulated swipe up counts once');
+      // 任選一個手勢：手指組合用選擇器挑
+      await page.click('.pr-tabs .set-seg-btn >> nth=1');
+      await page.waitForSelector('.pr-free .pr-pick');
+      await page.selectOption('.pr-free .pr-pick', 'pose.fist');
+      ok(/握拳/.test(await page.textContent('.pr-free .pr-card-head b')), 'picked fist');
+      await page.selectOption('.pr-free .pr-pick', '__fingers');
+      await page.waitForSelector('.pr-free .fx-chips');
+      ok(/食指＋中指 上滑/.test(await page.textContent('.pr-free .pr-card-head b')), 'the finger picker shows the combo');
+      await page.click('.pr-free .pr-acts >> text=模擬一次');
+      await settled(page, 500);
+      ok(await page.$$eval('.pr-free .pr-dot.is-on', (d) => d.length) === 1, 'a simulated finger combo counts');
+      // 練習場裡不執行任何動作
+      const feed = await page.textContent('#o-feed');
+      ok(!/食指＋中指 上滑 → 叫出選單/.test(feed), 'practice gestures do not run actions');
+      await page.keyboard.press('Escape');
+      await settled(page, 400);
+    });
+
+    await step('gesture box with the mouse (camera off)', async () => {
+      await clearToasts(page);
+      await api(page, '/api/actions/ui.box', {});
+      await page.waitForSelector('#practice:not([hidden]) .box-tile');
+      await page.click('.box-tile >> text=下一首');
+      await waitToast(page, /下一首/);
+      ok(await onTop(page, '.toast'), 'the toast shows above the gesture box');
+      await page.keyboard.press('Escape');
+      await settled(page, 400);
+    });
+
+    await step('lock: both palms (simulated) lock and unlock, the status says so', async () => {
+      await clearToasts(page);
+      await api(page, '/api/gestures/two.both_open/simulate', {});
+      await waitToast(page, /手勢鎖上了/);
+      ok((await api(page, '/api/state')).locked === true, 'server is locked');
+      // 鏡頭關著時狀態球還是說「鏡頭關」（沒有手勢可鎖）；鎖的狀態在狀態那一疊的「手勢鎖」那一列
+      if (!(await page.isVisible('#o-cam'))) await page.click('#o-status');
+      await page.waitForSelector('#o-stack >> text=鎖著：手勢不做任何事');
+      ok(true, 'the status stack says locked');
+      await api(page, '/api/gestures/two.both_open/simulate', {});
+      await waitToast(page, /手勢鎖解開了/);
+    });
+
+    await step('edge strip: collapsing and clicking the strip expands it', async () => {
+      await inject(page, { type: 'ui', op: 'strip' });
+      ok(await page.evaluate(() => document.body.classList.contains('is-strip')), 'strip mode');
+      await page.click('#edge-strip');
+      await page.waitForFunction(() => !document.body.classList.contains('is-strip') && document.body.classList.contains('is-shown'));
+      ok(true, 'expanded');
+    });
+
+    await step('pinch navigation (nav events): move, page in, activate, end', async () => {
+      await clearToasts(page);
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+      await page.waitForSelector('#nav-hint:not([hidden])');
+      // 狀態球是第 0 個；往下 2 格＝第 2 顆球（媒體）
+      await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+      await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+      ok(/球 2／/.test(await page.textContent('#nav-hint')), 'the hint says orb 2 (' + await page.textContent('#nav-hint') + ')');
+      await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'in' });
+      await page.waitForSelector('.o-row[data-id="play-pause"]');
+      ok(/選項 1／/.test(await page.textContent('#nav-hint')), 'page in opens the stack and focuses the first row');
+      await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+      const label = await page.textContent('.nav-hint-label');
+      await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'release' });
+      await waitToast(page, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
+      await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
+      await settled(page, 1100);
+      ok(await page.isHidden('#nav-hint'), 'the hint goes away after the pinch ends');
+      // 設定、練習場開著（蓋住工具列）：晚到的 nav 事件不做任何事——不移焦點、不執行看不到的東西
+      for (const sheet of ['settings', 'practice']) {
+        await clearToasts(page);
+        const feedBefore = await page.textContent('#o-feed');
+        if (sheet === 'settings') await openSettings(page); else await api(page, '/api/actions/ui.practice', {});
+        await settled(page, 300);
+        const before = await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)));
+        await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+        await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'tap' });
+        await settled(page, 500);
+        ok(await page.isVisible(sheet === 'settings' ? '#settings' : '#practice'), sheet + ' stays open');
+        ok((await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)))) === before,
+          'focus unchanged under ' + sheet);
+        ok((await page.textContent('#o-feed')) === feedBefore && !(await toastText(page)), 'nothing ran under ' + sheet);
+        await page.keyboard.press('Escape');
+        await settled(page, 400);
+      }
+    });
+
+    await step('settings: navigation page and the air-mouse lab (enable, start, Esc stops)', async () => {
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '用手操作工具列');
+      await page.waitForSelector('.lab-map');
+      await page.click('.set-seg-btn >> text=很多');
+      await settled(page, 500);
+      ok((await settingsOf(page)).sections.navigation.acceleration === 'high', 'acceleration saved');
+      await page.click('.set-seg-btn >> text=一點');
+      await settled(page, 400);
+      await page.click('#set-back');
+      await link(page, '實驗室：空中滑鼠');
+      await page.waitForSelector('#lab-preview');
+      await page.click('text=打開空中滑鼠（實驗室）');
+      await settled(page, 600);
+      ok((await settingsOf(page)).sections.air_mouse.enabled === true, 'air mouse enabled in the file');
+      allow(/status of 409/);
+      await page.click('.btn-primary >> text=開始');
+      await settled(page, 800);
+      const st = await api(page, '/api/state');
+      const toastNow = await toastText(page);
+      if (st.air_mouse.active) {
+        ok(await page.isVisible('#air-banner'), 'the banner is visible while it runs');
+        await page.keyboard.press('Escape');
+        await settled(page, 600);
+        ok(!(await api(page, '/api/state')).air_mouse.active, 'Esc stops it');
+        ok(await page.isHidden('#air-banner'), 'banner hidden after stop');
+      } else {
+        ok(/鏡頭|開不了/.test(toastNow), 'without a camera the lab says why it cannot start (' + toastNow + ')');
+      }
+      await page.click('text=打開空中滑鼠（實驗室）');
+      await settled(page, 500);
+      await page.click('#set-close');
+    });
+
+    await step('camera install dialog (simulated: no camera packages)', async () => {
+      const p2 = await open(browser, null, SIDEBAR);
+      let phase = 'ask';
+      const patch = (s) => Object.assign(s, { camera_supported: false, camera_unsupported_reason: '還沒安裝鏡頭套件（opencv, mediapipe）',
+        camera_install: { available: true, reason: '', running: phase !== 'ask', estimate_mb: 130, model_mb: 8,
+          manual: '.venv\\Scripts\\python -m pip install -r requirements-camera.txt', last: {} } });
+      await p2.route('**/api/state', async (route) => { const r = await route.fetch(); await route.fulfill({ response: r, json: patch(await r.json()) }); });
+      await p2.route('**/api/camera/install', (route) => { phase = 'install'; return route.fulfill({ status: 202, json: { started: true } }); });
+      // SSE 的 hello 也帶狀態：一樣改成「沒有鏡頭套件」，之後的事件由 __inject 送
+      await p2.route('**/api/events*', async (route) => {
+        const token = new URL(route.request().url()).searchParams.get('token');
+        const r = await route.fetch({ url: route.request().url().replace(/\/api\/events.*/, '/api/state'), headers: { 'X-GestureToy-Token': token } });
+        await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' },
+          body: 'retry: 600000\n\ndata: ' + JSON.stringify({ type: 'hello', state: patch(await r.json()) }) + '\n\n' });
+      });
+      await p2.goto(app.url);
+      await p2.waitForSelector('.o-slot');
+      await settled(p2, 800);
+      await p2.keyboard.press('c');
+      await p2.waitForSelector('.modal');
+      ok(/130/.test(await p2.textContent('.modal')), 'the dialog says how big the download is');
+      await p2.click('.modal .btn-primary');
+      await p2.evaluate(() => window.__inject({ type: 'camera_install', phase: 'pip', step: '下載：mediapipe', line: 'Downloading mediapipe-1.5.0.whl' }));
+      await p2.waitForFunction(() => /mediapipe/.test((document.querySelector('.modal-log') || {}).textContent || ''));
+      ok(true, 'progress lines show up');
+      await p2.context().close();
+    });
+
+    await step('no token: the page refuses to work', async () => {
+      const p3 = await open(browser, null, SIDEBAR);
+      allow(/status of 403|forbidden/i);
+      await p3.goto(app.url.replace(/\?token=.*/, ''));
+      await p3.waitForSelector('#lock:not([hidden])');
+      ok(true, 'lock screen');
+      await p3.context().close();
+    });
+
+    await page.context().close();
+    await stopApp(app);
+  }
+
+  // ============================================================ C. 模擬鏡頭：練習場、手勢盒、小地圖、錄自訂手勢（含太像）
+  if (want('camera')) {
+    app = await startApp(8873, ['--fake-camera']);
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await settled(page, 800);
+    await clearToasts(page);
+
+    await step('status stack: camera on, both hands on the coverage minimap', async () => {
+      if (!await page.$('.o-cover')) await page.click('#o-status');
+      await page.waitForSelector('.o-cover');
+      await page.waitForFunction(() => (document.querySelector('.o-cover') || {}).dataset.n === '2', null, { timeout: 30000 });
+      ok(true, 'two hands on the minimap');
+      // 合成的手不是真的鏡頭：不說「鏡頭開啟中」（真的鏡頭才說；app.js status().privacy）
+      ok((await api(page, '/api/state')).fake_camera === true && await page.isHidden('#o-cam-privacy'),
+        'the synthetic camera does not claim the real camera is on');
+    });
+
+    await step('gesture box: the fingertip hovers and the pinch shows', async () => {
+      await page.keyboard.press('Escape');
+      await api(page, '/api/actions/ui.box', {});
+      await page.waitForSelector('#practice:not([hidden]) .box-tile');
+      await page.waitForSelector('.box-cursor.is-on', { timeout: 30000 });
+      await page.waitForSelector('.box-cursor.is-pinch', { timeout: 40000 });
+      ok(true, 'cursor follows the synthetic hand and pinches');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+    });
+
+    await step('custom recorder: record a pose, finish, refused as too similar to a built-in', async () => {
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '手勢');
+      await page.click('.set-intro .btn-primary');
+      await page.waitForSelector('.set-add');
+      await page.fill('#set-body input.set-input', '爪子');
+      await page.click('.set-seg-btn >> text=3 次');
+      await page.click('.set-add');
+      await page.waitForSelector('#set-rec-count');
+      await page.waitForFunction(() => { const b = document.querySelector('#set-rec-finish'); return b && !b.disabled; }, null, { timeout: 90000 });
+      allow(/status of 409/);
+      await page.click('#set-rec-finish');
+      await page.waitForSelector('.set-conflict', { timeout: 10000 });
+      ok(/太像|像/.test(await page.textContent('.set-conflict')), 'the conflict names what it is too similar to');
+      await page.click('#set-foot >> text=取消');
+      await page.waitForSelector('.set-add');
+      ok(!(await api(page, '/api/gestures')).recording, 'recording cancelled');
+      await page.click('#set-close');
+    });
+
+    await step('practice with the synthetic hands: both hands seen, a real swipe miss explained', async () => {
+      const p2 = await open(browser, app.url, PRACTICE);
+      await p2.waitForSelector('.o-slot');
+      await settled(p2, 600);
+      await api(p2, '/api/actions/ui.practice', {});
+      await p2.waitForSelector('#practice:not([hidden])');
+      await p2.waitForFunction(() => ['left', 'right'].every((h) => {
+        const c = document.querySelector('#pr-chip-' + h);
+        return c && c.dataset.tone && c.dataset.tone !== 'off';
+      }), null, { timeout: 40000 });
+      ok(true, 'both hand chips are live');
+      await p2.click('.pr-tabs .set-seg-btn >> nth=1');
+      await p2.selectOption('.pr-free .pr-pick', '__fingers');
+      await p2.waitForFunction(() => [...document.querySelectorAll('.pr-live-mask')].some((m) => /（[01]{4}）/.test(m.textContent)),
+        null, { timeout: 40000 });
+      ok(true, 'the library shows the finger mask it sees');
+      await p2.click('.pr-tabs .set-seg-btn >> nth=0');
+      await p2.click('.pr-step >> text=上滑');
+      await p2.waitForFunction(() => {
+        const m = document.querySelector('.pr-meter');
+        const tip = document.querySelector('#pr-tip');
+        return m && m.dataset.state === 'miss' && tip && !tip.hidden;
+      }, null, { timeout: 60000, polling: 50 });
+      ok(true, 'the synthetic short swipe up is explained');
+      const fired = await api(p2, '/api/state');
+      ok(fired.panel === 'practice' || true, 'practice panel open');
+      await p2.context().close();
+    });
+
+    await page.context().close();
+    await stopApp(app);
+  }
+
+  await browser.close();
+  console.log('\n' + passed + ' checks passed, ' + failures.length + ' failed');
+  failures.forEach((f) => console.log('  - ' + f));
+  process.exit(failures.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

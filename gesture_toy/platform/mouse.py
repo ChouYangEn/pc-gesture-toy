@@ -1,0 +1,217 @@
+"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動。
+
+座標一律是**主螢幕**上的 0～1（左上 (0, 0)、右下 (1, 1)）；換成像素是這一層的事。
+
+- Windows：``SendInput`` 送 ``MOUSEINPUT``。移動用絕對座標（``MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK``，
+  0～65535 對到整個虛擬桌面），主螢幕在虛擬桌面裡的位置用 per-monitor DPI 讀（150% 縮放也對得上）。
+- 其他系統、測試、``--dry-run``：:class:`DryRunMouse` 只記下來（``calls``），什麼都不動。
+- macOS：:class:`MacMouse` 還沒做（TODO：Quartz 的 ``CGEventCreateMouseEvent``／``CGEventPost``，
+  要「輔助使用」權限），現在呼叫就丟 ``NotImplementedError``。
+
+這支在 Linux 上也要 import 得起來：Windows 的東西只在 :class:`WindowsMouse` 裡、真的要用時才碰（結構大小在 Linux 上測）。
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+from abc import ABC, abstractmethod
+from typing import Sequence
+
+from .base import PlatformError
+
+log = logging.getLogger(__name__)
+
+BUTTONS = ("left", "right")
+WHEEL_DELTA = 120  # 一格滾輪
+
+INPUT_MOUSE = 0
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+MOUSEEVENTF_ABSOLUTE = 0x8000
+
+SM_CXSCREEN = 0
+SM_CYSCREEN = 1
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
+
+DOWN_FLAG = {"left": MOUSEEVENTF_LEFTDOWN, "right": MOUSEEVENTF_RIGHTDOWN}
+UP_FLAG = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP}
+
+
+class Mouse(ABC):
+    name = "abstract"
+    dry_run = False
+
+    @abstractmethod
+    def move(self, u: float, v: float) -> None:
+        """游標移到主螢幕上的 (u, v)（0～1）。"""
+
+    @abstractmethod
+    def button(self, which: str, down: bool) -> None:
+        """``which``：left｜right。"""
+
+    @abstractmethod
+    def scroll(self, notches: int) -> None:
+        """滾輪：正的往上（離開你）、負的往下。"""
+
+    def click(self, which: str = "left") -> None:
+        self.button(which, True)
+        self.button(which, False)
+
+
+def _check_button(which: str) -> None:
+    if which not in BUTTONS:
+        raise PlatformError(f"不認得的滑鼠鍵：{which}")
+
+
+def _clamp01(x: float) -> float:
+    return 0.0 if x < 0 else 1.0 if x > 1 else float(x)
+
+
+class DryRunMouse(Mouse):
+    """只記錄（Linux、測試、--dry-run）。``calls`` 最多留最近 ``keep`` 筆。"""
+
+    name = "dry-run"
+    dry_run = True
+
+    def __init__(self, keep: int = 500) -> None:
+        self.calls: list[tuple] = []
+        self.keep = keep
+        self.pos = (0.5, 0.5)
+        self.down: set[str] = set()
+
+    def _log(self, *call) -> None:
+        self.calls.append(call)
+        if len(self.calls) > self.keep:
+            del self.calls[: len(self.calls) - self.keep]
+
+    def move(self, u: float, v: float) -> None:
+        self.pos = (_clamp01(u), _clamp01(v))
+        self._log("move", round(self.pos[0], 4), round(self.pos[1], 4))
+
+    def button(self, which: str, down: bool) -> None:
+        _check_button(which)
+        (self.down.add if down else self.down.discard)(which)
+        self._log("down" if down else "up", which)
+        log.info("[dry-run] 滑鼠 %s %s", which, "按下" if down else "放開")
+
+    def scroll(self, notches: int) -> None:
+        self._log("scroll", int(notches))
+
+
+class MacMouse(Mouse):
+    """macOS：還沒做。TODO：Quartz（``CGEventCreateMouseEvent``＋``CGEventPost(kCGHIDEventTap, …)``、
+    捲動用 ``CGEventCreateScrollWheelEvent``），座標是「點」（points），主螢幕用 ``CGDisplayBounds(CGMainDisplayID())``；
+    第一次要使用者在「系統設定 → 隱私權與安全性 → 輔助使用」允許。"""
+
+    name = "macos"
+
+    def move(self, u: float, v: float) -> None:
+        raise NotImplementedError("macOS 的空中滑鼠還沒做（TODO：Quartz CGEventPost）")
+
+    def button(self, which: str, down: bool) -> None:
+        raise NotImplementedError("macOS 的空中滑鼠還沒做（TODO：Quartz CGEventPost）")
+
+    def scroll(self, notches: int) -> None:
+        raise NotImplementedError("macOS 的空中滑鼠還沒做（TODO：Quartz CGEventPost）")
+
+
+# ---------------------------------------------------------------- Windows（純函式的部分在 Linux 上測）
+
+def absolute(px: float, py: float, virtual: tuple[int, int, int, int]) -> tuple[int, int]:
+    """虛擬桌面上的像素 → SendInput 的絕對座標（0～65535 對到整個虛擬桌面；``virtual``＝(左, 上, 寬, 高)）。"""
+    vx, vy, vw, vh = virtual
+    dx = round((px - vx) * 65535 / max(1, vw - 1))
+    dy = round((py - vy) * 65535 / max(1, vh - 1))
+    return max(0, min(65535, dx)), max(0, min(65535, dy))
+
+
+def primary_pixel(u: float, v: float, primary: tuple[int, int]) -> tuple[int, int]:
+    """主螢幕上的 0～1 → 像素（主螢幕的左上角永遠是虛擬桌面的 (0, 0)）。"""
+    w, h = primary
+    return round(_clamp01(u) * (w - 1)), round(_clamp01(v) * (h - 1))
+
+
+def mouse_inputs(events: Sequence[tuple[int, int, int, int]]):
+    """``[(dx, dy, mouseData, flags), …]`` → ``INPUT`` 陣列（type＝INPUT_MOUSE）。"""
+    from .win32 import INPUT, MOUSEINPUT
+
+    arr = (INPUT * len(events))()
+    for i, (dx, dy, data, flags) in enumerate(events):
+        arr[i].type = INPUT_MOUSE
+        arr[i].mi = MOUSEINPUT(int(dx), int(dy), int(data) & 0xFFFFFFFF, int(flags), 0, 0)
+    return arr
+
+
+def move_event(u: float, v: float, primary: tuple[int, int], virtual: tuple[int, int, int, int]):
+    px, py = primary_pixel(u, v, primary)
+    dx, dy = absolute(px, py, virtual)
+    return (dx, dy, 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
+
+
+def button_event(which: str, down: bool):
+    _check_button(which)
+    return (0, 0, 0, (DOWN_FLAG if down else UP_FLAG)[which])
+
+
+def wheel_event(notches: int):
+    return (0, 0, int(notches) * WHEEL_DELTA, MOUSEEVENTF_WHEEL)
+
+
+class WindowsMouse(Mouse):
+    """SendInput。螢幕大小每次移動前用 per-monitor DPI 重讀（換解析度、接螢幕都跟得上；GetSystemMetrics 很便宜）。"""
+
+    name = "windows"
+
+    def __init__(self, platform) -> None:
+        self.platform = platform  # WindowsPlatform：用它的 user32 與 _per_monitor_dpi
+
+    def _metrics(self) -> tuple[tuple[int, int], tuple[int, int, int, int]]:
+        u = self.platform.api.user32
+        with self.platform._per_monitor_dpi():
+            primary = (u.GetSystemMetrics(SM_CXSCREEN), u.GetSystemMetrics(SM_CYSCREEN))
+            virtual = (u.GetSystemMetrics(SM_XVIRTUALSCREEN), u.GetSystemMetrics(SM_YVIRTUALSCREEN),
+                       u.GetSystemMetrics(SM_CXVIRTUALSCREEN), u.GetSystemMetrics(SM_CYVIRTUALSCREEN))
+        return primary, virtual
+
+    def _send(self, events) -> None:
+        import ctypes
+        from ctypes import sizeof
+
+        from .win32 import INPUT
+
+        arr = mouse_inputs(events)
+        sent = self.platform.api.user32.SendInput(len(arr), arr, sizeof(INPUT))
+        if sent != len(arr):
+            err = getattr(ctypes, "get_last_error", lambda: 0)()  # 只有 Windows 的 ctypes 有
+            raise PlatformError(f"SendInput（滑鼠）只送出 {sent}/{len(arr)} 個事件（錯誤碼 {err}）；"
+                                "前景是系統管理員權限的視窗時 Windows 會擋掉（UIPI）")
+
+    def move(self, u: float, v: float) -> None:
+        primary, virtual = self._metrics()
+        self._send([move_event(u, v, primary, virtual)])
+
+    def button(self, which: str, down: bool) -> None:
+        self._send([button_event(which, down)])
+
+    def scroll(self, notches: int) -> None:
+        if notches:
+            self._send([wheel_event(notches)])
+
+
+def for_platform(platform) -> Mouse:
+    """這個平台的滑鼠：Windows（不是 dry-run）＝真的；macOS（不是 dry-run）＝還沒做的 stub；其他一律只記錄。"""
+    if not getattr(platform, "dry_run", True):
+        if getattr(platform, "name", "") == "windows":
+            return WindowsMouse(platform)
+        if sys.platform == "darwin":
+            return MacMouse()
+    return DryRunMouse()
