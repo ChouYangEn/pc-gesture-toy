@@ -36,7 +36,7 @@ DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗�
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
 CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
-MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "short_cm", "held")  # miss 事件帶給網頁的數字
+MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
 
 
 class GestureError(Exception):

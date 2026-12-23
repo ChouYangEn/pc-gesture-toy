@@ -109,6 +109,87 @@
 @keyframes hint-pinch { 50% { transform: scale(.75); filter: brightness(1.6); } }
 @keyframes hint-both { 50% { transform: scale(1.12); } }
 
+/* 滑動的示範：手出現 → 停住、圈跑滿變綠（解鎖）→ 滑出畫面 → ✓（2.8 秒一輪；減少動態時只停在最後一格） */
+.pr-demo-wrap { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.pr-demo {
+  --dx0: 0px; --dy0: 22px; --dx1: 0px; --dy1: -78px;
+  position: relative; flex: none; width: 104px; height: 78px; border-radius: 12px; overflow: hidden;
+  background: radial-gradient(circle at 50% 60%, rgba(255, 255, 255, .06), rgba(0, 0, 0, .35));
+  border: 1px dashed rgba(255, 255, 255, .22);
+}
+.pr-demo[data-dir="left"] { --dx0: 26px; --dy0: 0px; --dx1: -96px; --dy1: 0px; }
+.pr-demo[data-dir="right"] { --dx0: -26px; --dy0: 0px; --dx1: 96px; --dy1: 0px; }
+.pr-demo[data-dir="down"] { --dx0: 0px; --dy0: -22px; --dx1: 0px; --dy1: 78px; }
+.pr-demo-hand {
+  position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px; display: grid; place-items: center;
+  color: #fff; animation: demo-hand 2.8s infinite;
+}
+.pr-demo-hand .ico { width: 24px; height: 24px; filter: drop-shadow(0 0 6px var(--lime)); }
+.pr-demo-ring { position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--amber); animation: demo-ring 2.8s infinite; }
+.pr-demo-trail {
+  position: absolute; left: calc(50% - 3px); width: 6px; top: 0; height: 61px; border-radius: 3px; opacity: 0;
+  transform-origin: 50% 100%; background: linear-gradient(0deg, rgba(163, 230, 53, .1), rgba(163, 230, 53, .75));
+  animation: demo-trail-v 2.8s infinite;
+}
+.pr-demo[data-dir="down"] .pr-demo-trail { top: 17px; bottom: 0; height: auto; transform-origin: 50% 0; background: linear-gradient(180deg, rgba(163, 230, 53, .1), rgba(163, 230, 53, .75)); }
+.pr-demo[data-dir="left"] .pr-demo-trail, .pr-demo[data-dir="right"] .pr-demo-trail {
+  top: calc(50% - 3px); height: 6px; width: auto; animation-name: demo-trail-h;
+}
+.pr-demo[data-dir="left"] .pr-demo-trail { left: 0; right: 26px; transform-origin: 100% 50%; background: linear-gradient(270deg, rgba(163, 230, 53, .1), rgba(163, 230, 53, .75)); }
+.pr-demo[data-dir="right"] .pr-demo-trail { left: 26px; right: 0; transform-origin: 0 50%; background: linear-gradient(90deg, rgba(163, 230, 53, .1), rgba(163, 230, 53, .75)); }
+@keyframes demo-trail-v { 0%, 36% { opacity: 0; transform: scaleY(0); } 44% { opacity: 1; } 58% { opacity: .9; transform: scaleY(1); } 76%, 100% { opacity: 0; transform: scaleY(1); } }
+@keyframes demo-trail-h { 0%, 36% { opacity: 0; transform: scaleX(0); } 44% { opacity: 1; } 58% { opacity: .9; transform: scaleX(1); } 76%, 100% { opacity: 0; transform: scaleX(1); } }
+.pr-demo-ok {
+  position: absolute; right: 6px; top: 6px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  color: #0c1404; background: var(--lime); opacity: 0; animation: demo-ok 2.8s infinite;
+}
+.pr-demo-ok .ico { width: 13px; height: 13px; }
+@keyframes demo-hand {
+  0% { transform: translate(var(--dx0), var(--dy0)) scale(.7); opacity: 0; }
+  /* 36%→58% 是鐘形的速度（起步、收尾慢，中間快）：真人的手就是這樣滑的 */
+  8%, 36% { transform: translate(var(--dx0), var(--dy0)) scale(1); opacity: 1; animation-timing-function: cubic-bezier(.5, 0, .3, 1); }
+  58% { transform: translate(var(--dx1), var(--dy1)) scale(1); opacity: 1; animation-timing-function: linear; }
+  100% { transform: translate(var(--dx1), var(--dy1)); opacity: 0; }
+}
+@keyframes demo-ring {
+  0%, 8% { transform: scale(1.7); opacity: 0; border-color: var(--amber); }
+  30% { transform: scale(1); opacity: 1; border-color: var(--amber); }
+  36%, 52% { transform: scale(1); opacity: 1; border-color: var(--lime); box-shadow: 0 0 12px var(--lime); }
+  60%, 100% { opacity: 0; border-color: var(--lime); }
+}
+@keyframes demo-ok { 0%, 56% { opacity: 0; transform: scale(.5); } 64%, 90% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
+.pr-demo-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; font-size: 12px; color: #c9cdf0; min-width: 0; }
+.pr-demo-steps li { display: flex; align-items: center; gap: 7px; }
+.pr-demo-steps b {
+  flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px;
+  color: var(--lime); background: rgba(163, 230, 53, .12); border: 1px solid rgba(163, 230, 53, .4);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pr-demo-hand, .pr-demo-ring, .pr-demo-trail, .pr-demo-ok { animation: none; }
+  .pr-demo-ring { border-color: var(--lime); }
+}
+
+/* 滑動的量表：這一筆走了多遠、花了幾秒（跟要的比）；沒在滑的時候停在上一次 */
+.pr-meter { margin-top: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(0, 0, 0, .25); border: 1px solid rgba(255, 255, 255, .1); display: grid; gap: 6px; }
+.pr-meter-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.pr-meter-label { font-size: 11px; color: var(--faint); }
+.pr-meter-bar { position: relative; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.pr-meter-bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 4px; background: var(--cyan); transition: width .12s linear; }
+/* 刻度：要的那一點（量表的 0～125%，100% 在 80% 的位置） */
+.pr-meter-mark { position: absolute; left: 80%; top: -2px; bottom: -2px; width: 2px; background: rgba(255, 255, 255, .55); }
+.pr-meter-val { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; }
+.pr-meter-text { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.pr-meter[data-state="live"] { border-color: rgba(34, 211, 238, .45); }
+.pr-meter[data-state="ready"] .pr-meter-text { color: var(--lime); font-weight: 700; }
+.pr-meter[data-state="ok"] { border-color: rgba(163, 230, 53, .5); }
+.pr-meter[data-state="ok"] .pr-meter-bar i { background: var(--lime); }
+.pr-meter[data-state="ok"] .pr-meter-text { color: var(--lime); }
+.pr-meter[data-state="miss"] { border-color: rgba(251, 191, 36, .45); }
+.pr-meter[data-state="miss"] .pr-meter-bar i { background: var(--amber); }
+.pr-meter[data-state="miss"] .pr-meter-text { color: #ffe2b8; }
+.pr-meter-bar i[data-over="true"] { background: #fb7185; }
+.pr-level { margin: 8px 0 0; font-size: 11.5px; color: var(--faint); }
+
 /* 兩種練法 */
 .pr-tabs { margin-top: 0; }
 .pr-tabs .set-seg-btn { min-height: 32px; font-size: 12.5px; }

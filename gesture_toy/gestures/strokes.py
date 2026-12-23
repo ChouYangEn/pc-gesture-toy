@@ -264,6 +264,7 @@ class SwipeJudge:
         need = self._need(p)
         return {"distance": round(dist / need, 2), "palms": round(dist, 2), "need": round(need, 2),
                 "seconds": round(dt, 2), "limit": round(min(p.stroke_time, dist / p.stroke_speed), 2),
+                "max_time": p.stroke_time,
                 "short_cm": round(max(0.0, need - dist) * PALM_CM, 1)}
 
     def _stroke(self, t: float, dx: float, dy: float, dt: float, exit_: bool = False,

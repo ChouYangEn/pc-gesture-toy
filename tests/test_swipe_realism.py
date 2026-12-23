@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -279,3 +280,31 @@ def test_detector_reports_exited_early():
     evs = detector_run(frames)
     assert [e.reason for e in evs if e.kind == "miss"] == ["exited_early"]
     assert fired(frames) == []                           # 手勢庫也沒觸發：練習場說的跟真的一致
+
+
+# ---------------------------------------------------------------- 練習場拿得到的東西
+
+def test_practice_explains_every_miss_reason():
+    from gesture_toy.gestures.detector import MISS_REASONS
+
+    js = (Path(configmod.__file__).parent / "web" / "practice.js").read_text(encoding="utf-8")
+    tips = js[js.index("const MISS_TIP"):]
+    for reason in MISS_REASONS:
+        assert re.search(rf"\b{reason}: \(", tips), reason
+    assert configmod.parse("").public()["gestures"]["presets"]["strict"]["stroke_distance"] == 1.6
+
+
+def test_runtime_sends_the_miss_reason_and_numbers(runtime):
+    got = []
+    runtime.hub.publish = got.append
+    a, b = (0.5, 0.6), (0.5, 0.6 - 0.7 * 0.15)     # 往上只滑 0.7 個手掌
+    s = Script(seed=3, noise=0.01).add(0.9, still("open_palm", a)).add(0.35, move("open_palm", a, b, ease=True))
+    s.add(0.5, still("open_palm", b)).gone(0.3)
+    for t, hands in library_frames(s.build()):
+        runtime._on_frame(t, hands)
+    miss = [e for e in got if e["type"] == "miss"]
+    assert [(m["reason"], m["direction"], m["hand"]) for m in miss] == [("too_short", "up", "right")]
+    assert miss[0]["short_cm"] > 0 and miss[0]["max_time"] == EASY.stroke_time and miss[0]["need"] > miss[0]["palms"]
+    strokes = [e["stroke"] for e in got if e["type"] == "detector" and e.get("stroke")]
+    assert strokes and max(s["distance"] for s in strokes) > 0.3      # 量表：滑的時候看得到走了多遠
+    assert not [e for e in got if e["type"] == "gesture"]

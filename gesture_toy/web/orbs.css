@@ -443,6 +443,24 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .o-cam-words b { font-size: 18px; font-weight: 700; color: var(--state); }
 .o-cam-words small { font-size: 12px; color: var(--muted); }
 .o-privacy { font-size: 11px; color: var(--red); margin-top: 4px; }
+/* 鏡頭的整個畫面（小地圖）：每隻手一個點；偵測範圍＝整個畫面、兩隻手 */
+.o-cover { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 14px; align-items: center; margin: 2px 0 10px 10px; }
+.o-cover-map {
+  position: relative; width: 92px; aspect-ratio: 4 / 3; border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, .3); background: rgba(0, 0, 0, .28);
+}
+.o-cover-dot {
+  --c: #f472b6;
+  position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 10px; font-weight: 800; line-height: 1; color: #0b0c1a; background: var(--c); box-shadow: 0 0 10px var(--c);
+  transition: left .1s linear, top .1s linear;
+}
+.o-cover-dot[data-hand="left"] { --c: #22d3ee; }
+.o-cover-dot[hidden] { display: none; }
+.o-cover-text { display: grid; gap: 2px; min-width: 0; }
+.o-cover-text b { font-size: 13px; font-weight: 700; }
+.o-cover[data-n="2"] .o-cover-text b { color: var(--lime); }
+.o-cover-text small { font-size: 11px; line-height: 1.45; color: var(--muted); }
 .o-switch { position: relative; width: 40px; height: 23px; border-radius: 999px; background: rgba(255, 255, 255, .1); transition: background .25s; flex: none; }
 .o-switch-knob { position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; border-radius: 50%; background: #cfd3f5; transition: transform .45s var(--spring-row), background .2s; }
 .o-switch[data-on="true"] { background: linear-gradient(90deg, var(--cyan), var(--violet)); }

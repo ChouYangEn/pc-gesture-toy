@@ -244,6 +244,7 @@ class Config:
                           for d, sp in ((d, self.detector.swipe_params(d)) for d in ("up", "down", "left", "right"))},
                 "custom": sorted(k for k, v in PRESETS[self.detector.sensitivity].items()
                                  if getattr(self.detector, k) != v),
+                "presets": {k: dict(v) for k, v in PRESETS.items()},
             },
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
             "gesture_box": {"menu": self.box_menu()},
