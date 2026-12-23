@@ -367,6 +367,13 @@ out.strip = {
   over: I.stripOf({ vs: 'arming', progress: 7, hand: true }),
   fired: I.stripOf({ vs: 'fired', progress: 1, hand: false }),
 };
+const cfg = (n, keys) => ({ camera: { num_hands: n }, gestures: { both_hold: 1.2 }, hotkeys: keys ? { 'ui.lock': keys } : {} });
+out.pauseHow = {
+  twoResume: I.pauseHow(cfg(2), true), twoPause: I.pauseHow(cfg(2), false), oneResume: I.pauseHow(cfg(1), true),
+  oneKeys: I.pauseHow(cfg(1, ['Ctrl', 'Alt', 'P']), true), twoKeys: I.pauseHow(cfg(2, ['Ctrl', 'Alt', 'P']), false), none: I.pauseHow(null, true),
+};
+out.waiting = [I.camWaiting({ state: 'off', message: '鏡頭被別的程式用著' }), I.camWaiting({ state: 'off', message: '' }),
+  I.camWaiting({ state: 'watching', message: 'x' }), I.camWaiting({ state: 'error', message: 'x' }), I.camWaiting(null)];
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -521,7 +528,8 @@ def test_new_motion_respects_prefers_reduced_motion():
     reduced = nav_css[nav_css.index("@media (prefers-reduced-motion: reduce)"):]
     assert ".nav-end" in reduced
     orbs_css = (WEB / "orbs.css").read_text(encoding="utf-8")
-    assert 'o-status[data-presence="paused"] .o-status-orb { animation: none; }' in orbs_css[orbs_css.rindex("prefers-reduced-motion"):]
+    tail = orbs_css[orbs_css.rindex("prefers-reduced-motion"):]
+    assert 'o-status[data-presence="paused"] .o-status-orb' in tail and '[data-state="waiting"] .o-status-orb' in tail and "animation: none" in tail
     app_css = (WEB / "app.css").read_text(encoding="utf-8")
     assert ".edge-strip.is-fired span" in app_css[app_css.index("@media (prefers-reduced-motion: reduce)"):]
 
@@ -551,3 +559,39 @@ def test_open_at_and_idle_collapse_reach_the_page():
     ui = nav[nav.index("function onUi(ev, fresh)"):nav.index("function checkUsable()")]
     assert "if (ev.source === 'gesture') armIdle(); else cancelIdle();" in ui  # 只有手勢叫出來的會自己收回去
     assert "L.preselect(ev.source || 'ui')" in ui and "if (!fresh || ev.already) return;" in ui
+
+
+def test_pause_and_resume_are_explained_for_one_hand_too(ind):
+    """[camera] num_hands = 1（P13）：鏡頭只看一隻手，「雙手張開停住」比不出來——那就說狀態球（有綁的話再說快捷鍵）。"""
+    h = ind["pauseHow"]
+    assert h["twoResume"] == "點狀態球或雙手張開停住 1.2 秒就繼續"
+    assert h["twoPause"] == "點狀態球或雙手張開停住 1.2 秒就暫停"
+    assert h["oneResume"] == "點狀態球就繼續" and "雙手" not in h["oneKeys"]
+    assert h["oneKeys"] == "點狀態球或按 Ctrl+Alt+P就繼續"
+    assert h["twoKeys"] == "點狀態球、按 Ctrl+Alt+P或雙手張開停住 1.2 秒就暫停"
+    assert h["none"].startswith("點狀態球")
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    page = orbs[orbs.index("function renderStatusPage"):orbs.index("function coverageBox")]
+    assert "pauseHow(S.config, true)" in page and "pauseHow(S.config, false)" in page
+    assert "'開著：雙手張開停住 '" not in page and "雙手張開停住也能解開" not in page  # 寫死的「雙手」說法都換掉了
+    cover = orbs[orbs.index("function updateCoverage()"):orbs.index("function openStatus(")]
+    assert "oneHand() ? '一隻手" in cover and "'偵測整個畫面、兩隻手'" not in cover
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "（雙手張開停住解開）" not in app and "unlockHow()" in app[app.index("case 'lock':"):]
+    status = app[app.index("function status()"):app.index("function renderStatus()")]
+    assert "vs === 'locked') sub = unlockHow()" in status
+
+
+def test_a_camera_waiting_to_retry_is_not_drawn_as_off(ind):
+    """P13：鏡頭「關＋原因」＝開不到、在等每 30 秒一次的安靜重試（它還想開著）：狀態球、那條光、方塊格的大圓球都畫成「等鏡頭」。"""
+    assert ind["waiting"] == [True, False, False, False, False]
+    orbs = (WEB / "orbs.js").read_text(encoding="utf-8")
+    assert "waiting: '等鏡頭'" in orbs and "setData(s, 'state', vs);" in orbs
+    grid = (WEB / "grid.js").read_text(encoding="utf-8")
+    assert "orb.dataset.state = vs;" in grid and "'等鏡頭'" in grid
+    nav = NAV_JS.read_text(encoding="utf-8")
+    assert "setData(body, 'camwait'" in nav
+    app_css = (WEB / "app.css").read_text(encoding="utf-8")
+    assert 'body[data-camwait="true"] .edge-strip span' in app_css
+    assert app_css.index('body[data-cam="off"] .edge-strip span') < app_css.index('body[data-camwait="true"] .edge-strip span')
+    assert '[data-state="waiting"]' in (WEB / "orbs.css").read_text(encoding="utf-8")

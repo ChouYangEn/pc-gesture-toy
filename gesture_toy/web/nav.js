@@ -90,6 +90,20 @@
     bumpTimers.set(node, setTimeout(() => node.classList.remove('nav-end', 'nav-end-up', 'nav-end-down'), 420));
   }
 
+  // 鏡頭「關＋原因」＝開不到、在等每 30 秒一次的安靜重試（P13 的 [camera] retry）：它還想開著——是「等鏡頭」，不是「關」
+  function camWaiting(cam) { return !!cam && cam.state === 'off' && !!cam.message; }
+
+  // 暫停全部手勢（以前叫手勢鎖）怎麼暫停／繼續：狀態球一定可以；[hotkeys] 有綁 ui.lock 就說那組鍵；
+  // 只看一隻手（[camera] num_hands = 1，P13）時「雙手張開停住」比不出來，就不說它
+  function pauseHow(cfg, resume) {
+    const c = cfg || {};
+    const keys = ((c.hotkeys || {})['ui.lock'] || []).join('+');
+    const both = (c.camera || {}).num_hands === 1 ? '' : '雙手張開停住 ' + Math.round(Number((c.gestures || {}).both_hold || 1) * 100) / 100 + ' 秒';
+    const ways = ['點狀態球'].concat(keys ? ['按 ' + keys] : [], both ? [both] : []);
+    const said = ways.length > 1 ? ways.slice(0, -1).join('、') + '或' + ways[ways.length - 1] : ways[0];
+    return said + (resume ? '就繼續' : '就暫停');
+  }
+
   function p95(arr) {
     if (!arr.length) return null;
     const v = arr.slice().sort((a, b) => a - b);
@@ -97,7 +111,7 @@
   }
 
   const IND = window.GTIndicator = {
-    of: indicatorOf, stripOf, pickOpenAt, MISS_SAY, WHY_TEXT, HAND_SOURCES, IND_STATES, bump: bumpNode,
+    of: indicatorOf, stripOf, pickOpenAt, camWaiting, pauseHow, MISS_SAY, WHY_TEXT, HAND_SOURCES, IND_STATES, bump: bumpNode,
     current: indicatorOf({}, false),
     // 延遲（ms）：feedback＝事件的時間戳（server 送出）→ 畫面有反應（那條光、球）；usable＝叫出的手勢 → 啟動器可以操作
     // （焦點在、看得到、點得到：6.4「動畫可以繼續播但輸入馬上有效」）；settled＝那一顆也到位了（差 < 12 px）。
@@ -417,9 +431,11 @@
     function paint(force) {
       const ind = indicatorOf(S, navPinch);
       IND.current = ind;
-      const key = [ind.state, ind.mode, ind.edge, ind.locked, ind.occupied].join('|');
+      const wait = camWaiting(S.camera);
+      const key = [ind.state, ind.mode, ind.edge, ind.locked, ind.occupied, wait].join('|');
       if (key === sig && !force) return ind;
       sig = key;
+      setData(body, 'camwait', wait ? 'true' : 'false'); // 那條光：等鏡頭（app.css），不是關著的暗
       [strip(), $('#air-banner'), $('#nav-hint'), body].forEach((n) => {
         setData(n, 'presence', ind.state);
         setData(n, 'mode', ind.mode);
@@ -427,7 +443,7 @@
         setData(n, 'locked', ind.locked ? 'true' : 'false');
       });
       const b = strip();
-      if (b) b.setAttribute('aria-label', '展開 GestureToy' + (ind.word ? '（' + ind.word + '）' : ''));
+      if (b) b.setAttribute('aria-label', '展開 GestureToy' + (ind.word ? '（' + ind.word + '）' : wait ? '（等鏡頭再試）' : ''));
       const L = core.layout();
       if (L && L.indicator) L.indicator(ind);
       return ind;
@@ -534,12 +550,14 @@
       const L = core.layout();
       const w = waitUsable;
       if (performance.now() > w.until) { waitUsable = null; return; }
+      // 這一格的 rAF 裡才知道「可以了」：下一格的 rAF＝這一格已經畫出來了，那時候才記（不算早）
       if (!w.usable && L && L.ready && L.ready()) {
         w.usable = true;
-        push('usable', Date.now() - w.t0 * 1000);
-        push('usablePage', Date.now() - w.rx);
+        requestAnimationFrame(() => { push('usable', Date.now() - w.t0 * 1000); push('usablePage', Date.now() - w.rx); });
+      } else if (w.usable && (!L || !L.ready || L.ready(true))) {
+        waitUsable = null;
+        requestAnimationFrame(() => push('settled', Date.now() - w.t0 * 1000));
       }
-      if (w.usable && (!L || !L.ready || L.ready(true))) { push('settled', Date.now() - w.t0 * 1000); waitUsable = null; }
     }
 
     return {

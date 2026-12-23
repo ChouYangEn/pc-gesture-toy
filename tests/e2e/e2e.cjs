@@ -1413,7 +1413,40 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await clearToasts(page);
     });
 
+    await step('P4 camera waiting to retry (P13) is drawn as waiting, not off; one-hand mode never says "both palms"', async () => {
+      await inject(page, { type: 'camera', state: 'off', message: '鏡頭被別的程式用著（可能是視訊會議）' });
+      ok(await page.evaluate(() => document.querySelector('#o-status').dataset.state === 'waiting' && document.body.dataset.camwait === 'true'),
+        'the status orb and the strip say waiting');
+      ok((await page.textContent('#o-status-label')) === '等鏡頭' && /視訊會議/.test(await page.textContent('#o-hero-cam')), 'and why (' + await page.textContent('#o-hero-cam') + ')');
+      await inject(page, { type: 'camera', state: 'off', message: '' });
+      ok(await page.evaluate(() => document.querySelector('#o-status').dataset.state === 'off' && document.body.dataset.camwait === 'false'), 'off without a reason is plain off');
+      const snap = await settingsOf(page);
+      ok((await api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'set_section', section: 'camera', values: { num_hands: 1 } }] })).status === 200, 'num_hands = 1');
+      await page.waitForFunction(() => ((window.__lastConfig || {}).camera || {}).num_hands === 1, null, { timeout: 5000, polling: 50 });
+      await page.click('#o-status-more');
+      await page.waitForSelector('#o-cam');
+      const row = await page.textContent('#o-stack >> text=暫停手勢 >> xpath=..');
+      ok(/點狀態球就暫停/.test(row) && !/雙手/.test(row), 'one hand: the pause row says the status orb, not both palms (' + row + ')');
+      ok(/一隻手/.test(await page.textContent('.o-cover')) && !/兩隻手/.test(await page.textContent('.o-cover')), 'the coverage box says one hand');
+      await page.keyboard.press('Escape');
+      await watching();
+      await clearToasts(page);
+      await page.click('#o-status');
+      await waitToast(page, /手勢鎖上了/);
+      const t = await toastText(page);
+      ok(!/雙手/.test(t) && /點狀態球/.test(t), 'one hand: the pause toast says how to resume without both palms (' + t + ')');
+      ok(/點狀態球就繼續/.test(await page.textContent('#o-hero-cam')), 'and so does the clock row');
+      await page.click('#o-status');
+      await page.waitForFunction(() => document.querySelector('#o-status').dataset.locked === 'false', null, { timeout: 5000, polling: 50 });
+      const back = await settingsOf(page);
+      await api(page, '/api/settings/apply', { rev: back.rev, ops: [{ op: 'set_section', section: 'camera', values: { num_hands: 2 } }] });
+      await page.waitForFunction(() => ((window.__lastConfig || {}).camera || {}).num_hands === 2, null, { timeout: 5000, polling: 50 });
+      await clearToasts(page);
+    });
+
     await step('P4 collapsed strip: hand seen, arming fills from the bottom, ready turns green, a swipe flashes, a miss says why', async () => {
+      await settled(page, 400);  // 改 [camera] 會重開鏡頭（server 送 camera 事件）：等它過去再假裝鏡頭開著
+      await watching();
       await inject(page, { type: 'ui', op: 'strip' });
       ok(await page.evaluate(() => document.body.classList.contains('is-strip')), 'strip mode');
       const strip = () => page.evaluate(() => {
@@ -1609,7 +1642,10 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     });
 
     await step('P4 latency (A14, A15): gesture → strip reacts ≤ 150 ms, summon → launcher usable ≤ 400 ms (p95; CI allows 2×)', async () => {
+      // 只留這一頁（另一頁也會收到同一個「叫出來」、一起播動畫，量到的是兩頁搶 CPU）；動畫照常播（不是 reduced motion）
+      await page.context().close();
       const p2 = await open(browser, app.url, SIDEBAR, { motion: true, noShot: true });
+      page = p2;
       await p2.waitForSelector('.o-slot');
       await settled(p2, 900);
       const ROUNDS = 12;
@@ -1618,7 +1654,8 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
         await settled(p2, 120);
         await api(p2, '/api/gestures/motion.swipe_up/simulate', {});
         await p2.waitForFunction((n) => window.GTIndicator.marks.usable.length >= n, i + 1, { timeout: 5000 });
-        await settled(p2, 150);
+        await p2.waitForFunction((n) => window.GTIndicator.marks.settled.length >= n, i + 1, { timeout: 1500, polling: 50 }).catch(() => {});
+        await settled(p2, 100);
       }
       const m = await p2.evaluate(() => ({ marks: window.GTIndicator.marks, stats: window.GTIndicator.stats() }));
       const st = m.stats;
@@ -1636,7 +1673,6 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       } else {
         console.log('     (end-to-end not judged: server → page alone took ~' + transport + ' ms p95 — this machine is busy)');
       }
-      await p2.context().close();
     });
 
     await page.context().close();

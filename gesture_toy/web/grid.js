@@ -17,6 +17,11 @@
     function rememberTop(id) { try { if (id) localStorage.setItem(LAST_KEY, id); } catch (e) { /* 不能存就算了 */ } }
     function lastTop() { try { return localStorage.getItem(LAST_KEY) || ''; } catch (e) { return ''; } }
     const isHideTile = (t) => !!t && t.dataset.hide === 'true';
+    const IND_ = () => window.GTIndicator || { camWaiting: () => false, pauseHow: () => '' };
+    // 鏡頭「關＋原因」＝在等安靜的重試（P13）：「等鏡頭」，不是關
+    const visState = (st) => (st.vs === 'off' && IND_().camWaiting(S.camera) ? 'waiting' : st.vs);
+    // 大圓球就是這個版面的狀態球：點一下＝暫停／繼續手勢（鏡頭開著或已經暫停；orbs.js 一樣）
+    function onOrbClick() { if (core.camOn() || S.locked) core.run('ui.lock'); }
 
     function currentIds() {
       const top = stack.length ? S.config.actions[stack[stack.length - 1]] : null;
@@ -225,10 +230,12 @@
     function paintOrb() {
       const st = lastSt;
       if (!st) return;
-      const label = ind.state === 'paused' ? '暫停中' : ind.state === 'engaged' ? '接手中：' + ind.word : st.label;
+      const waiting = visState(st) === 'waiting';
+      const label = ind.state === 'paused' ? '暫停中' : ind.state === 'engaged' ? '接手中：' + ind.word : waiting ? '等鏡頭' : st.label;
       if ($('#orb-state').textContent !== label) $('#orb-state').textContent = label;
       if (performance.now() < sayUntil) return;
-      const sub = ind.state === 'paused' ? (ind.locked ? '雙手張開停住就繼續' : '手回到鏡頭前就繼續') : st.sub;
+      const sub = ind.state === 'paused' ? (ind.locked ? IND_().pauseHow(S.config, true).replace('點狀態球', '點這顆球') : '手回到鏡頭前就繼續')
+        : waiting ? S.camera.message + ' · 會自己再試' : st.sub;
       if ($('#orb-sub').textContent !== sub) $('#orb-sub').textContent = sub;
     }
     function say(text) {
@@ -242,8 +249,16 @@
     function onGear() { core.openSettings(); }
 
     return {
-      mount() { $('#cam-toggle').addEventListener('click', onCamToggle); $('#grid-gear').addEventListener('click', onGear); },
-      unmount() { $('#cam-toggle').removeEventListener('click', onCamToggle); $('#grid-gear').removeEventListener('click', onGear); },
+      mount() {
+        $('#cam-toggle').addEventListener('click', onCamToggle);
+        $('#grid-gear').addEventListener('click', onGear);
+        $('#orb').addEventListener('click', onOrbClick);
+      },
+      unmount() {
+        $('#cam-toggle').removeEventListener('click', onCamToggle);
+        $('#grid-gear').removeEventListener('click', onGear);
+        $('#orb').removeEventListener('click', onOrbClick);
+      },
 
       render(animate) {
         stack = stack.filter((id) => S.config.actions[id] && S.config.actions[id].type === 'menu');
@@ -293,14 +308,16 @@
 
       status(st) {
         const pill = $('#cam-pill');
-        pill.dataset.state = st.vs;
-        $('#cam-label').textContent = st.label;
+        const vs = visState(st);
+        pill.dataset.state = vs;
+        $('#cam-label').textContent = vs === 'waiting' ? '等鏡頭' : st.label;
         const sw = $('#cam-toggle');
         sw.setAttribute('aria-checked', st.on ? 'true' : 'false');
         sw.disabled = !st.supported;
         sw.title = sw.disabled ? ((S.state || {}).camera_unsupported_reason || '鏡頭套件未安裝') : '開／關鏡頭（C）';
         const orb = $('#orb');
-        orb.dataset.state = st.vs;
+        orb.dataset.state = vs;
+        orb.title = core.camOn() || S.locked ? '點一下：暫停／繼續手勢' : '';
         orb.classList.toggle('has-hand', st.hand);
         $('#orb-privacy').hidden = !st.privacy;
         lastSt = st;

@@ -73,6 +73,8 @@ body[data-layout="orbs"] .floor { opacity: .55; }
 .orbs-root [data-state="cooldown"], .orbs-root [data-state="fired"] { --state: var(--pink); }
 .orbs-root [data-state="error"], .orbs-root [data-state="unavailable"] { --state: var(--red); }
 .orbs-root [data-state="locked"] { --state: var(--ind-paused); } /* 暫停全部手勢：跟「暫停」同一個琥珀色 */
+.orbs-root [data-state="waiting"] { --state: var(--violet); }    /* 等鏡頭（開不到、等安靜的重試，P13）：不是關 */
+.o-status[data-state="waiting"] .o-status-orb { animation: o-breathe 3.2s ease-in-out infinite; }
 
 /* 動態紀錄 */
 .o-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -602,5 +604,5 @@ body[data-layout="orbs"] .banner {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .o-status[data-presence="paused"] .o-status-orb { animation: none; } /* 暫停：琥珀色＋⏸ 就看得出來，不呼吸 */
+  .o-status[data-presence="paused"] .o-status-orb, .o-status[data-state="waiting"] .o-status-orb { animation: none; } /* 顏色＋字就看得出來，不呼吸 */
 }

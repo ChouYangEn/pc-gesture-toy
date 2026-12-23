@@ -109,7 +109,12 @@
     const RAIL_LABEL = {
       off: '鏡頭關', starting: '啟動中', watching: '偵測中', idle: '偵測中', arming: '停住…',
       armed: '已武裝', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '暫停中',
+      waiting: '等鏡頭',
     };
+    const IND_ = () => window.GTIndicator || { camWaiting: () => false, pauseHow: () => '' };
+    // 鏡頭「關＋原因」＝在等安靜的重試（P13）：畫成「等鏡頭」（data-state="waiting"），不是關
+    const visState = (st) => (st.vs === 'off' && IND_().camWaiting(S.camera) ? 'waiting' : st.vs);
+    const oneHand = () => ((S.config || {}).camera || {}).num_hands === 1;
     const MODE_GLYPH = { nav: 'pinch', mouse: 'cursor', scroll: 'arrow-down' };
     // 上次用的那顆球（[launcher] open_at = smart｜last）：只記 id，在這個瀏覽器（或原生視窗）自己的 localStorage
     const LAST_KEY = 'gesturetoy.lastOrb';
@@ -622,7 +627,7 @@
       $('#o-stack').style.setProperty('--c', 'var(--state)');
       const cam = el('div', 'o-cam');
       cam.id = 'o-cam';
-      cam.dataset.state = st.vs;
+      cam.dataset.state = visState(st);
       cam.classList.toggle('has-hand', st.hand);
       const lens = el('div', 'o-cam-lens');
       const ring = ringSvg('o-cam-ring');
@@ -634,10 +639,10 @@
       const words = el('div', 'o-cam-words');
       const b = el('b');
       b.id = 'o-cam-label';
-      b.textContent = st.label;
+      b.textContent = statusText(st).label;
       const sm = el('small');
       sm.id = 'o-cam-sub';
-      sm.textContent = st.sub;
+      sm.textContent = statusText(st).sub;
       const priv = el('span', 'o-privacy');
       priv.id = 'o-cam-privacy';
       priv.textContent = '● 鏡頭開啟中 · 影像不存檔、不上傳';
@@ -676,10 +681,13 @@
       sw.setAttribute('aria-hidden', 'true');
       sw.dataset.on = st.on ? 'true' : 'false';
       sw.dataset.err = String(S.camera.state === 'error');
+      sw.dataset.wait = String(IND_().camWaiting(S.camera));
       sw.append(el('span', 'o-switch-knob'));
       const inst = (S.state || {}).camera_install || {};
-      // 鏡頭出錯停下來（重試用完了）：這一列就是「重試」（開關本來就是：error 算關著，按下去＝再開一次）
-      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : S.camera.state === 'error' ? '出錯了 · 按 C 或這裡重試' : '關著 · 按 C 或這裡打開')
+      // 鏡頭出錯停下來（重試用完了）：這一列就是「重試」（開關本來就是：error 算關著，按下去＝再開一次）；
+      // 在等安靜的重試（P13）：按下去＝現在就試（runtime 的 retry_now）
+      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : S.camera.state === 'error' ? '出錯了 · 按 C 或這裡重試'
+        : IND_().camWaiting(S.camera) ? '等一下會自己再試 · 按 C 或這裡現在就試' : '關著 · 按 C 或這裡打開')
         : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
       const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
       camRow.dataset.navGuard = 'camera'; // 用手捏「進入」關不了鏡頭（關了就沒有手勢能把它開回來）
@@ -708,8 +716,9 @@
       lk.setAttribute('aria-hidden', 'true');
       lk.dataset.on = S.locked ? 'true' : 'false';
       lk.append(el('span', 'o-switch-knob'));
-      const lockRow = add('pause', '暫停手勢', S.locked ? '暫停中：手勢不做任何事 · 點狀態球或雙手張開停住就繼續'
-        : '點狀態球、或雙手張開停住 ' + (g.both_hold || 1) + ' 秒就暫停', lk, () => core.run('ui.lock'), '#fbbf24');
+      // 只看一隻手（[camera] num_hands = 1）時沒有「雙手張開停住」：說狀態球、快捷鍵（nav.js 的 pauseHow）
+      const lockRow = add('pause', '暫停手勢', S.locked ? '暫停中：手勢不做任何事 · ' + IND_().pauseHow(S.config, true)
+        : IND_().pauseHow(S.config, false), lk, () => core.run('ui.lock'), '#fbbf24');
       lockRow.setAttribute('role', 'switch');
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');
       // 用手操作工具列（nav.js）：在這裡說一次怎麼用；空中滑鼠（實驗室）打開了才出現，開關就在這裡
@@ -792,6 +801,8 @@
       const preview = ((S.config || {}).camera || {}).preview !== false;
       let count = '鏡頭關著';
       if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
+      // [camera] num_hands = 1（P13，比較省）：只看一隻手——不要說「兩隻手」
+      const handsSeen = oneHand() ? '一隻手（設定只看一隻）' : '兩隻手';
       // 鏡頭真的給的大小、寬高比、fps（camera.status_text：「整個畫面 1280×720（16:9，寬視野） · 30 fps · 提醒」）
       const parts = String(S.camera.message || '').split(' · ');
       const head = /(\d+×\d+)(?:（([^）]*)）)?/.exec(parts[0] || '');
@@ -799,7 +810,7 @@
       const warn = parts.slice(1).filter((x) => !/ fps$/.test(x)).join('；');
       const size = head ? '（' + [head[1], head[2], fps].filter(Boolean).join('，') + '）' : '';
       const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
-        : '偵測整個畫面、兩隻手' + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
+        : '偵測整個畫面、' + handsSeen + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
       setText($('#o-cover-count'), count);
       setText($('#o-cover-note'), note);
       map.parentNode.dataset.n = String(hands.length);
@@ -959,7 +970,8 @@
       const st = lastSt;
       if (!st) return;
       const s = $('#o-status');
-      const word = ind.state !== 'off' ? ind.word : RAIL_LABEL[st.vs] || st.vs;
+      const vs = visState(st);
+      const word = ind.state !== 'off' ? ind.word : RAIL_LABEL[vs] || vs;
       setText($('#o-status-label'), word);
       const how = canPause() ? (S.locked ? '點一下繼續' : '點一下暫停') : '點一下打開';
       setAttr(s, 'aria-label', '鏡頭與手勢：' + (ind.state !== 'off' ? ind.word : st.label) + '（' + how + '；右鍵打開）');
@@ -970,16 +982,20 @@
       }
       const hero = $('#o-hero-cam');
       setData(hero, 'presence', ind.state);
+      const t = statusText(st);
+      setText($('#o-hero-cam-label'), t.label);
+      setText($('#o-hero-cam-sub'), t.sub);
+      const lbl = $('#o-cam-label');
+      if (lbl && open && open.kind === 'status') { setText(lbl, t.label); setText($('#o-cam-sub'), t.sub); }
+    }
+    // 時鐘下面那一列、狀態那一疊的標題：一個指示（暫停中／接手中）＞等鏡頭＞鏡頭的狀態
+    function statusText(st) {
       if (ind.state === 'paused') {
-        setText($('#o-hero-cam-label'), '暫停中');
-        setText($('#o-hero-cam-sub'), ind.locked ? '手勢不做任何事 · 點狀態球或雙手張開停住就繼續' : '手回到鏡頭前就繼續');
-      } else if (ind.state === 'engaged') {
-        setText($('#o-hero-cam-label'), '接手中：' + ind.word);
-        setText($('#o-hero-cam-sub'), ind.edge ? '快出畫面了：往中間一點' : st.sub);
-      } else {
-        setText($('#o-hero-cam-label'), st.label);
-        setText($('#o-hero-cam-sub'), st.sub);
+        return { label: '暫停中', sub: ind.locked ? '手勢不做任何事 · ' + IND_().pauseHow(S.config, true) : '手回到鏡頭前就繼續' };
       }
+      if (ind.state === 'engaged') return { label: '接手中：' + ind.word, sub: ind.edge ? '快出畫面了：往中間一點' : st.sub };
+      if (visState(st) === 'waiting') return { label: '等鏡頭', sub: S.camera.message + ' · 會自己再試，按 C 現在就試' };
+      return { label: st.label, sub: st.sub };
     }
     function onOut() { core.reopenDrawer(); }
     function onGear() { close(); core.openSettings(); }
@@ -1243,22 +1259,25 @@
       status(st) {
         const s = $('#o-status');
         lastSt = st;
-        setData(s, 'state', st.vs);
+        const vs = visState(st);
+        setData(s, 'state', vs);
         s.classList.toggle('has-hand', st.hand);
         s.classList.toggle('is-on', st.on);
-        setData($('#o-hero-cam'), 'state', st.vs);
+        setData($('#o-hero-cam'), 'state', vs);
         paintStatus();
         if (open && open.kind === 'status') {
           const lbl = $('#o-cam-label');
           if (lbl) {
-            setData($('#o-cam'), 'state', st.vs);
+            setData($('#o-cam'), 'state', vs);
             $('#o-cam').classList.toggle('has-hand', st.hand);
-            setText(lbl, st.label);
-            setText($('#o-cam-sub'), st.sub);
+            const t = statusText(st);
+            setText(lbl, t.label);
+            setText($('#o-cam-sub'), t.sub);
             const priv = $('#o-cam-privacy');
             if (priv.hidden !== !st.privacy) priv.hidden = !st.privacy;
             const sw = $('#o-cam-switch');
             if (sw.dataset.on !== String(st.on) || sw.dataset.err !== String(S.camera.state === 'error')
+              || sw.dataset.wait !== String(IND_().camWaiting(S.camera))
               || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)
               || ((S.config.air_mouse || {}).enabled && airWord !== airSub(((S.config.air_mouse || {}).hotkey || []).join('+')))) renderStack(false);
           }

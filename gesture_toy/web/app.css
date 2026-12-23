@@ -245,6 +245,7 @@ kbd {
 .orb[data-state="error"], .orb[data-state="unavailable"] { --state: var(--red); }
 .orb[data-state="locked"], .orb[data-presence="paused"] { --state: var(--ind-paused); }
 .orb[data-presence="engaged"] { --state: var(--ind-engaged); }
+.orb[data-state="waiting"], .cam-pill[data-state="waiting"] { --state: var(--violet); } /* 等鏡頭（P13 的安靜重試） */
 
 .orb-halo {
   position: absolute; inset: -26px; border-radius: 50%;
@@ -581,6 +582,8 @@ body[data-cam="on"] .edge-strip::after { opacity: 1; }
 /* 收起來也看得到自己做到哪一步（P4，6.4：「開了很多次才辨識出來」的主因）。nav.js 的 part 'indicator' 每一格寫
    data-hand（看到手）、data-arm（arming｜armed）、--fill（0～1），事件來的時候加 is-fired／is-miss／has-say */
 body[data-cam="off"] .edge-strip span { opacity: .5; animation: none; } /* 鏡頭關著：暗一點（還是點得到） */
+/* 等鏡頭（開不到、等每 30 秒一次的安靜重試，P13）：還想開著——紫色、慢慢呼吸，不是關著的暗 */
+body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gradient(180deg, var(--violet), #6d5bd0); box-shadow: 0 0 8px var(--violet); animation: strip-breathe 3.2s ease-in-out infinite; }
 .edge-strip[data-hand="true"] span { width: 5px; margin-left: -2.5px; filter: brightness(1.4) saturate(1.2); } /* 看到手：亮一點 */
 /* 一個指示：接手中＝青、暫停＝琥珀（慢慢呼吸）；暫停全部手勢上面多一個 ⏸；快出畫面了＝橘色閃 */
 .edge-strip[data-presence="engaged"] span { background: var(--ind); box-shadow: 0 0 10px var(--ind), 0 0 22px color-mix(in srgb, var(--ind) 50%, transparent); animation: none; }
