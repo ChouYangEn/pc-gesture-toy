@@ -1,7 +1,9 @@
 // 重拍 docs/screenshots/ 的圖：起幾個 dry-run 的 GestureToy（其中一個用模擬鏡頭），用 Playwright 的 Chromium 截圖。
 //
-//   node tools/screenshots.cjs [python 執行檔]
+//   node tools/screenshots.cjs [python 執行檔] [檔名 …]
 //
+// 給了檔名（例如 settings-gestures.jpg practice.jpg）就只重拍那幾張、其他的不動（git 裡的圖不會每次全部換掉）；
+// 沒給就全部重拍。
 // 需要 Node 與 playwright（npm i -g playwright && npx playwright install chromium）。
 // 只是開發用的工具，GestureToy 本身不需要 Node。不連網：鏡頭安裝的對話框用攔截 API 的方式拍（假的進度），
 // 瀏覽器帳號用一個假的 %LOCALAPPDATA%（虛構的「個人」「工作」），設定都寫在暫存的 GESTURE_TOY_HOME。
@@ -15,6 +17,8 @@ const { chromium } = require('playwright');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'docs', 'screenshots');
 const PY = process.argv[2] || (process.platform === 'win32' ? '.venv\\Scripts\\python.exe' : '.venv/bin/python');
+const ONLY = new Set(process.argv.slice(3));
+const wanted = (name) => !ONLY.size || ONLY.has(name);
 const SIDEBAR = { width: 440, height: 860 };  // 側邊欄（1080p 螢幕扣掉工作列的高度再矮一點）
 const WIDE = { width: 1280, height: 820 };
 const PRACTICE = { width: 980, height: 720 };   // 原生視窗裡練習場會把視窗拉到這麼寬
@@ -61,10 +65,13 @@ function startApp(port, extra) {
 }
 
 async function shot(page, name) {
+  if (!wanted(name)) return;
   // JPEG：背景的大片漸層用 PNG 存一張要好幾 MB，JPEG 85 只要一兩百 KB、字一樣清楚
   await page.screenshot({ path: path.join(OUT, name), type: 'jpeg', quality: 85 });
   console.log('saved', name);
 }
+// 這一段有沒有要拍的（沒有就整段跳過，省時間）
+const anyOf = (...names) => names.some(wanted);
 
 async function open(browser, url, viewport) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
@@ -82,12 +89,17 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  for (const f of fs.readdirSync(OUT)) if (f.endsWith('.jpg')) fs.unlinkSync(path.join(OUT, f));
+  for (const f of fs.readdirSync(OUT)) if (f.endsWith('.jpg') && wanted(f)) fs.unlinkSync(path.join(OUT, f));
   const browser = await chromium.launch();
 
+  let app = null;
+  let page = null;
   // 1) 側邊欄（鏡頭關著）：升起來的中途、收著、打開一顆、展開下一層、指令輸出
-  let app = await startApp(8796, ['--camera', 'off']);
-  let page = await open(browser, app.url, SIDEBAR);
+  if (anyOf('sidebar-rise.jpg', 'sidebar.jpg', 'sidebar-open.jpg', 'sidebar-submenu.jpg', 'sidebar-output.jpg', 'sidebar-pen.jpg',
+    'settings-url.jpg', 'settings-icons.jpg', 'settings.jpg', 'settings-cli.jpg', 'settings-import.jpg', 'sidebar-wide.jpg',
+    'no-token.jpg', 'edge-strip.jpg')) {
+  app = await startApp(8796, ['--camera', 'off']);
+  page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
   await page.waitForTimeout(330);
   await page.evaluate(() => document.getAnimations().forEach((a) => a.pause()));
@@ -217,8 +229,10 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(demo, 'edge-strip.jpg');
   for (const p of [page, wide, locked, strip, demo]) await p.context().close();  // 先關頁面，免得它們在 app 結束後一直重連
   app.child.kill();
+  }
 
   // 5) 一鍵安裝鏡頭套件：假裝這台沒有鏡頭套件（攔截 /api/state 與 SSE），拍「要不要裝」與「安裝中」（假的進度）
+  if (anyOf('camera-install.jpg', 'camera-install-progress.jpg')) {
   app = await startApp(8799, ['--camera', 'off']);
   page = await open(browser, null, SIDEBAR);
   let phase = 'ask';
@@ -262,8 +276,10 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(page, 'camera-install-progress.jpg');
   await page.context().close();
   app.child.kill();
+  }
 
   // 6) 模擬鏡頭（合成的手）：狀態球「已武裝」、手勢盒（指標＋捏）、練習場（兩隻手）
+  if (anyOf('sidebar-camera.jpg', 'gesture-box.jpg', 'practice.jpg')) {
   app = await startApp(8797, ['--fake-camera']);
   page = await open(browser, app.url, SIDEBAR);
   await page.waitForSelector('.o-slot');
@@ -274,9 +290,19 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   const armed = '#o-cam[data-state="armed"].has-hand';
   for (let tries = 0; ; tries++) {
     await page.waitForSelector(armed, { timeout: 40000 });
+    // 截圖的那半秒裡狀態有沒有變過（觸發了又進入下一次武裝也算變過）
+    await page.evaluate(() => {
+      window.__camChanged = false;
+      // 每一格都會重設 data-state（值一樣也算一次變動）：只看「之前的值不是 armed」的那幾筆
+      const obs = new MutationObserver((list) => { if (list.some((m) => m.oldValue !== 'armed')) window.__camChanged = true; });
+      obs.observe(document.querySelector('#o-cam'), { attributes: true, attributeFilter: ['data-state'], attributeOldValue: true });
+      window.__camObs = obs;
+    });
     const buf = await page.screenshot({ type: 'jpeg', quality: 85 });
-    if (await page.$(armed)) { fs.writeFileSync(path.join(OUT, 'sidebar-camera.jpg'), buf); console.log('saved sidebar-camera.jpg'); break; }
-    if (tries > 8) throw new Error('沒拍到「已武裝」');
+    const steady = await page.evaluate(() => { window.__camObs.disconnect(); return !window.__camChanged; });
+    if (!wanted('sidebar-camera.jpg')) break;
+    if (steady && await page.$(armed)) { fs.writeFileSync(path.join(OUT, 'sidebar-camera.jpg'), buf); console.log('saved sidebar-camera.jpg'); break; }
+    if (tries > 20) throw new Error('沒拍到「已武裝」');
     await page.waitForFunction((sel) => !document.querySelector(sel), armed);
   }
   await page.keyboard.press('Escape');
@@ -299,8 +325,10 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(page, 'practice.jpg');
   await page.context().close();
   app.child.kill();
+  }
 
   // 7) 舊的方塊格還在：[app] layout = "grid"、window = "app"
+  if (anyOf('grid.jpg')) {
   const example = fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8');
   const gridDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-grid-'));
   temps.push(gridDir);
@@ -315,6 +343,85 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(page, 'grid.jpg');
   await page.context().close();
   app.child.kill();
+  }
+
+  // 8) 手勢（模擬鏡頭）：設定的「手勢」目錄、一個手勢的綁定、揮手的提醒、錄自訂手勢（錄到一半、被拒絕）、
+  //    練習場任選一個手勢（手勢庫看到的姿勢）
+  if (anyOf('settings-gestures.jpg', 'settings-gesture.jpg', 'settings-gesture-risk.jpg', 'settings-record.jpg',
+    'settings-record-conflict.jpg', 'practice-pose.jpg')) {
+  app = await startApp(8795, ['--fake-camera']);
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.o-slot');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  // 先綁幾個（跟設定畫面同一條路：/api/settings/apply），清單上才看得到「已綁」的樣子
+  await page.evaluate(() => {
+    const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
+    return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
+      method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_bindings',
+        bindings: { 'pose.thumbs_up': 'play-pause', 'right.pose.v_sign': 'next-track', 'left.pose.v_sign': 'snip' } },
+      // 讚要停 3 秒（[gestures.params]；合成的手只比 1.4 秒）：練習場那張拍得到「停住…」的進度，
+      // 不會在截圖的那半秒裡觸發、被大字蓋住
+      { op: 'set_gesture_params', gesture: 'pose.thumbs_up', values: { hold: 3 } }] }) }));
+  });
+  await page.waitForTimeout(600);
+  await page.keyboard.press(',');
+  await page.waitForSelector('.set-link');
+  await page.click('.set-link >> text=手勢');
+  await page.waitForSelector('.set-gesture');
+  await page.waitForTimeout(700);
+  await shot(page, 'settings-gestures.jpg');
+  await page.click('.set-gesture[data-id="pose.v_sign"] .set-item-main');
+  await page.waitForSelector('.set-ghead');
+  await page.waitForTimeout(700);
+  await shot(page, 'settings-gesture.jpg');
+  await page.click('#set-back');
+  await page.waitForTimeout(400);
+  await page.click('.set-gesture[data-id="motion.wave"] .set-item-main');
+  await page.waitForSelector('.set-ghead');
+  await page.selectOption('#set-body select >> nth=0', 'ui.show');
+  await page.waitForSelector('.modal');
+  await page.waitForTimeout(600);
+  await shot(page, 'settings-gesture-risk.jpg');
+  await page.click('.modal .btn >> text=取消');
+  await page.click('#set-back');
+  await page.waitForTimeout(400);
+  await page.click('.set-intro .btn-primary');
+  await page.waitForSelector('.set-add');
+  await page.fill('#set-body input.set-input', '爪子');
+  await page.click('.set-seg-btn >> text=3 次');
+  await page.click('.set-add');
+  await page.waitForSelector('#set-rec-count');
+  // 錄到一半：至少一次 OK、而且正在錄下一次（合成的手一直在動，等它停住）
+  await page.waitForFunction(() => {
+    const c = document.querySelector('#set-rec-count');
+    const m = document.querySelector('#set-rec-msg');
+    return c && m && /^[12]\//.test(c.textContent) && m.dataset.state === 'capturing';
+  }, null, { timeout: 60000 });
+  await page.waitForTimeout(250);
+  await shot(page, 'settings-record.jpg');
+  await page.waitForFunction(() => { const b = document.querySelector('#set-rec-finish'); return b && !b.disabled; }, null, { timeout: 90000 });
+  await page.click('#set-rec-finish');
+  await page.waitForSelector('.set-conflict');  // 合成的手比的是張開手掌、讚…：一定跟內建的太像
+  await page.waitForTimeout(600);
+  await shot(page, 'settings-record-conflict.jpg');
+  await page.click('#set-foot >> text=取消');
+  await page.context().close();
+  page = await open(browser, app.url, PRACTICE);
+  await page.waitForSelector('.o-slot');
+  await page.waitForTimeout(600);
+  await post(page, '/api/actions/ui.practice');
+  await page.waitForSelector('#practice:not([hidden])');
+  await page.click('.pr-tabs .set-seg-btn >> nth=1');
+  await page.waitForSelector('.pr-free .pr-pick');
+  // 比讚停住、還沒觸發（看得到停住的進度；觸發之後的大字會蓋住手）
+  await page.waitForFunction(() => {
+    const m = /讚 停住… (\d+)%/.exec((document.querySelector('#pr-chip-right span') || {}).textContent || '');
+    return m && Number(m[1]) >= 15;
+  }, null, { timeout: 60000, polling: 30 });
+  await shot(page, 'practice-pose.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
 
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
