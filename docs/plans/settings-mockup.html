@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>GestureToy 設定草圖（不是真的程式）</title>
+<style>
+/* 靜態草圖：docs/plans/settings-redesign.md 的畫面。沒有外部資源；資料全部是虛構的範例。 */
+:root {
+  --bg: #05060c; --text: #eceeff; --muted: #8d92b8; --faint: #5b6088;
+  --violet: #8b5cf6; --cyan: #22d3ee; --pink: #f472b6; --amber: #fbbf24; --green: #34d399; --red: #fb7185;
+  --line: rgba(255,255,255,.08);
+  --font: "Segoe UI Variable Text","Segoe UI","Microsoft JhengHei UI","Noto Sans TC","PingFang TC",system-ui,sans-serif;
+  --mono: "Cascadia Code",Consolas,ui-monospace,monospace;
+}
+* { box-sizing: border-box; }
+html { background: #000; }
+body {
+  margin: 0 auto; width: 440px; min-height: 100vh; color: var(--text); font: 14px/1.45 var(--font);
+  background:
+    radial-gradient(520px 380px at 90% 4%, rgba(139,92,246,.22), transparent 70%),
+    radial-gradient(420px 360px at 0% 55%, rgba(34,211,238,.10), transparent 70%),
+    radial-gradient(420px 320px at 80% 100%, rgba(244,114,182,.10), transparent 70%), var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+.head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+  background: rgba(8,9,20,.86); backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
+.head h1 { flex: 1; margin: 0; font-size: 17px; font-weight: 650; }
+.mode { display: flex; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
+.mode button { border: 0; background: none; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 650; color: var(--muted); }
+.mode button[aria-pressed="true"], .seg button[aria-pressed="true"], .tabs button[aria-selected="true"] {
+  color: #fff; background: linear-gradient(135deg, rgba(34,211,238,.55), rgba(139,92,246,.8));
+  box-shadow: 0 8px 20px -12px rgba(124,92,255,.9), inset 0 1px 0 rgba(255,255,255,.25); }
+
+/* 唯一的指示：關／接手中／暫停 */
+.presence { display: flex; align-items: center; gap: 12px; margin: 12px 14px 0; padding: 10px 12px; border-radius: 18px;
+  background: rgba(255,255,255,.035); border: 1px solid var(--line); }
+.p-orb { --c: var(--faint); position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; border: 0;
+  background: radial-gradient(circle at 35% 28%, rgba(255,255,255,.5), color-mix(in srgb, var(--c) 70%, #0b0d1a) 42%, #080914 100%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 70%, transparent), 0 0 22px -2px var(--c); font-size: 18px; }
+.presence[data-state="engaged"] .p-orb { --c: var(--cyan); }
+.presence[data-state="paused"] .p-orb { --c: var(--amber); animation: breathe 2.4s ease-in-out infinite; }
+@keyframes breathe { 50% { box-shadow: 0 0 0 2px rgba(251,191,36,.35), 0 0 8px -2px var(--amber); } }
+@media (prefers-reduced-motion: reduce) { .p-orb { animation: none !important; } }
+.p-text { flex: 1; min-width: 0; }
+.p-text b { display: block; font-size: 14px; }
+.p-text small { color: var(--muted); font-size: 12px; }
+.p-strip { flex: none; width: 5px; height: 40px; border-radius: 4px; background: var(--faint); opacity: .5; }
+.presence[data-state="engaged"] .p-strip { background: var(--cyan); opacity: 1; box-shadow: 0 0 12px var(--cyan); }
+.presence[data-state="paused"] .p-strip { background: var(--amber); opacity: 1; box-shadow: 0 0 12px var(--amber); }
+.p-btn { flex: none; border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 650; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.14); }
+.edge-warn { margin: 6px 14px 0; padding: 6px 12px; border-radius: 12px; font-size: 12px; color: #fde6a8;
+  border: 1px solid rgba(251,191,36,.45); background: rgba(251,191,36,.1); }
+
+.tabs { display: flex; gap: 6px; padding: 12px 14px 0; }
+.tabs { flex-wrap: wrap; }
+.tabs button { flex: 1 1 40%; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); color: var(--muted);
+  border-radius: 999px; min-height: 32px; font-size: 12.5px; font-weight: 650; }
+main { padding: 4px 14px 40px; }
+h2 { display: flex; align-items: baseline; gap: 8px; margin: 18px 2px 6px; font-size: 11px; letter-spacing: .14em; font-weight: 650; color: var(--faint); }
+h2 span { margin-left: auto; letter-spacing: 0; font-weight: 500; }
+.card { margin-top: 8px; padding: 11px 12px; border-radius: 16px; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.07); }
+.card.is-open { border-color: rgba(34,211,238,.45); box-shadow: 0 0 0 1px rgba(34,211,238,.15), 0 14px 30px -22px var(--cyan); }
+.op { display: flex; align-items: center; gap: 10px; }
+.op b { flex: 1; font-size: 14px; }
+.op small { color: var(--muted); font-size: 11.5px; }
+.sw { flex: none; width: 36px; height: 21px; border-radius: 999px; border: 0; padding: 0; background: rgba(255,255,255,.14); position: relative; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.sw[aria-checked="true"] { background: linear-gradient(135deg, var(--cyan), var(--violet)); }
+.sw[aria-checked="true"]::after { transform: translateX(15px); }
+.sw[disabled] { opacity: .45; cursor: default; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; white-space: nowrap;
+  color: #d7dbff; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.13); }
+.chip.key { font-family: var(--mono); font-size: 11.5px; }
+.chip.fixed { color: var(--muted); border-style: dashed; }
+.chip.hand { border-color: rgba(244,114,182,.4); background: rgba(244,114,182,.08); }
+.chip.warn { color: #fde6a8; border-color: rgba(251,191,36,.5); background: rgba(251,191,36,.1); }
+.chip.off { opacity: .45; text-decoration: line-through; }
+.chip.add { color: var(--cyan); border-style: dashed; border-color: rgba(34,211,238,.5); background: none; }
+.chip.sel { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+.note { margin-top: 8px; padding: 7px 10px; border-radius: 11px; font-size: 12px; line-height: 1.5; color: #fde6a8;
+  border: 1px solid rgba(251,191,36,.35); background: rgba(251,191,36,.07); }
+.note.info { color: #c9f4fb; border-color: rgba(34,211,238,.3); background: rgba(34,211,238,.06); }
+.detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: grid; gap: 9px; }
+.row { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; font-size: 12.5px; }
+.row > label { color: var(--muted); }
+.seg { display: flex; gap: 5px; }
+.seg button { flex: 1; min-height: 28px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--muted);
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1); }
+.meter { position: relative; height: 12px; border-radius: 999px; background: rgba(255,255,255,.07); overflow: hidden; }
+.meter i { position: absolute; inset: 0 auto 0 0; width: 62%; border-radius: 999px; background: linear-gradient(90deg, var(--cyan), var(--violet)); }
+.meter u { position: absolute; top: -2px; bottom: -2px; left: 75%; width: 2px; background: var(--amber); }
+.meter-cap { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+.adv { display: none; }
+body[data-mode="advanced"] .adv { display: grid; }
+body[data-mode="advanced"] span.adv, body[data-mode="advanced"] code.adv { display: inline; }
+code { font: 11.5px/1.4 var(--mono); color: #d7dbff; padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,.06); }
+.num { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.num div { font-size: 11.5px; color: var(--muted); }
+.num input { width: 100%; margin-top: 3px; padding: 6px 9px; border-radius: 10px; color: var(--text); font: 13px var(--mono);
+  background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.12); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border-radius: 999px;
+  font-size: 13px; font-weight: 650; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.14); }
+.btn.primary { border-color: transparent; color: #fff; background: linear-gradient(135deg, #37d5ee, var(--violet));
+  box-shadow: 0 10px 26px -12px rgba(124,92,255,.9), inset 0 1px 0 rgba(255,255,255,.3); }
+.btn.wide { width: 100%; margin-top: 10px; }
+.btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.steps { display: flex; gap: 6px; margin-top: 12px; }
+.steps span { flex: 1; text-align: center; font-size: 11.5px; padding: 5px 0; border-radius: 999px; color: var(--faint); border: 1px solid var(--line); }
+.steps span.done { color: #bff5dc; border-color: rgba(52,211,153,.4); background: rgba(52,211,153,.08); }
+.steps span.now { color: #fff; border-color: var(--cyan); background: rgba(34,211,238,.12); }
+.keys { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+kbd { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 9px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.18); border-bottom-width: 2px; }
+.g-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 8px; }
+.g { display: grid; justify-items: center; gap: 2px; padding: 8px 2px; border-radius: 13px; font-size: 11.5px; color: var(--muted);
+  background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.1); }
+.g em { font-style: normal; font-size: 21px; }
+.g.sel { color: #fff; border-color: var(--cyan); background: rgba(34,211,238,.1); box-shadow: 0 0 18px -6px var(--cyan); }
+.g.used { opacity: .5; }
+.g small { font-size: 10px; color: var(--faint); }
+.log { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.log li { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: start; padding: 8px 10px; border-radius: 13px;
+  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.07); font-size: 12.5px; }
+.log small { display: block; color: var(--muted); font-size: 11.5px; }
+.log .fix { align-self: center; border-radius: 999px; padding: 3px 9px; font-size: 11.5px; color: var(--cyan); background: none; border: 1px solid rgba(34,211,238,.4); }
+.ok { color: var(--green); } .miss { color: var(--red); } .hold { color: var(--amber); }
+.ring { position: relative; height: 150px; margin: 10px auto 6px; width: 250px; }
+.ring span { position: absolute; display: grid; place-items: center; text-align: center; font-size: 12px; line-height: 1.25; min-width: 68px; min-height: 36px; padding: 4px 8px;
+  border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.14); }
+.ring .r-up { top: 0; left: 50%; transform: translateX(-50%); border-color: var(--cyan); box-shadow: 0 0 16px -6px var(--cyan); color: #fff; }
+.ring .r-down { bottom: 0; left: 50%; transform: translateX(-50%); color: var(--muted); }
+.ring .r-left { left: 0; top: 50%; transform: translateY(-50%); }
+.ring .r-right { right: 0; top: 50%; transform: translateY(-50%); }
+.ring .r-mid { left: 50%; top: 50%; transform: translate(-50%,-50%); min-width: 30px; min-height: 30px; border-radius: 50%; color: var(--cyan); border-color: rgba(34,211,238,.5); }
+.row { grid-template-columns: 112px 1fr; }
+[hidden] { display: none !important; }
+.foot { margin-top: 18px; font-size: 11.5px; color: var(--faint); line-height: 1.6; }
+</style>
+</head>
+<body data-mode="simple">
+
+<header class="head">
+  <h1 id="title">操作與按鍵</h1>
+  <div class="mode" role="group" aria-label="顯示多少">
+    <button type="button" data-mode="simple" aria-pressed="true">簡單</button>
+    <button type="button" data-mode="advanced" aria-pressed="false">進階</button>
+  </div>
+</header>
+
+<!-- 整個 app 只有這一個指示：狀態球、右邊那條光、文字，三個一起變 -->
+<section class="presence" id="presence" data-state="engaged" aria-live="polite">
+  <button class="p-orb" id="p-orb" type="button" title="點一下：暫停／繼續全部手勢" aria-label="手的狀態">✋</button>
+  <div class="p-text"><b id="p-title">接手中 · 用手選</b><small id="p-sub">右手捏著：往上／下選，快捏快放＝進入</small></div>
+  <button class="p-btn" id="p-next" type="button">換一個狀態看看</button>
+  <span class="p-strip" title="收起時螢幕右邊的那條光也是這個顏色"></span>
+</section>
+<div class="edge-warn" id="edge-warn" hidden>快出畫面了 →　把手移回中間；或握拳、移回來、再張開（像把滑鼠拿起來）</div>
+
+<nav class="tabs" role="tablist">
+  <button type="button" role="tab" data-tab="map" aria-selected="true">操作與按鍵</button>
+  <button type="button" role="tab" data-tab="wizard" aria-selected="false">快捷鍵變手勢</button>
+  <button type="button" role="tab" data-tab="log" aria-selected="false">剛剛發生什麼</button>
+  <button type="button" role="tab" data-tab="mouse" aria-selected="false">滑鼠的鍵</button>
+</nav>
+
+<main>
+  <!-- ============================================================ 操作與按鍵 -->
+  <section id="tab-map">
+    <button class="btn primary wide" type="button" data-go="wizard">＋ 把一個快捷鍵變成手勢</button>
+
+    <h2>基本操作 <span>⌨ 鍵　🖱 滑鼠　✋ 手</span></h2>
+
+    <div class="card">
+      <div class="op"><b>叫出／收起啟動器</b><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips">
+        <span class="chip key">⌨ Ctrl+Alt+Space</span>
+        <span class="chip">🖱 碰右邊 0.25 秒</span>
+        <span class="chip hand">✋ 準備後向上滑</span>
+        <span class="chip hand">✌️ 比 V 向上滑</span>
+        <span class="chip hand">🤏 收起時捏住 0.8 秒</span>
+        <span class="chip fixed key">Esc</span>
+        <span class="chip add">＋ 加一個</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>選、進入、退回</b><small>用手選（捏住拖）</small><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips">
+        <span class="chip fixed key">↑ ↓</span><span class="chip hand">🤏 捏住往上／下</span>
+        <span class="chip fixed key">Enter ←</span><span class="chip hand">🤏 快捏快放</span><span class="chip hand">🤏 捏住往左</span>
+        <span class="chip fixed key">Esc →</span><span class="chip hand">🤏 捏住往右</span>
+      </div>
+      <div class="note info">捏住之後停太久或拖過，放開<b>不會</b>執行；只有快捏快放才算「進入」。虛線的鍵是固定的。</div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>離開一下（暫停這隻手）</b><small>狀態都留著</small><button class="sw" role="switch" aria-checked="true" disabled aria-label="關不掉"></button></div>
+      <div class="chips">
+        <span class="chip hand fixed">✋ 手放下／移出畫面</span>
+        <span class="chip hand">✊ 握拳 0.3 秒</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>暫停全部手勢</b><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips">
+        <span class="chip add key">⌨ 設一個快捷鍵</span>
+        <span class="chip">🖱 點狀態球 · 系統匣</span>
+        <span class="chip hand">🙌 雙手張開停 1 秒</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>捲動／上一頁下一頁</b><small>別的程式</small><button class="sw" role="switch" aria-checked="false" aria-label="開關"></button></div>
+      <div class="chips">
+        <span class="chip hand off">🤏 收起時捏住往上／下＝捲動</span>
+        <span class="chip hand off">🤏 捏住往左／右＝Alt+← →</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>空中滑鼠</b><small>實驗室</small><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips">
+        <span class="chip key">⌨ Ctrl+Alt+M 開始／停止</span>
+        <span class="chip hand">☝️ 微點＝左鍵</span>
+        <span class="chip hand">🤏 捏住＝拖曳</span>
+        <span class="chip fixed key">Esc 全部停</span>
+      </div>
+    </div>
+
+    <h2>我的捷徑 <span>4 個</span></h2>
+
+    <div class="card is-open">
+      <div class="op"><b>播放／暫停</b><small>快捷鍵 Play/Pause</small><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips">
+        <span class="chip hand sel">👍 讚 · 兩手 · 隨時</span>
+        <span class="chip add">＋ 加一個</span>
+      </div>
+      <div class="detail">
+        <div class="row"><label>哪隻手</label><div class="seg"><button aria-pressed="true">兩手</button><button aria-pressed="false">左手</button><button aria-pressed="false">右手</button></div></div>
+        <div class="row"><label>什麼時候</label><div class="seg"><button aria-pressed="true">隨時</button><button aria-pressed="false">展開時</button><button aria-pressed="false">收起時</button></div></div>
+        <div class="row"><label>敏感度</label><div class="seg"><button aria-pressed="false">鈍</button><button aria-pressed="true">一般</button><button aria-pressed="false">靈</button></div></div>
+        <div>
+          <div class="meter-cap"><span>現在比一次（不會真的執行）</span><span>停住 0.5 / 0.6 秒</span></div>
+          <div class="meter" role="img" aria-label="停住的進度，黃線是門檻"><i></i><u></u></div>
+          <div class="meter-cap"><span>上一次：差 0.1 秒就成了</span><span>黃線＝門檻</span></div>
+        </div>
+        <div class="num adv">
+          <div>停住幾秒<input value="0.6" aria-label="停住幾秒"></div>
+          <div>觸發後冷卻（秒）<input value="1.0" aria-label="冷卻"></div>
+        </div>
+        <div class="row adv"><label>設定檔</label><div><code>"pose.thumbs_up" = { action = "play-pause" }</code></div></div>
+        <div><button class="btn ghost" type="button">換一個手勢</button><button class="btn ghost" type="button">回到預設</button><button class="btn ghost" type="button">拿掉</button></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>上一個桌面</b><small>Ctrl+Win+←</small><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips"><span class="chip hand">✋ 準備後向左滑 · 兩手 · 隨時</span></div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>大聲一點</b><small>Vol +</small><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips"><span class="chip hand warn">⚠ 🤏 捏 · 兩手 · 隨時</span></div>
+      <div class="note">「捏」是用來選球、點擊的。啟動器展開時這個綁定不會觸發。<br>建議：改成「收起時」才有效，或換成 👌 OK。</div>
+    </div>
+
+    <div class="card">
+      <div class="op"><b>複製</b><small>Ctrl+C</small><button class="sw" role="switch" aria-checked="true" aria-label="開關"></button></div>
+      <div class="chips"><span class="chip hand">🤘 搖滾 · 右手 · 收起時</span><span class="chip key">⌨ —</span></div>
+    </div>
+
+    <h2>沒在用的 <span>1 個（關著，沒刪）</span></h2>
+    <div class="card">
+      <div class="op"><b>記事本</b><small>CLI／程式</small><button class="sw" role="switch" aria-checked="false" aria-label="開關"></button></div>
+      <div class="chips"><span class="chip hand off">👋 揮手 · 兩手 · 隨時</span></div>
+    </div>
+
+    <p class="foot">草圖：資料是虛構的範例。簡單模式只有開關、哪隻手、什麼時候、敏感度三段；右上切到「進階」多出精確的數字與設定檔的寫法。</p>
+  </section>
+
+  <!-- ============================================================ 快捷鍵變手勢 -->
+  <section id="tab-wizard" hidden>
+    <div class="steps"><span class="done">① 哪個鍵</span><span class="done">② 哪個手勢</span><span class="now">③ 什麼時候</span><span>④ 試一次</span></div>
+
+    <h2>① 哪個鍵</h2>
+    <div class="card">
+      <div class="keys"><kbd>Ctrl</kbd>＋<kbd>C</kbd><span style="flex:1"></span><button class="btn" type="button">重新按一次</button></div>
+      <div class="chips">
+        <span class="chip sel">複製</span><span class="chip">貼上</span><span class="chip">復原</span><span class="chip">存檔</span>
+        <span class="chip">播放／暫停</span><span class="chip">靜音</span><span class="chip">截圖</span><span class="chip">Alt+Tab</span>
+        <span class="chip">上一頁</span><span class="chip">下一頁</span><span class="chip">關分頁 ⚠</span>
+      </div>
+    </div>
+
+    <h2>② 哪個手勢 <span>建議：好比、不容易誤觸、還沒用掉</span></h2>
+    <div class="card">
+      <div class="g-grid">
+        <div class="g used"><em>👍</em>讚<small>播放／暫停</small></div>
+        <div class="g"><em>👎</em>倒讚</div>
+        <div class="g"><em>✌️</em>比 V</div>
+        <div class="g"><em>👌</em>OK</div>
+        <div class="g sel"><em>🤘</em>搖滾</div>
+        <div class="g"><em>🤙</em>打電話</div>
+        <div class="g"><em>👆</em>L 形</div>
+        <div class="g"><em>🔃</em>畫圈</div>
+      </div>
+      <div class="chips"><span class="chip add">📷 比給我看</span><span class="chip add">＋ 錄一個自己的</span><span class="chip">看全部 70 個</span></div>
+    </div>
+
+    <h2>③ 什麼時候</h2>
+    <div class="card">
+      <div class="detail" style="margin:0;padding:0;border:0">
+        <div class="row"><label>哪隻手</label><div class="seg"><button aria-pressed="false">兩手</button><button aria-pressed="false">左手</button><button aria-pressed="true">右手</button></div></div>
+        <div class="row"><label>什麼時候</label><div class="seg"><button aria-pressed="false">隨時</button><button aria-pressed="false">展開時</button><button aria-pressed="true">收起時</button></div></div>
+      </div>
+      <div class="note info">「收起時」是建議的：這個鍵要送給你正在用的程式。啟動器展開時，鍵會送到啟動器自己。</div>
+    </div>
+
+    <h2>④ 試一次 <span>不會真的送出</span></h2>
+    <div class="card">
+      <div class="meter-cap"><span>右手比 🤘，停住</span><span>0.6 / 0.6 秒</span></div>
+      <div class="meter"><i style="width:100%;background:linear-gradient(90deg,var(--green),var(--cyan))"></i><u style="left:75%"></u></div>
+      <div class="meter-cap"><span class="ok">✓ 看到了：會送出 Ctrl+C</span><span>沒有跟別的手勢撞到</span></div>
+      <button class="btn primary wide" type="button" data-go="map">完成：加到「我的捷徑」</button>
+    </div>
+    <p class="foot">存檔是一次寫兩樣：一個快捷鍵動作（不放在任何球裡）＋一條綁定。之後可以再把它放進某顆球。</p>
+  </section>
+
+  <!-- ============================================================ 事件紀錄 -->
+  <section id="tab-log" hidden>
+    <h2>剛剛發生什麼、為什麼 <span>最近 200 筆，只在記憶體裡</span></h2>
+    <ul class="log">
+      <li><span class="hold">⏸</span><div>空中滑鼠暫停<small>手離開鏡頭 · 游標留在原地、按鍵已放開</small></div><span></span></li>
+      <li><span class="ok">✓</span><div>右手 向左滑 → 上一個桌面<small>滑了 1.4 個手掌、0.4 秒（要 1.15／1.0）</small></div><button class="fix" type="button">不是我要的</button></li>
+      <li><span class="miss">✗</span><div>右手 向上滑 沒成<small>差 2 公分（滑了 0.9，要 0.98）</small></div><button class="fix" type="button">調靈一級</button></li>
+      <li><span class="hold">–</span><div>捏 沒有觸發「大聲一點」<small>啟動器展開時，捏是用來選球的</small></div><button class="fix" type="button">看衝突</button></li>
+      <li><span class="ok">✓</span><div>🤏 捏住往下 2 格 → 快捏快放 → 媒體<small>用手選 · 右手</small></div><span></span></li>
+      <li><span class="hold">⏸</span><div>讚（暫停中，沒執行）<small>全部手勢暫停著 · 還有 12 分鐘</small></div><button class="fix" type="button">繼續</button></li>
+    </ul>
+    <p class="foot">「不是我要的」直接打開那個觸發的微調，預選「鈍一級／只在展開時／關掉」。</p>
+  </section>
+
+  <!-- ============================================================ 滑鼠的每一個鍵（v040-experience.md 第 9 節） -->
+  <section id="tab-mouse" hidden>
+    <div class="note info">拇指碰<b>食指</b>＝左鍵，碰<b>中指</b>＝右鍵；按著拖就是拖。其他不常用的，捏住等一下會出來。</div>
+
+    <h2>移動</h2>
+    <div class="card"><div class="op"><b>移動手</b><small>移游標 · 慢＝準、快＝遠</small></div>
+      <div class="chips"><span class="chip">游標跟的是指根，不是指尖：點的時候不會跑</span></div></div>
+
+    <h2>👌 拇指碰食指 <span>左鍵</span></h2>
+    <div class="card">
+      <div class="row"><label>一下</label><div><b>左鍵</b></div></div>
+      <div class="row"><label>兩下／三下</label><div><b>雙擊／選一整段</b></div></div>
+      <div class="row"><label>捏住＋移動</label><div><b>拖</b>　<small style="color:var(--muted)">移超過約 2 公分才開始</small></div></div>
+      <div class="row"><label>捏住等一下</label><div><b>更多…</b>　<small style="color:var(--muted)">0.6 秒，不要動</small></div></div>
+      <div class="ring" role="img" aria-label="更多：往上中鍵、往右右鍵、往左下一下加 Ctrl、往下取消">
+        <span class="r-up">中鍵</span><span class="r-left">下一下<br>加 Ctrl</span><span class="r-mid">●</span><span class="r-right">右鍵</span><span class="r-down">取消</span>
+      </div>
+      <div class="meter-cap"><span>往一個方向移、放開＝在原本那一點按那個鍵</span><span>原地放開＝取消</span></div>
+    </div>
+
+    <h2>🤏 拇指碰中指 <span>第二顆鍵</span></h2>
+    <div class="card">
+      <div class="row"><label>一下</label><div><b>右鍵</b></div></div>
+      <div class="row"><label>捏住＋上下左右</label><div><b>捲動</b>　<small style="color:var(--muted)">甩一下會繼續滑</small></div></div>
+    </div>
+
+    <h2>兩隻手</h2>
+    <div class="card">
+      <div class="row"><label>都捏住，拉開／靠近</label><div><b>放大／縮小</b>　<small style="color:var(--muted)">Ctrl＋滾輪</small></div></div>
+      <div class="row"><label>都張開停住</label><div><b style="color:var(--red)">全部停</b>　<small style="color:var(--muted)">Esc 也是</small></div></div>
+    </div>
+
+    <h2>離開一下</h2>
+    <div class="card">
+      <div class="row"><label>✊ 握拳、手放下</label><div><b style="color:var(--amber)">暫停</b>　<small style="color:var(--muted)">游標留著；按著的鍵會放開</small></div></div>
+      <div class="row"><label>碰真的滑鼠</label><div><b style="color:var(--amber)">讓開</b>　<small style="color:var(--muted)">停 1 秒後接回</small></div></div>
+    </div>
+
+    <h2>認不出是哪根手指的時候</h2>
+    <div class="card"><div class="note">兩根手指都靠近拇指 → <b>什麼都不送</b>（寧可漏一次，不按錯鍵）。<br>你的中指常認不準？右鍵也可以改走「更多」。拇指碰無名指＝中鍵：校正時量過分得開才能開。</div></div>
+    <p class="foot">草圖。數字是起始值，要在真鏡頭上量過。</p>
+  </section>
+</main>
+
+<script>
+'use strict';
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+  const TITLES = { map: '操作與按鍵', wizard: '把快捷鍵變成手勢', log: '剛剛發生什麼', mouse: '你的手就是滑鼠' };
+  function tab(name) {
+    $$('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+    ['map', 'wizard', 'log', 'mouse'].forEach((t) => { $('#tab-' + t).hidden = t !== name; });
+    $('#title').textContent = TITLES[name];
+    window.scrollTo(0, 0);
+  }
+  $$('.tabs button').forEach((b) => b.addEventListener('click', () => tab(b.dataset.tab)));
+  $$('[data-go]').forEach((b) => b.addEventListener('click', () => tab(b.dataset.go)));
+  $$('.mode button').forEach((b) => b.addEventListener('click', () => {
+    document.body.dataset.mode = b.dataset.mode;
+    $$('.mode button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  $$('.sw:not([disabled])').forEach((s) => s.addEventListener('click', () => s.setAttribute('aria-checked', String(s.getAttribute('aria-checked') !== 'true'))));
+  $$('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    Array.from(seg.children).forEach((x) => x.setAttribute('aria-pressed', String(x === e.target)));
+  }));
+  // 關／接手中／快出畫面／暫停：同一個指示
+  const STATES = [
+    ['engaged', '✋', '接手中 · 用手選', '右手捏著：往上／下選，快捏快放＝進入', false],
+    ['engaged', '☝️', '接手中 · 滑鼠', '食指帶著游標 · Esc 或雙手張開＝全部停', true],
+    ['paused', '⏸', '暫停中：手回到鏡頭前就繼續', '游標、選到的那一格都留著 · 回來不會跳、不會點', false],
+    ['paused', '✊', '暫停中：握著拳', '手可以隨便移動 · 張開就從原本的地方繼續', false],
+    ['off', '✋', '關 · 沒有在用手', '鏡頭關著，或這個功能沒開', false],
+  ];
+  let i = 0;
+  function paint() {
+    const [st, glyph, t, sub, warn] = STATES[i];
+    $('#presence').dataset.state = st;
+    $('#p-orb').textContent = glyph;
+    $('#p-title').textContent = t;
+    $('#p-sub').textContent = sub;
+    $('#edge-warn').hidden = !warn;
+  }
+  $('#p-next').addEventListener('click', () => { i = (i + 1) % STATES.length; paint(); });
+  if (['#wizard', '#log', '#mouse'].includes(location.hash)) tab(location.hash.slice(1));
+  const m = /state=(\d)/.exec(location.search);
+  if (m) { i = Number(m[1]) % STATES.length; paint(); }
+  if (/mode=advanced/.test(location.search)) $('.mode button[data-mode="advanced"]').click();
+})();
+</script>
+</body>
+</html>
