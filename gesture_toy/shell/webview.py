@@ -3,6 +3,7 @@
 - **展開**：貼在主螢幕工作區的右邊、整個高度（``[app] sidebar_width``）；練習場開著時變寬。
 - **收起**（``[app] dock``）：``edge``＝縮成右邊中間的一小條光（還在最上層，點它或滑鼠碰右邊就展開）；
   ``tray``＝整個藏起來，只剩系統匣圖示；``minimize``＝縮到工作列。
+  **整個藏起來**（``after_run = "hide"``，S-A）：不管 ``dock``，這一次連那一條光也不留，直到下次叫出（手勢、快捷鍵、系統匣、滑鼠碰邊）。
 - **滑鼠碰右邊**：一條執行緒每 50 ms 讀一次游標（GetCursorPos，很便宜），交給 :class:`edge.EdgeWatcher`
   決定展開或收起；``[app] edge_dwell``、``collapse_delay`` 可以調。
 - **系統匣**（pystray）：顯示／設定／鏡頭開關／結束。
@@ -51,6 +52,7 @@ class WebviewShell:
         self.window: Any = None
         self.tray: Any = None
         self.mode = "expanded"     # expanded｜strip｜hidden
+        self.full_hide = False     # 這一次收起＝整個藏起來（after_run = "hide"，S-A）：下次叫出之前那一條光都不回來
         self.panel = "none"
         self.fullscreen = "none"   # none｜video｜game（system.py 給的；game＝手勢暫停中的全螢幕遊戲）
         self._lock = threading.RLock()
@@ -122,6 +124,7 @@ class WebviewShell:
                 self.watcher.summon()
             was = self.mode
             self.mode = "expanded"
+            self.full_hide = False
             if was == "hidden" and self.window is not None:
                 # pywebview 的 show() 一定會 Activate()：只有要焦點的才用它
                 if self.takes_focus(source) or not self.platform.show_without_focus(WINDOW_TITLE):
@@ -137,15 +140,30 @@ class WebviewShell:
         if self.takes_focus(source) and self.mode == "expanded":
             self.platform.focus_window(WINDOW_TITLE)
 
-    def collapse(self, source: str = "ui") -> None:
-        """網頁先播「沉下去」，再把視窗縮成一條（或藏起來、縮到工作列）。"""
+    def collapse(self, source: str = "ui", full: bool = False) -> None:
+        """網頁先播「沉下去」，再把視窗縮成一條（或藏起來、縮到工作列）。``full``＝整個藏起來（連那一條光也不留，
+        直到下次叫出；``after_run = "hide"``，S-A）。"""
         with self._lock:
             if self.mode != "expanded":
+                if full and self.mode == "strip":  # 已經縮成一條了（先收再送的鍵）：那一條也拿掉
+                    self.full_hide = True
+                    self._hide_window()
+                    self.mode = "hidden"
+                    self.rt.hub.publish({"type": "ui", "op": "hidden"})
                 return
-            self.watcher.collapse()
+            self.full_hide = full
+            # 游標還停在右邊（空中滑鼠推到邊上叫出、選完一個工具）：要先離開一次才會再碰邊展開，不然一收又展開（S-A）
+            self.watcher.collapse(rearm=self._cursor_at_edge())
         timer = threading.Timer(SINK, self._shrink)
         timer.daemon = True
         timer.start()
+
+    def _cursor_at_edge(self) -> bool:
+        try:
+            cursor = self.platform.cursor_pos()
+        except Exception:  # noqa: BLE001 — 讀不到游標：當作不在邊上（照常）
+            return False
+        return cursor is not None and self.watcher.at_edge(cursor, self._screen()[0])
 
     def _shrink(self) -> None:
         from ..runtime import WINDOW_TITLE
@@ -154,7 +172,10 @@ class WebviewShell:
             if self.watcher.state != "collapsed":  # 這 0.28 秒裡又被叫出來了
                 return
             dock = self.app.dock
-            if dock == "edge" and self.fullscreen == "game":
+            if self.full_hide:
+                self._hide_window()  # 整個藏起來（S-A）：叫出時照樣「顯示但不拿焦點」回來
+                self.mode = "hidden"
+            elif dock == "edge" and self.fullscreen == "game":
                 self._hide_window()  # 遊戲中：連那一條也不留（離開遊戲 set_fullscreen 會放回來）
                 self.mode = "hidden"
             elif dock == "edge":
@@ -183,8 +204,8 @@ class WebviewShell:
 
         with self._lock:
             old, self.fullscreen = self.fullscreen, state
-            if old == state or self.mode == "expanded" or self.app.dock != "edge":
-                return
+            if old == state or self.mode == "expanded" or self.app.dock != "edge" or self.full_hide:
+                return  # 整個藏起來的（S-A）：下次叫出之前那一條都不回來
             if state == "game":
                 if self.mode != "strip":
                     return

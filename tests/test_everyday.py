@@ -880,7 +880,7 @@ def test_a05_a13_a17_a18_owner_suites_exist(item, path):
 OLD_WORDS = ("解鎖", "手勢鎖")
 
 
-@pending("P4", "P12", "契約", why="「解鎖」→「準備好」、「手勢鎖」→「暫停手勢」（app.js、settings.js 是共用檔：要改契約）")
+@pending("P4", "契約", why="「解鎖」→「準備好」、「手勢鎖」→「暫停手勢」（app.js、settings.js 是共用檔：要改契約；P12 的 practice.js 已經改好）")
 def test_wording_the_screen_no_longer_says_unlock_or_gesture_lock(record_property):
     """1.10、P14：畫面上不再出現「解鎖」「手勢鎖」（v0.4.0 叫「準備」「暫停手勢」）。掃 web/ 的 .js 與 .html。"""
     hits = {}

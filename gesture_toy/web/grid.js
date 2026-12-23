@@ -407,11 +407,14 @@
         const t = tileOf(id);
         if (t) { t.classList.add('is-running'); t.classList.remove('failed'); }
       },
-      actionDone(id, ok) {
+      actionDone(id, ok, res) {
         const t = tileOf(id);
         if (!t) return;
         t.classList.remove('is-running');
         t.classList.toggle('failed', !ok);
+        // S-A（3.6）：沒做成＝error、沒送出＝skipped（黃色）；原因在 toast 與紀錄
+        if (ok) delete t.dataset.state;
+        else t.dataset.state = res && res.skipped ? 'skipped' : 'error';
         t.classList.remove('fired'); void t.offsetWidth; t.classList.add('fired');
       },
     };

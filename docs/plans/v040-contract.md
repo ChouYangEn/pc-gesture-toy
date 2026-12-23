@@ -266,7 +266,7 @@ P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體�
 | **P12 校正與教學** | `lab/calibrate.py`、`web/calibrate.js`、`web/calibrate.css`、`web/practice.js`、`web/practice.css` |
 | **P13 鏡頭與速度** | `gestures/camera.py`、`gestures/capture.py`、`gestures/link.py`；`tests/test_camera_lifecycle.py`、`tests/test_perf_budget.py` |
 | **P14 驗收** | `gestures/library/realistic.py`、`gestures/library/synth.py`、`tests/test_everyday.py`（新）、`docs/trial-week.md` |
-| **S-A／S-B** | 最後一波；那時候共用檔（runtime.py 的接線）由它們依序改 |
+| **S-A／S-B** | 最後一波；那時候共用檔（runtime.py 的接線）由它們依序改。**S-A**（做完了）：新檔 `handoff.py`、`tests/test_handoff.py`；接線改了 `runtime.py`（`_hand_role`、`nav_possible`、`ui_hide(how=)`、瀏覽器視窗的 `_raise_window`、手控電腦打開時讓開）、`web/app.js`（`actionDone` 多帶結果）；別包的檔各改一小段、報告裡寫明：presence 的 `_context` 讀 `handoff.role`（P1）、`system.halo_want` 的光圈跟著 role、`shell/webview.py` 的整個藏起來、`shell/edge.py` 的 `rearm`（P3）、`kits.after_action` 的 hide 與 `handoff.ran()`、`actions.py` 的先收／留著的鍵（P5）、`kitsend.stay_back`／`hide`、`config/kits/browser.toml` 換分頁與捲頁 `stay`（P6）、`web/orbs.js`／`orbs.css`／`grid.js`／`app.css`／`nav.js` 的那一列原因與橫幅（P4）、`tests/test_nav_runtime.py` 一行（打開手控電腦不再叫出啟動器） |
 
 共用、誰都**不**直接改的（要改＝改契約）：`runtime.py`、`server.py`、`hooks.py`、`events.py`、`web/app.js`、`web/settings.js`、`web/index.html`、
 `platform/base.py`、`platform/dryrun.py`、`paths.py`、`settings.py`、config.py 的 `Config`／`TOP_LEVEL`／`from_dict`／`public()`、`tests/test_contract.py`。

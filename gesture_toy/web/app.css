@@ -672,3 +672,6 @@ body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gra
   .edge-strip.is-fired span { width: 8px; margin-left: -4px; filter: brightness(1.8); }
 }
 body.is-booting .tile { animation: none; }
+
+/* S-A（3.6）：方塊格的「沒送出」是黃色（沒做成是上面的 .tile.failed 紅色） */
+.tile.failed[data-state="skipped"] { border-color: rgba(251, 191, 36, .7); }

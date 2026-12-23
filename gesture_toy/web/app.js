@@ -674,7 +674,7 @@ window.GTNum = function (v) {
     if (layout && layout.actionStart) layout.actionStart(id);
     try {
       const res = await api('/api/actions/' + encodeURIComponent(id), {});
-      if (layout && layout.actionDone) layout.actionDone(id, !!res.ok);
+      if (layout && layout.actionDone) layout.actionDone(id, !!res.ok, res); // res：沒做成、沒送出的那一列寫原因（S-A）
       if (!S.connected) onAction(res); // SSE 斷了才自己顯示，不然等 SSE 的 action 事件
       return res;
     } catch (e) {
@@ -814,7 +814,7 @@ window.GTNum = function (v) {
     } else {
       pushFeed(kind, icon, ev.label, [src, skip ? '沒送出' : '', ev.message].filter(Boolean).join(' · '));
     }
-    if (ev.source !== 'ui' && layout && layout.actionDone) layout.actionDone(ev.action_id, ok);
+    if (ev.source !== 'ui' && layout && layout.actionDone) layout.actionDone(ev.action_id, ok, ev);
     if (ev.output !== null && ev.output !== undefined && ev.action_type === 'command') {
       openDrawer(ev.label, ev.exit_code, ev.output);
     } else if (skip) {

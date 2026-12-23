@@ -68,6 +68,12 @@ GATE_TIMEOUT = 10.0             # 等上一個放開鏡頭最多等多久（卡�
 PROBE_SECONDS = 3.0             # 打開之後在這麼久之內讀得到一格，才算這個後端能用（有些鏡頭剛打開前幾格是空的）
 SAMPLE_FRAMES = 8               # 試一個大小時再多讀幾格量 fps
 SAMPLE_SECONDS = 0.8            # 量 fps 最多花這麼久
+SAMPLE_WARMUP = 0.25            # 換了大小之後頭幾格常常特別慢（驅動、自動曝光還在調）：這麼久之內的不算進 fps
+# 房間暗的時候，很多鏡頭為了亮會把快門拉長，fps 掉到 8～15（2026-12-23 擁有者的鏡頭：1280×720 只有 8 fps）。
+# 自動挑完大小還是不夠快，就改用固定的快門：2^-5 秒＝1/32 秒，最多 30 fps；畫面暗一點，手的骨架照樣認得出來。
+AUTO_EXPOSURE_MANUAL = 0.25     # DirectShow 的 CAP_PROP_AUTO_EXPOSURE：0.25＝手動、0.75＝自動
+AUTO_EXPOSURE_AUTO = 0.75
+FAST_EXPOSURE = -5
 READ_FAILURES_MAX = 60          # 看著看著連續這麼多格沒畫面：放開、重開
 STABLE_SECONDS = 30.0           # 好好看了這麼久才又出問題＝新的一次，重試次數重算
 QUIET_RETRY = 30.0              # [camera] retry：很快的重試用完（或任何例外）之後，每隔這麼久安靜地再試一次（計畫 4.5、A11）
@@ -706,7 +712,36 @@ class CameraWorker(threading.Thread):
         if self._size_now(cap) != size:  # 最好的不是最後試的那一個：換回去
             self._apply(cap, size, label)
             shot = self._sample(cap) or shot
+        if shot.fps and shot.fps < MIN_FPS:
+            faster = self._fast_shutter(cap, label, shot)
+            if faster is not None:
+                return faster, ""
         return shot, self._auto_note(shot)
+
+    def _fast_shutter(self, cap, label: str, slow: "Shot") -> "Shot | None":
+        """太慢（多半是房間暗、自動曝光把快門拉長）：改成固定的快快門再量一次；夠快就留著，不夠快就還原成自動。"""
+        cv2 = self._cv2
+        err = _cv2_error(cv2)
+        auto = getattr(cv2, "CAP_PROP_AUTO_EXPOSURE", None)
+        exposure = getattr(cv2, "CAP_PROP_EXPOSURE", None)
+        if auto is None or exposure is None:
+            return None
+        try:
+            cap.set(auto, AUTO_EXPOSURE_MANUAL)
+            cap.set(exposure, FAST_EXPOSURE)
+        except err as exc:
+            log.info("鏡頭 #%s（%s）不讓改快門：%s", self.settings.device, label, exc)
+            return None
+        shot = self._sample(cap)
+        if shot is not None and shot.fps > slow.fps * 1.2 and shot.fps >= MIN_FPS * 0.75:
+            log.info("鏡頭 #%s（%s）：自動曝光只有 %.0f fps，改用固定快門 → %.0f fps（畫面暗一點，手的骨架照樣認得出來）",
+                     self.settings.device, label, slow.fps, shot.fps)
+            return shot
+        try:
+            cap.set(auto, AUTO_EXPOSURE_AUTO)
+        except err:
+            pass
+        return None
 
     @staticmethod
     def _auto_note(shot: "Shot") -> str:
@@ -769,9 +804,12 @@ class CameraWorker(threading.Thread):
                 size = (int(w), int(h))
                 if first is None:
                     first = now
+                    warm = now + SAMPLE_WARMUP
+                elif now < warm:
+                    first = now  # 還在暖機：量 fps 從這一格之後才開始算
                 else:
                     n, last = n + 1, now
-                if n >= SAMPLE_FRAMES or now - first >= SAMPLE_SECONDS:
+                if n >= SAMPLE_FRAMES or (now >= warm and now - first >= SAMPLE_SECONDS):
                     break
                 continue
             if first is not None:

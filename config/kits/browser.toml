@@ -10,6 +10,8 @@
 #   「啟動器出現之前在最前面的視窗」是不是下面 apps 裡的瀏覽器；不是、或讀不到 → **不送**，結果是「沒送出」＋原因
 #   （黃色、不是錯誤，只寫執行檔名、不寫視窗標題）。用瀏覽器核心的 app 的人可以關掉這個檢查：[kits.browser] any_app = true。
 # - 從啟動器按：先收起、等它真的不見、把焦點還給原本的瀏覽器，才送鍵（gesture_toy/kitsend.py）。
+#   **換分頁、捲頁**會連按：啟動器留著（after_run = "stay"）——用手、滑鼠碰邊叫出的本來就不拿焦點，鍵直接到瀏覽器；
+#   啟動器拿著焦點時（快捷鍵叫出的、用滑鼠點過它）先把焦點還給瀏覽器再送（kitsend.stay_back，S-A）。
 # - 有後果的「關掉這個分頁」預設收起、從啟動器按要 3 秒內再按一次（[kit] danger，1.9）。
 
 [pack]
@@ -89,6 +91,7 @@ color = "#60a5fa"
 category = "瀏覽器"
 hint = "換到右邊那一個分頁"
 keys = ["ctrl", "tab"]
+after_run = "stay"   # 會連按的：啟動器留著（S-A：用手叫出的不拿焦點；有焦點時先還回去再送）
 
 [[actions]]
 id = "kit.browser.prev_tab"
@@ -99,6 +102,7 @@ color = "#60a5fa"
 category = "瀏覽器"
 hint = "換到左邊那一個分頁"
 keys = ["ctrl", "shift", "tab"]
+after_run = "stay"   # 會連按的：啟動器留著（S-A：用手叫出的不拿焦點；有焦點時先還回去再送）
 
 [[actions]]
 id = "kit.browser.reopen_tab"
@@ -169,6 +173,7 @@ color = "#60a5fa"
 category = "瀏覽器"
 hint = "往下捲一個畫面"
 keys = ["pagedown"]
+after_run = "stay"   # 會連按的：啟動器留著（S-A：用手叫出的不拿焦點；有焦點時先還回去再送）
 
 [[actions]]
 id = "kit.browser.page_up"
@@ -179,6 +184,7 @@ color = "#60a5fa"
 category = "瀏覽器"
 hint = "往上捲一個畫面"
 keys = ["pageup"]
+after_run = "stay"   # 會連按的：啟動器留著（S-A：用手叫出的不拿焦點；有焦點時先還回去再送）
 
 [[actions]]
 id = "kit.browser.close_tab"

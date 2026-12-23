@@ -356,20 +356,25 @@
     function setAir(state) {
       S.air = Object.assign({}, S.air || {}, state || {});
       const on = !!S.air.active;              // 開著（在動或暫停）
-      const paused = on && !!S.air.paused;
+      // 讓位中（S-A：啟動器展開、手在選球）：不是「暫停」——一個指示說「接手中・選」，游標先停在原地
+      const yielded = on && !!S.air.yielded;
+      const paused = on && !!S.air.paused && !yielded;
       const hint = on ? AIR_HINT[S.air.hint] || '' : '';
       document.body.classList.toggle('is-airmouse', on);
       document.body.classList.toggle('is-airpaused', paused);
       if (!banner) return;
       banner.hidden = !on;
       banner.classList.toggle('is-paused', paused);
-      banner.classList.toggle('is-hint', !!hint);
+      banner.classList.toggle('is-yielded', yielded);
+      banner.classList.toggle('is-hint', !!hint && !yielded);
       banner.querySelector('.air-banner-icon').innerHTML = ICON(paused ? 'pause' : 'cursor');
-      banner.querySelector('.air-banner-title').textContent = !paused ? '空中滑鼠開啟中'
+      banner.querySelector('.air-banner-title').textContent = yielded ? '手在選球：游標先停在這裡'
+        : !paused ? '空中滑鼠開啟中'
         : S.air.hint === 'burst' ? '點太快了，先暫停一下' : '暫停中：手回到鏡頭前就繼續';
       const keys = S.air.hotkey ? S.air.hotkey.split(' + ').map((k) => k.charAt(0).toUpperCase() + k.slice(1)).join('+') : '';
-      banner.querySelector('.air-banner-how').textContent = hint
-        || '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
+      banner.querySelector('.air-banner-how').textContent = yielded
+        ? '執行一個工具、或收起啟動器，手就回到游標（不用重新比）'
+        : hint || '停下來：Esc' + (keys ? '、' + keys : '') + '、雙手張開停住' + (S.air.dry_run ? ' · 這台只記錄、不真的動游標' : '');
     }
     function stopAir() {
       core.api('/api/lab/air-mouse', { on: false }).then((r) => setAir(r.air_mouse)).catch((e) => core.toast('err', e.message));
@@ -378,7 +383,10 @@
       ensure();
       if (ev.op === 'refused') { core.toast('err', ev.message || '空中滑鼠開不了'); return; }
       if (ev.state) setAir(ev.state);
-      else if ('active' in ev) setAir({ active: !!ev.active, paused: !!ev.paused, hint: ev.hint || '' }); // pause／resume／hint 也是
+      else if ('active' in ev) {
+        // pause／resume／hint、S-A 的 yield（啟動器展開：手在選球）／back（收起：手回到游標）也是
+        setAir({ active: !!ev.active, paused: !!ev.paused, hint: ev.hint || '', yielded: !!ev.yielded });
+      }
       if (ev.op === 'start') core.toast('info', '空中滑鼠開了：食指移動游標、捏一下＝點、捏住＝拖曳');
       else if (ev.op === 'pause' && ev.reason === 'burst') core.toast('info', '點太快了，先暫停一下');
       else if (ev.op === 'stop') {

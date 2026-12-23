@@ -9,6 +9,8 @@
 - 叫出來（快捷鍵、手勢、系統匣）時滑鼠可能在別處：先「釘住」，等滑鼠進過視窗一次才開始算離開，
   不然一叫出來就馬上收回去。
 - ``blocked``（全螢幕遊戲、手勢暫停中；``system.py``）：碰右邊**不**展開（遊戲裡游標常常停在邊上），已經展開的照常會收。
+- 收起之後游標還停在右邊（S-A：空中滑鼠推到右邊叫出、手選完一個工具、啟動器讓開——游標還定在邊上）：**先離開右邊一次**
+  才會再展開（``collapse(rearm=True)``；外殼收起都這樣叫）。不然一收起 0.25 秒後又自己展開。
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ class EdgeWatcher:
         self._dwell_since: float | None = None
         self._leave_since: float | None = None
         self._entered = False  # 展開之後滑鼠進過視窗沒有（叫出來的要先進來一次）
+        self._rearm = False    # 收起之後游標還沒離開過右邊：碰邊不展開（S-A）
 
     # ------------------------------------------------------------ 外面叫的
 
@@ -50,11 +53,14 @@ class EdgeWatcher:
         self._entered = False
         self._leave_since = None
         self._dwell_since = None
+        self._rearm = False
 
-    def collapse(self) -> None:
+    def collapse(self, rearm: bool = False) -> None:
+        """收起。``rearm``＝游標要先離開右邊一次，碰邊才會再展開（外殼收起時：游標可能還停在邊上）。"""
         self.state = "collapsed"
         self._dwell_since = None
         self._leave_since = None
+        self._rearm = rearm
 
     # ------------------------------------------------------------ 每一圈
 
@@ -69,6 +75,11 @@ class EdgeWatcher:
         if cursor is None:
             return None
         if self.state == "collapsed":
+            if self._rearm:
+                if not self.at_edge(cursor, screen):
+                    self._rearm = False  # 離開過右邊了：下次碰邊照常展開
+                self._dwell_since = None
+                return None
             if blocked or not c.reveal or not self.at_edge(cursor, screen):
                 self._dwell_since = None
                 return None
@@ -77,6 +88,7 @@ class EdgeWatcher:
             if now - self._dwell_since >= c.dwell:
                 self.state = "expanded"
                 self._entered = True  # 是滑鼠叫出來的：它本來就在視窗邊上
+                self._rearm = False
                 self._dwell_since = None
                 self._leave_since = None
                 return "expand"

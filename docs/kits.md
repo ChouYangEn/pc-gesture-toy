@@ -148,8 +148,16 @@ keys = ["f5"]
 - 會收起的快捷鍵，從啟動器按的時候**先收、再送**（`Dispatcher._hide_first`；舊的 `hide_first` 照舊一定先收）。
   其他的**做成功才收**（`KitsExt.after_action`）。只管**從啟動器執行的**（點、鍵盤、用手選：來源都是 `ui`）；手勢、全域快捷鍵
   直接觸發的不動啟動器。失敗、沒送出、設定或練習場開著（「存檔並試跑」）、啟動器本來就看不到：都不收（`kits.launcher_showing`）。
-- `hide`（整個藏起來、連那條光也不留）：現在跟 `collapse` 一樣叫 `ui_hide`；外殼分得出兩者之後（P3／S-A）再分開。
-- `stay` 的快捷鍵要送給別的視窗但啟動器有焦點時「先把焦點還回去」：S-A 的事（`platform.restore_foreground`）。
+- `hide`（整個藏起來、連那條光也不留，直到下次叫出；S-A）：`ui_hide(來源, how="hide")`——原生外殼這一次不管 `[app] dock`
+  都把視窗藏起來（`WebviewShell.collapse(full=True)`；全螢幕變來變去也不會把那一條放回來），叫出時照樣「顯示但不拿焦點」；
+  瀏覽器視窗版＝縮到工作列（跟收起一樣）。先收再送的鍵也照它收（`kitsend.hide`）。
+- `stay` 的快捷鍵（換分頁、捲頁）從啟動器按：**不收**；啟動器拿著焦點時（快捷鍵叫出的、用滑鼠點過它）先把焦點還給叫出之前的
+  視窗再送（`kitsend.stay_back`：`system.give_back_focus` → `platform.restore_foreground`）；還不回去而且是對最前面那個視窗做的鍵
+  ＝沒送出。用手勢、滑鼠碰邊叫出的本來就沒拿焦點（顯示但不拿焦點），鍵直接到原本的視窗。媒體鍵、音量鍵不用還。
+- **沒做成、沒送出＝啟動器不收**；先收再送的鍵送不出去（焦點還不回去、游標底下是系統管理員的視窗）：叫回來（不拿焦點），
+  那一列變色、下面一行寫原因與「改這個工具」「再試一次」（`web/orbs.js`，S-A）。
+- 執行成功、啟動器讓開之後 1 秒內叫出啟動器的手勢不執行（`handoff.SUMMON_QUIET`；選球的最後一下不會又把它叫回來）。
+  手控電腦開著時手怎麼從選球回到游標：[presence.md](presence.md)「選球 ↔ 游標」。
 - 0.3.0 的人要回到「一律留著」：`[launcher] after_run = "stay"`。
 
 ## 規矩（`tests/test_kits.py` 守著）
@@ -180,6 +188,8 @@ keys = ["f5"]
 | `kitsend.target(rt)`（P6） | 鍵會送到哪個視窗（`[kit.foreground]` 的檢查也看它）：現在最前面的、不是 GestureToy 的；不然＝叫出之前的那一個 |
 | `kitsend.click(d, action, source)`（P6） | `type = "mouse"` 的內建動作（`config.MOUSE_ACTIONS`：`mouse.back`＝X1、`mouse.forward`＝X2） |
 | `kitsend.note(platform, keys)`（P6） | 切虛擬桌面而且只有一個桌面：結果多一句（讀不到桌面數＝空字串） |
+| `kitsend.stay_back(ui, platform, keys)`（S-A） | 留著的鍵從啟動器按：GestureToy 拿著焦點就先還給叫出之前的視窗（還不回去＝`NotSent`）；不收 |
+| `kitsend.hide(ui, source, how)`（S-A） | 先收再送：`collapse` 或 `hide`（整個藏起來） |
 
 `config.BUILTIN_ACTIONS` 也收每一組的球與項目（出貨的樣子：設定畫面的名字、圖示、選項目的清單）；每一份設定的樣子在 `cfg.actions`。
 `config.from_dict` 呼叫 `config._kit_view`（＝`kits.resolve`）的那一行是這一包唯一動到的共用程式（契約外，報告裡寫明）。
@@ -208,8 +218,8 @@ keys = ["f5"]
 
 - **P6**（**做完了**，[下面](#四組用鍵的工具瀏覽器視窗與桌面截圖編輯簡報p6)）：`browser`／`windows`／`capture`／`edit` 補完、
   新的 `slides`（`default = false`、`[kit.foreground]` 是簡報軟體與瀏覽器）、側鍵 `mouse.back`／`mouse.forward`。
-  還沒做的：`dev`（唯一能有 `command` 的組，Should）；`config/packs/slides.toml` 決定**留著當擴充組的寫法範例**（名字改成「擴充組範例：簡報遙控」，見下面）；
-  換分頁、捲頁改 `after_run = "stay"` 要等 S-A（「顯示但不拿焦點」之前，留著不收的鍵會送到啟動器自己）。
+  還沒做的：`dev`（唯一能有 `command` 的組，Should）；`config/packs/slides.toml` 決定**留著當擴充組的寫法範例**（名字改成「擴充組範例：簡報遙控」，見下面）。
+  換分頁、捲頁已經是 `after_run = "stay"`（S-A：顯示但不拿焦點、有焦點時先還回去）。
 - **P7**（做完了，docs/media.md「聲音」）：`media.toml`、`sound.toml`（項目是內建的 `sound.volume_up`／`volume_down`／`volume_mute`／`mic_mute`，
   P5 空殼的 `kit.sound.*` 寫在 `renamed`）；播放器不支援、沒有在播、讀不到麥克風＝結果帶 `skipped=True`；
   `[kits.media] thumbnail`（預設 true：`KIT_OPTION_DEFAULTS`，設定畫面照它顯示）由 `media.controller.media_orbs` 讀。
@@ -253,12 +263,12 @@ keys = ["f5"]
 | 上一頁／下一頁 | `mouse.back`／`mouse.forward` | 滑鼠側鍵 X1／X2（**游標底下**的視窗；下面） |
 | 重新整理 | `kit.browser.refresh` | F5 |
 | 新分頁 | `.new_tab` | Ctrl+T |
-| 下一個分頁／上一個分頁 | `.next_tab`／`.prev_tab` | Ctrl+Tab／Ctrl+Shift+Tab |
+| 下一個分頁／上一個分頁 | `.next_tab`／`.prev_tab` | Ctrl+Tab／Ctrl+Shift+Tab（會連按：啟動器留著，S-A） |
 | 重開分頁（剛關的） | `.reopen_tab` | Ctrl+Shift+T |
 | 放大／縮小／回到 100% | `.zoom_in`／`.zoom_out`／`.zoom_reset` | Ctrl+=／Ctrl+-／Ctrl+0 |
 | 網址列（打字搜尋） | `.address` | Ctrl+L |
 | 在這一頁找字 | `.find` | Ctrl+F |
-| 往下／往上捲一頁 | `.page_down`／`.page_up` | PageDown／PageUp |
+| 往下／往上捲一頁 | `.page_down`／`.page_up` | PageDown／PageUp（會連按：啟動器留著，S-A） |
 | ⚠ **關掉這個分頁** | `.close_tab` | Ctrl+W |
 | **新視窗**、**無痕視窗**、**下載清單**、**全螢幕** | `.new_window`、`.private`、`.downloads`、`.fullscreen` | Ctrl+N、Ctrl+Shift+N（Firefox 是 Ctrl+Shift+P）、Ctrl+J、F11 |
 

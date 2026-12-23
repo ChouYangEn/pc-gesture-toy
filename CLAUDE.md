@@ -103,6 +103,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   **哪一次捏算導覽**（停著捏住才算，滑動途中手指靠在一起的不算）只在 `gestures/navgate.py`（runtime 在 tracker 與 navigator 之間過它）；
   **手在不在、能不能接手**（接手中／暫停／關、對位、握拳、拖曳寬限、手在忙、遠的手、擁有權、讓位）只在 `gestures/presence.py`（P1：用手選、空中滑鼠經過 `filter_samples`、手勢經過 `skip_reason` 問它，數字寫死；docs/presence.md）；
   手勢觸發了卻沒執行的原因只在 `runtime.SKIP_WHY`（記一行 INFO、紀錄看得到）；
+  **手在選球還是當游標**（S-A：啟動器展開＝選、收起＝游標，手控電腦開著時；剛收起 0.4 秒的保護期；執行完 1 秒內不再叫出）只在
+  `handoff.py`（runtime 每一格算一次 `handoff.role`，用手選、空中滑鼠、presence 的指示都只讀它；docs/presence.md「選球 ↔ 游標」）；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   **媒體控制**只在 `media/`（控制哪一個、Windows 的媒體控制 → 退回快捷鍵 → 媒體鍵）＋`platform/media_smtc.py`（WinRT，PyWinRT 4.x）
   ＋`platform/appwindows.py`（找別的程式的視窗、切焦點、送鍵）；按什麼鍵寫死在 `media/apps.py`；縮圖只在記憶體；
@@ -139,7 +141,8 @@ gesture_toy/
   hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS；
                 before_action 回 AskAgain＝沒送出、要再按一次（結果帶 confirm 秒數，網頁寫在那一列上）
   （v0.4.0 各包的模組；還沒併回的那幾包是 P0 的空殼）system.py（P3：鎖定、全螢幕、系統管理員；叫出之前的前景視窗＝`SystemExt.target()`）、kits.py（P5：內建工具組、after_run）、
-                kitsend.py（P6：工具組的鍵送給誰——從啟動器按先讓開、還焦點；滑鼠側鍵 mouse.*；只有一個桌面時說一聲）、
+                kitsend.py（P6：工具組的鍵送給誰——從啟動器按先讓開、還焦點；滑鼠側鍵 mouse.*；只有一個桌面時說一聲；S-A：留著的鍵還焦點）、
+                handoff.py（S-A：手在選球還是當游標——啟動器展開＝選、收起＝游標；剛收起的保護期、不連發）、
                 controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄、「不是我要的」、第一次的導覽 onboarding.json）、
                 wizard.py（P8：新增工具的精靈：範本、一樣的動作、/api/wizard/；推薦哪幾個手勢是 registry.recommend，衝突只問 controls）
   perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）

@@ -745,9 +745,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForSelector('#practice:not([hidden])');
       ok(await page.isVisible('#practice >> text=鏡頭關著'), 'practice says the camera is off');
       const armWindow = (await api(page, '/api/state')).config.gestures.arm_window;
-      ok(new RegExp('解鎖之後 ' + armWindow + ' 秒內').test(await page.textContent('.pr-card .pr-how')),
+      ok(new RegExp('準備好之後 ' + armWindow + ' 秒內').test(await page.textContent('.pr-card .pr-how')),
         'the unlock step states the configured window (' + armWindow + ' s)');
-      // 一步一步：解鎖模擬 3 次 → 到上滑
+      // 一步一步：準備模擬 3 次 → 到上滑
       for (let i = 0; i < 3; i++) { await page.click('.pr-acts >> text=模擬一次'); await settled(page, 150); }
       ok(/上滑/.test(await page.textContent('.pr-card-head b')), 'three simulated unlocks move on to swipe up');
       await page.waitForSelector('.pr-meter');
@@ -759,7 +759,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForSelector('.pr-meter[data-state="miss"]', { timeout: 3000 });
       ok(/7 \/ 10 公分/.test(await page.textContent('.pr-meter')), 'the meter shows how far it got (' + await page.textContent('.pr-meter') + ')');
       for (const [reason, re] of [['too_slow', /太慢了/], ['diagonal', /斜掉了/], ['exited_early', /手跑出畫面太早/],
-        ['too_early', /還沒解鎖/], ['closed', /合起來/]]) {
+        ['too_early', /還沒準備好/], ['closed', /合起來/]]) {
         await inject(page, { type: 'miss', hand: 'left', reason, direction: 'up', seconds: 1.3, limit: 1.0, need: 1.15 });
         ok(re.test(await page.textContent('#pr-tip')), reason + ' is explained');
       }
@@ -3132,10 +3132,359 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 P12 校正與教學（那一包的；P0 先留位置，只改這一段）
   if (want('p12')) {
+    // 440 px 的頁面裡：每個看得到的互動元素都有名字（字、aria-label、title 或 label）（A10）
+    const nameless = (page, root) => page.evaluate((root) => [...document.querySelectorAll(root + ' button, ' + root + ' input, ' + root + ' [role="radio"]')]
+      .filter((n) => n.offsetParent !== null)
+      .filter((n) => !((n.textContent || '').trim() || n.getAttribute('aria-label') || n.title || (n.labels && n.labels.length && n.labels[0].textContent.trim())))
+      .map((n) => n.outerHTML.slice(0, 90)), root);
+    const calState = (page) => api(page, '/api/calibrate/state');
+
+    // 模擬鏡頭：校正走一遍（量「舒服的範圍」，其他跳過），存、回到預設；鏡頭關掉也走得完
+    app = await startApp(['--fake-camera']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await page.waitForSelector('.o-slot');
+    await settled(page, 600);
+    await clearToasts(page);
+    await step('p12 calibrate: from settings, pick the left hand, measure the comfortable range with the fake camera, save (A10)', async () => {
+      await openSettings(page);
+      await link(page, '校正與空中滑鼠教學');
+      await page.waitForSelector('.cal-now li');
+      ok(/主要用哪隻手/.test(await page.textContent('.cal-now')), 'the page shows the current values');
+      ok(!(await nameless(page, '#set-body')).length, 'every control on the page has a name');
+      await page.click('.cal-open');
+      await page.waitForSelector('.cal-wizard .cal-card[data-step="hand"]');
+      ok((await api(page, '/api/state')).panel === 'settings', 'gestures only show while calibrating (panel settings)');
+      ok(await onTop(page, '.cal-next'), 'the main button is not covered');
+      ok(!(await nameless(page, '.cal')).length, 'every control on the hand step has a name: ' + (await nameless(page, '.cal')).join(' | '));
+      await page.click('.cal-hand[data-hand="left"]');
+      ok((await page.getAttribute('.cal-hand[data-hand="left"]', 'aria-checked')) === 'true', 'left is chosen');
+      await page.click('.cal-next');
+      await page.waitForSelector('.cal-card[data-step="region"] .cal-go:not([disabled])');
+      const t0 = Date.now();
+      await page.click('.cal-go');
+      await page.waitForSelector('.cal-big[data-state="prep"]', { timeout: 3000 });
+      await page.waitForSelector('.cal-big[data-state="rec"]', { timeout: 5000 });
+      ok((await calState(page)).recording.step === 'region', 'the server records the region step');
+      await page.waitForSelector('#cal-result[data-ok]', { timeout: 15000 });
+      ok(Date.now() - t0 < 11000, 'prep + 6 seconds (' + (Date.now() - t0) + ' ms)');
+      const st = await calState(page);
+      ok(st.results.region && typeof st.results.region.ok === 'boolean', 'a result for the region step: ' + JSON.stringify(st.results.region).slice(0, 160));
+      const regionOk = !!st.results.region.ok;
+      console.log('     region with the fake camera: ' + JSON.stringify(st.results.region.ok ? st.results.region.show : st.results.region.why));
+      for (const k of ['keyboard', 'still', 'pinch', 'face', 'summary']) {   // 其他跳過
+        await page.click('.cal-next');
+        await page.waitForSelector('.cal-card[data-step="' + k + '"]');
+      }
+      await page.waitForSelector('.cal-sum-item');
+      ok((await page.$$('.cal-sum-item')).length === 6, 'the summary lists the six steps');
+      ok(!(await page.isDisabled('.cal-sum-item[data-step="hand"] input')) && await page.isDisabled('.cal-sum-item[data-step="pinch"] input'),
+        'measured steps can be kept, skipped ones cannot');
+      ok(!(await nameless(page, '.cal')).length, 'every control on the summary has a name');
+      await page.click('.cal-save');
+      await page.waitForSelector('.cal-card[data-step="done"]', { timeout: 5000 });
+      const s = await settingsOf(page);
+      ok(s.sections.presence.main_hand === 'left', '[presence] main_hand = left is written');
+      if (regionOk) ok(typeof s.sections.air_mouse.margin_x === 'number' && typeof s.sections.presence.palm === 'number',
+        'the measured range and palm are written (' + JSON.stringify(s.sections.air_mouse) + ')');
+      ok(/60 秒/.test(await page.textContent('.cal-how')), 'it offers the air-mouse tutorial');
+      await page.click('.cal-later');
+      await settled(page, 300);
+      ok(!(await page.$('.cal')) && (await api(page, '/api/state')).panel === 'settings', 'closed: back in the settings');
+      await page.waitForFunction(() => /左手/.test((document.querySelector('.cal-now') || {}).textContent || ''), null, { timeout: 5000 });
+    });
+
+    await step('p12 calibrate: reset to defaults removes what it wrote', async () => {
+      await clearToasts(page);
+      await page.click('.cal-set-reset');
+      await page.click('.modal-actions >> text=回到預設');
+      await waitToast(page, /回到預設了/);
+      const s = await settingsOf(page);
+      ok(!('main_hand' in s.sections.presence) && !('palm' in s.sections.presence), 'main_hand and palm are gone');
+      await page.waitForFunction(() => /右手/.test((document.querySelector('.cal-now') || {}).textContent || ''), null, { timeout: 5000 });
+    });
+
+    await step('p12 calibrate without a camera: only the hand, straight to the summary, still saves', async () => {
+      await clearToasts(page);
+      await api(page, '/api/camera', { on: false });
+      await page.waitForFunction(() => !document.body.classList.contains('cam-on'), null, { timeout: 2000 }).catch(() => {});
+      await settled(page, 500);
+      await page.click('.cal-open');
+      await page.waitForSelector('.cal-card[data-step="hand"] .cal-skip-all');
+      ok(/鏡頭關著/.test(await page.textContent('.cal-card')), 'says the camera is off');
+      allow(/409/);
+      const r = await api(page, '/api/calibrate/record', { step: 'region' });
+      ok(r.status === 409, 'the server refuses to record without a camera (' + r.status + ')');
+      await page.click('.cal-hand[data-hand="left"]');
+      await page.click('.cal-skip-all');
+      await page.waitForSelector('.cal-sum-item');
+      await page.click('.cal-save');
+      await page.waitForSelector('.cal-card[data-step="done"]');
+      ok((await settingsOf(page)).sections.presence.main_hand === 'left', 'the hand is saved without a camera');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      ok(!(await page.$('.cal')), 'Esc closes it');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+
+    // 教學：練習場的寬度。目標都在這一頁上，用 Playwright 的滑鼠走一遍（空中滑鼠在 Windows 上送的是同一種事件）；
+    // 沒成的原因、暫停、停從頁面的 EventSource 注入（dry-run 沒有真的空中滑鼠）
+    page = await open(browser, app.url, PRACTICE);
+    shotPage = page;
+    await page.waitForSelector('.o-slot');
+    await settled(page, 600);
+    await clearToasts(page);
+    await step('p12 tutorial: move, click, double-click, drag, right-click, scroll, pause, stop — only inside our window', async () => {
+      await openSettings(page);
+      await link(page, '校正與空中滑鼠教學');
+      await page.click('.cal-open-tut');
+      await page.waitForSelector('.cal-tut .cal-card[data-step="move"]');
+      const st = await calState(page);
+      ok(st.tutorial.on === true, 'the server only lets the air mouse click inside GestureToy now');
+      ok((await api(page, '/api/state')).panel === 'practice', 'the window widens like the practice field (panel practice)');
+      ok(!(await nameless(page, '.cal')).length, 'every control has a name: ' + (await nameless(page, '.cal')).join(' | '));
+      ok(await page.isVisible('.cal-air-go'), 'a button starts the air mouse from here');
+      for (const d of await page.$$('.cal-dotgt')) {
+        const b = await d.boundingBox();
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 4 });
+        await settled(page, 60);
+      }
+      await page.waitForSelector('.cal-card[data-step="click"]', { timeout: 3000 });
+      await inject(page, { type: 'air_mouse', op: 'click_cancelled', reason: 'outside', active: true, paused: false, hint: '' });
+      await page.waitForSelector('#cal-tip:not([hidden])');
+      ok(/視窗外面/.test(await page.textContent('#cal-tip')), 'a click outside says it was not sent');
+      await inject(page, { type: 'air_mouse', op: 'click_cancelled', reason: 'unsure', active: true, paused: false, hint: '' });
+      ok(/沒認出是哪根手指/.test(await page.textContent('#cal-tip')), 'a miss says how to fix it');
+      for (const b of await page.$$('.cal-btn')) { await b.click(); await settled(page, 80); }
+      await page.waitForSelector('.cal-card[data-step="double"]', { timeout: 3000 });
+      await page.click('.cal-folder', { clickCount: 1 });
+      await settled(page, 120);
+      await page.dblclick('.cal-folder');
+      await page.waitForSelector('.cal-card[data-step="drag"]', { timeout: 3000 });
+      const chip = await page.$('.cal-chip');
+      const drop = await page.$('.cal-drop');
+      let a = await chip.boundingBox();
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(a.x + a.width / 2 + 30, a.y + a.height / 2 + 40, { steps: 3 });
+      await page.mouse.up();
+      await page.waitForSelector('#cal-tip:not([hidden])');
+      ok(/放開得太早/.test(await page.textContent('#cal-tip')), 'letting go outside the box says why');
+      a = await chip.boundingBox();
+      const b = await drop.boundingBox();
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForSelector('.cal-card[data-step="right"]', { timeout: 3000 });
+      await page.click('.cal-block');
+      ok(/中指/.test(await page.textContent('#cal-tip')), 'a left click on the right-click target says: use the middle finger');
+      await page.click('.cal-block', { button: 'right' });
+      await page.waitForSelector('.cal-card[data-step="scroll"]', { timeout: 3000 });
+      const list = await page.$('.cal-list');
+      const lb = await list.boundingBox();
+      await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2);
+      for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, 200); await settled(page, 40); }
+      await page.waitForSelector('.cal-card[data-step="pause"]', { timeout: 4000 });
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'lost', active: true, paused: true, hint: '' });
+      await page.waitForSelector('#cal-pausebox[data-state="paused"]');
+      await inject(page, { type: 'air_mouse', op: 'resume', active: true, paused: false, hint: '' });
+      await page.waitForSelector('.cal-card[data-step="stop"]', { timeout: 3000 });
+      await inject(page, { type: 'air_mouse', op: 'stop', reason: 'esc', active: false, state: { active: false } });
+      await page.waitForSelector('.cal-card[data-step="done"]', { timeout: 3000 });
+      ok(/最常出錯/.test(await page.textContent('.cal-card')), 'the end suggests what to change from the misses');
+      ok(await page.evaluate(() => localStorage.getItem('gesturetoy.tutorial.done')) === '1', 'done is remembered');
+      await page.click('.cal-end');
+      await settled(page, 300);
+      ok((await calState(page)).tutorial.on === false, 'closing hands the air mouse back (clicks anywhere again)');
+      ok((await api(page, '/api/state')).panel === 'settings', 'back to the settings');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+
+    await step('p12 gesture box: the pointer holds still while pinching and changes tiles only past half a tile', async () => {
+      await clearToasts(page);
+      await api(page, '/api/camera', { on: false });
+      await settled(page, 300);
+      await api(page, '/api/actions/ui.box', {});
+      await page.waitForSelector('#practice:not([hidden]) .box-tile');
+      await inject(page, { type: 'camera', state: 'watching', message: '' });
+      const geo = await page.evaluate(() => {
+        const a = document.querySelector('#box-area').getBoundingClientRect();
+        const body = document.querySelector('#pr-body').getBoundingClientRect();
+        const top = Math.max(a.top, body.top), visH = Math.min(a.bottom, body.bottom) - top;
+        const tiles = [...document.querySelectorAll('.box-tile')].map((t) => { const r = t.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
+        return { a: [a.left, a.top, a.width], top, visH, tiles };
+      });
+      // 畫面上的一點 → 食指尖的正規化座標（boxFrame 的反過來：中間 70% 對到整個盒子）
+      const ptr = (x, y) => [0.15 + 0.7 * (x - geo.a[0]) / geo.a[2], 0.15 + 0.7 * (y - geo.top) / geo.visH];
+      const handAt = (x, y, pinch) => ({ type: 'landmarks', points: null, aspect: 4 / 3,
+        hands: [{ hand: 'right', pointer: ptr(x, y), pinch: !!pinch, open: !pinch, points: Array.from({ length: 21 }, () => ptr(x, y)) }] });
+      const [t1, t2] = geo.tiles;
+      const c1 = [t1[0] + t1[2] / 2, t1[1] + t1[3] / 2];
+      const hovered = () => page.evaluate(() => { const h = document.querySelector('.box-tile.is-hover'); return h ? h.dataset.id : ''; });
+      const ids = await page.evaluate(() => [...document.querySelectorAll('.box-tile')].map((t) => t.dataset.id));
+      await inject(page, handAt(c1[0], c1[1], false));
+      await page.waitForFunction((id) => (document.querySelector('.box-tile.is-hover') || {}).dataset?.id === id, ids[0], { timeout: 2000 });
+      const before = await page.evaluate(() => document.querySelector('#box-cursor').style.transform);
+      const c2 = [t2[0] + t2[2] / 2, t2[1] + t2[3] / 2];
+      await inject(page, handAt(c2[0], c2[1], true));          // 捏著：手指把指尖拖到旁邊那一格
+      await settled(page, 120);
+      ok(await hovered() === ids[0], 'pinching keeps the tile it started on');
+      ok(await page.evaluate(() => document.querySelector('#box-cursor').style.transform) === before, 'and the pointer does not move');
+      ok(await page.evaluate(() => document.querySelector('#box-cursor').dataset.frozen) === 'true', 'the pointer says it is frozen');
+      await inject(page, handAt(c1[0], c1[1], false));
+      await settled(page, 120);
+      const sameRow = Math.abs(t2[1] - t1[1]) < 2;
+      const edge = sameRow ? [t1[0] + t1[2] + (t2[0] - (t1[0] + t1[2])) + t2[2] * 0.25, c1[1]] : [c1[0], t1[1] + t1[3] + t2[3] * 0.25];
+      await inject(page, handAt(edge[0], edge[1], false));     // 進了旁邊那一格四分之一：還沒超過半格
+      await settled(page, 120);
+      ok(await hovered() === ids[0], 'a quarter of a tile over does not switch');
+      await inject(page, handAt(c2[0], c2[1], false));          // 到旁邊那一格的中間：換
+      await page.waitForFunction((id) => (document.querySelector('.box-tile.is-hover') || {}).dataset?.id === id, ids[1], { timeout: 2000 });
+      ok(true, 'past half a tile it switches');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 S-A 執行完讓開、手繼續控制（那一包的；P0 先留位置，只改這一段）
   if (want('sa')) {
+    // 0.3.0 的設定檔＋打開「瀏覽器」那一組（dry-run 的最前面是記事本：瀏覽器的鍵＝沒送出、黃色）。
+    // 手的交接（選球 ↔ 游標）的邏輯在 tests/test_handoff.py（合成的手）；這裡看網頁：那一列的原因、留著的鍵不收、橫幅的說法
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    const dry = (since) => app.log().slice(since).split('\n').filter((l) => l.includes('[dry-run]')).map((l) => l.slice(l.indexOf('[dry-run]')));
+    const shown = () => page.evaluate(() => document.body.classList.contains('is-shown'));
+    const unnamed = (page, root) => page.evaluate((root) => [...document.querySelectorAll(root + ' button')]
+      .filter((n) => !((n.textContent || '').trim() || n.getAttribute('aria-label') || n.title))
+      .map((n) => n.outerHTML.slice(0, 90)), root);
+    const reshow = async () => {
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 });
+      await settled(page, 350);
+      await clearToasts(page);
+    };
+    const openOrb = async (id) => {
+      await page.click('.o-slot[data-id="' + id + '"] .o-orb');
+      await page.waitForSelector('.o-row[data-id^="' + id + '."]', { timeout: 5000 });
+      await settled(page, 300);
+    };
+
+    await step('sa: a key that was not sent keeps the launcher open and says why under that row', async () => {
+      await page.waitForSelector('.o-slot');
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'kits_enable', kit: 'browser' }] });
+      ok(r.status === 200, 'browser kit on (' + r.status + ')');
+      await page.waitForSelector('.o-slot[data-id="kit.browser"]', { timeout: 5000 });
+      await settled(page, 300);
+      await openOrb('kit.browser');
+      await page.click('.o-row[data-id="kit.browser.refresh"]');
+      await page.waitForSelector('.o-row[data-id="kit.browser.refresh"][data-state="skipped"]', { timeout: 5000 });
+      ok(await shown(), 'not sent: the launcher did not collapse');
+      const why = await page.textContent('.o-why[data-state="skipped"] .o-why-text');
+      ok(/^沒送出：/.test(why) && /不是瀏覽器/.test(why) && /notepad/.test(why), 'the reason is under the row (' + why + ')');
+      const btns = await page.$$eval('.o-why .o-why-btn', (bs) => bs.map((b) => b.textContent));
+      ok(JSON.stringify(btns) === '["改這個工具","再試一次"]', 'next steps (' + btns + ')');
+      ok(!(await unnamed(page, '.o-why')).length, 'every button under the row has a name');
+      const since = app.log().length;
+      await page.click('.o-why .o-why-btn >> text=再試一次');
+      await waitToast(page, /不是瀏覽器/);
+      ok(!dry(since).some((l) => l.includes("'hotkey'")), 'trying again still does not send it to notepad');
+      ok(await page.$('.o-row[data-id="kit.browser.refresh"][data-state="skipped"]'), 'the row stays yellow');
+      // 這一疊關掉再打開（叫出、換頁時重畫）：原因還在
+      await page.keyboard.press('Escape');
+      await settled(page, 200);
+      await openOrb('kit.browser');
+      ok(await page.$('.o-row[data-id="kit.browser.refresh"][data-state="skipped"] ~ .o-why, li:has(> .o-row[data-id="kit.browser.refresh"]) > .o-why'),
+        'redrawn with the reason');
+      await page.click('.o-why .o-why-btn >> text=改這個工具');
+      await page.waitForSelector('#settings:not([hidden])', { timeout: 5000 });
+      ok(true, 'edit opens the settings for it');
+      await page.click('#set-close');
+      await settled(page, 300);
+      await reshow();
+    });
+
+    await step('sa: a tool that failed (gesture-run) turns its row red with the reason', async () => {
+      await openOrb('kit.browser');
+      await inject(page, { type: 'action', ok: false, skipped: false, action_id: 'kit.browser.new_tab', label: '新分頁',
+        action_type: 'hotkey', source: 'gesture', message: '送不出去：鍵盤被別的程式佔住', output: null });
+      await page.waitForSelector('.o-row[data-id="kit.browser.new_tab"][data-state="error"]', { timeout: 5000 });
+      const why = await page.textContent('li:has(> .o-row[data-id="kit.browser.new_tab"]) > .o-why');
+      ok(/沒做成：送不出去/.test(why), 'red row, reason under it (' + why + ')');
+      ok(await shown(), 'the launcher stays');
+      await page.keyboard.press('Escape');
+      await settled(page, 200);
+      await clearToasts(page);
+    });
+
+    await step('sa: switching tabs and scrolling keep the launcher open; refresh gets out of the way', async () => {
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev,
+        ops: [{ op: 'kits_options', kit: 'browser', values: { any_app: true } }] }); // 這台的最前面是記事本：不檢查
+      ok(r.status === 200, 'any_app (' + r.status + ')');
+      await settled(page, 400);
+      await openOrb('kit.browser');
+      for (const [id, keys] of [['kit.browser.next_tab', "('ctrl', 'tab')"], ['kit.browser.page_down', "('pagedown',)"]]) {
+        const since = app.log().length;
+        await page.click('.o-row[data-id="' + id + '"]');
+        await waitToast(page, /已送出/);
+        await settled(page, 500);
+        ok(await shown(), id + ': stays (press it again and again)');
+        ok(dry(since).some((l) => l.includes(keys)) && !dry(since).some((l) => l.includes("'minimize'")),
+          id + ': sent without collapsing (' + dry(since).join(' | ') + ')');
+        ok(!(await page.$('.o-row[data-id="' + id + '"][data-state]')), id + ': no error mark');
+        await clearToasts(page);
+      }
+      const since = app.log().length;
+      await page.click('.o-row[data-id="kit.browser.refresh"]');
+      await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 });
+      for (let i = 0; i < 30 && !dry(since).some((l) => l.includes("('f5',)")); i++) await settled(page, 100);
+      const seen = dry(since);
+      const at = (what) => seen.findIndex((l) => l.includes(what));
+      ok(at("'minimize'") >= 0 && at("'minimize'") < at("('f5',)"), 'refresh: collapse first, then F5 (' + seen.join(' | ') + ')');
+      await waitToast(page, /已送出 F5/);
+      await reshow();
+      await openOrb('kit.browser');
+      ok(!(await page.$('.o-row[data-id="kit.browser.refresh"][data-state]')), 'a success clears the old yellow mark');
+      await page.keyboard.press('Escape');
+      await settled(page, 200);
+    });
+
+    await step('sa: while the launcher is open the hand selects and the cursor is parked (one indicator)', async () => {
+      await inject(page, { type: 'air_mouse', op: 'start', active: true, source: 'hotkey',
+        state: { active: true, paused: true, status: 'paused', hint: '', yielded: false, hotkey: 'ctrl + alt + m', dry_run: true } });
+      await inject(page, { type: 'presence', state: 'engaged', mode: 'nav', hand: 'right', occupied: false, edge: '', reason: '',
+        phase: 'engaged', hold: false, keep_open: false });
+      await inject(page, { type: 'air_mouse', op: 'yield', active: true, paused: false, hint: '', yielded: true, role: 'nav' });
+      await inject(page, { type: 'air_mouse', op: 'pause', reason: 'lost', active: true, paused: true, hint: '', yielded: true });
+      await page.waitForSelector('#air-banner:not([hidden])', { timeout: 5000 });
+      const title = await page.textContent('#air-banner .air-banner-title');
+      ok(title === '手在選球：游標先停在這裡', 'the banner says the cursor is parked, not "paused" (' + title + ')');
+      ok(/不用重新比/.test(await page.textContent('#air-banner .air-banner-how')), 'and how the hand gets the cursor back');
+      ok(!(await page.$('#air-banner.is-paused')) && await page.$('#air-banner.is-yielded'), 'not drawn as paused');
+      const ind = await page.evaluate(() => [document.querySelector('#air-banner').dataset.presence, document.querySelector('#air-banner').dataset.mode,
+        document.querySelector('#o-status').dataset.presence].join());
+      ok(ind === 'engaged,nav,engaged', 'one indicator: engaged · select (' + ind + ')');
+      await inject(page, { type: 'presence', state: 'engaged', mode: 'mouse', hand: 'right', occupied: false, edge: '', reason: '',
+        phase: 'engaged', hold: false, keep_open: false });
+      await inject(page, { type: 'air_mouse', op: 'back', active: true, paused: true, hint: '', yielded: false, role: 'guard' });
+      await inject(page, { type: 'air_mouse', op: 'resume', active: true, paused: false, hint: '', yielded: false });
+      await page.waitForFunction(() => document.querySelector('#air-banner .air-banner-title').textContent === '空中滑鼠開啟中', null, { timeout: 5000 });
+      ok(await page.evaluate(() => document.querySelector('#air-banner').dataset.mode) === 'mouse', 'collapsed: the hand is the cursor');
+      await inject(page, { type: 'air_mouse', op: 'stop', active: false, reason: 'hotkey', state: { active: false, paused: false, status: 'off', yielded: false } });
+      await inject(page, { type: 'presence', state: 'off', mode: '', hand: null, occupied: false, edge: '', reason: '', phase: 'off', hold: false, keep_open: false });
+      await settled(page, 300);
+      await clearToasts(page);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 S-B 「更多」環、中鍵、黏鍵、兩手縮放（那一包的；P0 先留位置，只改這一段）

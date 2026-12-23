@@ -749,6 +749,7 @@ def _presence(tbl: dict, p: _P) -> PresenceConfig:
         p.add(f"{w}.face_zone", f"要是 [左, 上, 右, 下]（左 < 右、上 < 下），現在是 {list(zone)}")
         zone = None
     line = _get(tbl, "keyboard_line", float, None, w, p, lo=0.0, hi=1.0) if "keyboard_line" in tbl else None
+    palm = _get(tbl, "palm", float, None, w, p, lo=0.03, hi=0.8) if "palm" in tbl else None  # 校正寫的（P12）
     return PresenceConfig(
         main_hand=_get(tbl, "main_hand", str, d.main_hand, w, p, choices=MAIN_HANDS),
         disengage=_get(tbl, "disengage", str, d.disengage, w, p, choices=DISENGAGE),
@@ -757,6 +758,7 @@ def _presence(tbl: dict, p: _P) -> PresenceConfig:
         face_guard=_get(tbl, "face_guard", bool, d.face_guard, w, p),
         face_zone=zone,
         keyboard_line=line,
+        palm=palm,
         ignore_far_hands=_get(tbl, "ignore_far_hands", bool, d.ignore_far_hands, w, p),
         pause_in_games=_get(tbl, "pause_in_games", bool, d.pause_in_games, w, p),
     )
