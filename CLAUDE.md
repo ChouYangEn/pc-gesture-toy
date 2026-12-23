@@ -139,3 +139,6 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 - 設定：`tests/test_settings.py`（保留註解、同一個驗證器、版本衝突、備份、匯入匯出、圖示路徑、端點都要 token）。
 - 平台：測試一律 `DryRunPlatform`；`win32.py` 只驗結構大小與按鍵序列。真的 SendInput、視窗聚焦、鏡頭只能在 Windows 上手動驗。
 - server：`TestClient(app, base_url="http://127.0.0.1:8765")`（Host 檢查會擋掉預設的 `testserver`）。
+- 安裝程式與 `--stop`：`tests/test_instance.py`（dry-run 的「請結束」訊號在同一個行程裡對話；win32.py 用假的 kernel32）；
+  `tests/test_packaging.py` 用讀的驗 `.iss`、`build.ps1`、`smoke_test.ps1`、workflow 彼此一致（AppId、版本、檔名、刪除清單、
+  [Code] 只呼叫認得的函式）。Inno Setup 只能在 Windows 上跑：真的編、真的裝是 CI 的「Build the installer」與冒煙測試。
