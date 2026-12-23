@@ -88,7 +88,7 @@ class CustomMotions:
             self._match(t, s, slot, ctx)
 
     def _match(self, t: float, seg, slot: Slot, ctx) -> None:
-        if seg.reason == "too_long":
+        if seg.reason == "too_long" or len(seg.points) < 3:
             return
         traj = None
         best = None

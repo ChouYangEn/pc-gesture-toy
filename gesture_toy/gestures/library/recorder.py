@@ -20,7 +20,7 @@ from .geometry import HandGeometry
 from .poses import PoseClassifier
 
 MAX_POSE_SPREAD = 0.2      # 一次錄製裡各格離平均的 RMS 上限（太大＝姿勢在變）
-MIN_MOTION_TIME = 0.2
+MIN_MOTION_TIME = 0.12     # 秒；快速的滑動扣掉起步那一點只剩 0.2 秒左右
 MIN_MOTION_PATH = 0.8      # 手掌單位
 
 
@@ -267,11 +267,11 @@ class Recorder:
             self.state = "waiting"
             self._say(f"動作太長（超過 {self._seg.max_dur:.0f} 秒），再做一次")
             return
-        if seg.duration < MIN_MOTION_TIME or seg.path < MIN_MOTION_PATH:
+        if len(seg.points) < 3 or seg.duration < MIN_MOTION_TIME or seg.path < MIN_MOTION_PATH:
             self.state = "waiting"
             self._say("動作太快／太短，再做一次（動作大一點）")
             return
-        if self.start == "clutch" and not (seg.rest_label == "pose.open_palm" and seg.rest_dur >= 0.5):
+        if self.start == "clutch" and not (seg.rest_label == "pose.open_palm" and seg.rest_label_dur >= 0.5):
             self.state = "waiting"
             self._say("開始前要先張開手掌停住 0.5 秒")
             return

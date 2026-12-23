@@ -186,9 +186,10 @@ def pose_threshold(sample_frames: Sequence[Sequence[Sequence[float]]]) -> tuple[
 class Segment:
     points: list            # (t, x, y, ext5 tuple)
     palm: float
-    rest_label: str | None
-    rest_dur: float
+    rest_label: str | None  # 開始動之前停住時比的姿勢
+    rest_dur: float         # 開始動之前停了多久
     reason: str = "still"   # still | lost | too_long
+    rest_label_dur: float = 0.0  # 那個姿勢比了多久（「先武裝」要張開手掌停滿 arm_hold）
 
     @property
     def duration(self) -> float:
@@ -222,6 +223,8 @@ class Segmenter:
         self.anchor: tuple | None = None
         self.rest_start = 0.0
         self.rest_label: str | None = None
+        self.label_since = 0.0
+        self.rest_label_dur = 0.0
         self.rest_point: tuple | None = None
         self.rest_dur = 0.0
         self.points: list = []
@@ -232,7 +235,8 @@ class Segmenter:
 
     def _finish(self, reason: str) -> Segment | None:
         pts = self.points
-        seg = Segment(pts, self.palm, self.rest_label, self.rest_dur, reason) if len(pts) >= 3 else None
+        seg = Segment(pts, self.palm, self.rest_label, self.rest_dur, reason, self.rest_label_dur) \
+            if len(pts) >= 2 else None
         last = pts[-1] if pts else None
         palm = self.palm
         self.reset()
@@ -263,16 +267,18 @@ class Segmenter:
         if self.state == "ready" and d > self.start_tol * self.palm:
             self.state = "moving"
             self.rest_dur = t - self.rest_start
+            self.rest_label_dur = t - self.label_since
             self.points = [self.rest_point, (t, center[0], center[1], ext)]
             self.end_anchor, self.end_since = center, t
             return None
         if self.state == "idle" and d > self.rest_tol * (self.palm if self.anchor is not None else palm):
-            self.anchor, self.rest_start, self.palm, self.rest_label = center, t, palm, label
+            self.anchor, self.rest_start, self.palm = center, t, palm
+            self.rest_label, self.label_since = label, t
             self.rest_point = (t, center[0], center[1], ext)
             return None
         self.palm = 0.8 * self.palm + 0.2 * palm
-        if label is not None:
-            self.rest_label = label
+        if label is not None and label != self.rest_label:
+            self.rest_label, self.label_since = label, t
         self.rest_point = (t, center[0], center[1], ext)
         if self.state == "idle" and t - self.rest_start >= self.rest_time:
             self.state = "ready"
@@ -382,7 +388,9 @@ class MotionModel:
             return False
         if not self.path[0] <= seg.path <= self.path[1]:
             return False
-        if self.start == "clutch" and not (seg.rest_label == "pose.open_palm" and seg.rest_dur >= arm_hold):
+        if len(seg.points) < 3:
+            return False
+        if self.start == "clutch" and not (seg.rest_label == "pose.open_palm" and seg.rest_label_dur >= arm_hold):
             return False
         return True
 
@@ -508,7 +516,7 @@ def _builtin_motion_exemplars() -> dict[str, list[list[float]]]:
                 s = sg.update(f.t, g.center, g.palm, ext5(g), None)
             else:
                 s = sg.missing(f.t)
-            if s is not None and s.reason == "still":
+            if s is not None and s.reason == "still" and len(s.points) >= 3:
                 segs.append(s)
         return segs[0] if segs else None
 
