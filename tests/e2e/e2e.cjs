@@ -656,6 +656,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await api(page, '/api/actions/ui.practice', {});
       await page.waitForSelector('#practice:not([hidden])');
       ok(await page.isVisible('#practice >> text=鏡頭關著'), 'practice says the camera is off');
+      const armWindow = (await api(page, '/api/state')).config.gestures.arm_window;
+      ok(new RegExp('解鎖之後 ' + armWindow + ' 秒內').test(await page.textContent('.pr-card .pr-how')),
+        'the unlock step states the configured window (' + armWindow + ' s)');
       // 一步一步：解鎖模擬 3 次 → 到上滑
       for (let i = 0; i < 3; i++) { await page.click('.pr-acts >> text=模擬一次'); await settled(page, 150); }
       ok(/上滑/.test(await page.textContent('.pr-card-head b')), 'three simulated unlocks move on to swipe up');

@@ -136,3 +136,9 @@ def test_pinch_navigation_is_ignored_while_a_sheet_covers_the_toolbar():
     block = re.search(r"const BLOCKING = \[([^\]]*)\]", nav_js)
     assert block and {"'has-modal'", "'has-settings'", "'has-practice'"} <= {x.strip() for x in block.group(1).split(",")}
     assert "BLOCKING.some(" in nav_js[nav_js.index("const canNav"):nav_js.index("const canNav") + 400]
+
+
+def test_practice_states_the_configured_unlock_times():
+    """練習場「解鎖」那一步的秒數照設定檔（靈敏度「容易」是 2.5 秒），不是寫死的 2 秒（截圖檢查時找到的）。"""
+    js = (WEB / "practice.js").read_text(encoding="utf-8")
+    assert "gc.arm_window" in js and "gc.arm_hold" in js and "replace('2 秒內'" in js

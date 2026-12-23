@@ -184,7 +184,10 @@
         const top = el('div', 'pr-card-top');
         top.append(hint, head);
         let text = s.how;
-        if (s.key === 'two.both_open') text = text.replace('1 秒', (((S.config || {}).gestures || {}).both_hold || 1) + ' 秒');
+        const gc = (S.config || {}).gestures || {};
+        // 說明裡的秒數照設定檔（靈敏度「容易」的武裝時間是 2.5 秒，不是寫死的 2 秒）
+        if (s.key === 'two.both_open') text = text.replace('1 秒', (gc.both_hold || 1) + ' 秒');
+        if (s.key === 'arm') text = text.replace('0.5 秒', (gc.arm_hold || 0.5) + ' 秒').replace('2 秒內', (gc.arm_window || 2.5) + ' 秒內');
         card.append(top, el('p', 'pr-how', text));
         const dir = swipeDir(s.key);
         if (dir) card.append(swipeDemo(dir), meterBox(dir), levelLine());

@@ -1266,7 +1266,7 @@
       if (g.gate && !g.clutch) facts.push('要先比「' + core.gestureMeta(g.gate).text + '」。');
       if (g.category === 'fingers') {
         facts.push('停住就是開關：這幾根手指比好、停 ' + (g.effective.hold !== undefined ? g.effective.hold : g.params.hold) + ' 秒，再從那裡快速滑出去（不必先張開手掌）。大拇指不管。');
-        facts.push('滑多遠、多快跟「向上滑」用同一組數字（設定檔 [gestures] 的 swipe_distance、swipe_time）；這裡只調停多久、冷卻。');
+        facts.push('滑多遠、多快跟武裝後的滑動用同一組數字、同一個裁判（上面「手勢」頁的滑動靈敏度；設定檔 [gestures] 的 sensitivity 與 swipe_*、stroke_*）；這裡只調停多久、冷卻。');
       }
       if (g.uses) facts.push('建議用途：' + g.uses);
       facts.forEach((f) => body.append(el('small', 'set-help set-fact', f)));
