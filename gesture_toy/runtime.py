@@ -58,7 +58,7 @@ NAV_END_TAKES = ("move", "page", "done", "summoned", "held", "drag")
 SKIP_WHY = {
     "practice": "練習場開著：只練習、不執行",
     "settings": "設定開著：手勢只顯示、不執行",
-    "lock": "手勢鎖著：只有解鎖的手勢會執行",
+    "lock": "暫停手勢中：只有「繼續」的那個手勢會執行",
     "nav": "這隻手正在操作工具列",
     "cooldown": "剛觸發過，還在冷卻",
     # S-A：執行完讓開之後，選球的最後一下、收手不會又把啟動器叫出來（handoff.SUMMON_QUIET）
@@ -152,6 +152,9 @@ class Runtime:
         self.air_hotkey_error = ""
         self._air_both_until = -1.0  # 這之前看到的「雙手張開」是用來停空中滑鼠的：不要同時把手勢鎖上
         self.camera_forced = False   # --camera on：就算模型還沒下載也開（會下載一次）
+        # --camera on｜off（這次開／關、不改設定檔）：(要的, 設定檔當時寫的)。設定重新載入（任何一次存檔、檔案監看）照樣算數，
+        # 直到設定檔的 [camera] enabled 自己變了（人明確改了鏡頭的設定）——override_camera、_keep_camera_override
+        self._camera_override: tuple[bool, bool] | None = None
         self._last_detector_push = 0.0
         self._last_landmark_push = 0.0
         self._hand_visible = False
@@ -264,6 +267,25 @@ class Runtime:
             else:  # 照常啟動：狀態球說「未安裝」，按鏡頭開關一鍵安裝（跟以前一樣）
                 log.info("啟動時不開鏡頭：%s", why)
         self.ext.call("start")
+
+    def override_camera(self, on: bool, file_enabled: bool) -> None:
+        """``--camera on｜off``：這次開／關鏡頭、不改設定檔（``file_enabled``＝設定檔寫的 ``[camera] enabled``）。
+
+        以前只管啟動那一刻：第一次存設定（第一次的工具組選擇、任何一次存檔）重新載入，設定檔的 ``enabled = true`` 又回來、鏡頭就開了。
+        現在每次載入都照這個，直到設定檔的 ``[camera] enabled`` 跟當時不一樣（人明確改了）。"""
+        self._camera_override = (bool(on), bool(file_enabled))
+        self.config = replace(self.config, camera=replace(self.config.camera, enabled=bool(on)))
+
+    def _keep_camera_override(self, new: Config) -> Config:
+        """重新載入的設定：還在 ``--camera`` 的這一次裡就照它；設定檔的 ``[camera] enabled`` 變了＝人改了，以後照設定檔。"""
+        if self._camera_override is None:
+            return new
+        on, file_enabled = self._camera_override
+        if new.camera.enabled != file_enabled:
+            log.info("設定檔的 [camera] enabled 改了：不再照 --camera %s", "on" if on else "off")
+            self._camera_override = None
+            return new
+        return new if new.camera.enabled == on else replace(new, camera=replace(new.camera, enabled=on))
 
     def poll_extensions(self, now: float | None = None) -> None:
         """server 的監看迴圈每秒叫一次：每一包自己決定多久真的做一次（hooks.Extension.poll）。"""
@@ -488,7 +510,8 @@ class Runtime:
         why = self.ext.first("before_action", action, source) if action is not None else None
         if why:
             result = ActionResult(ok=False, action_id=action.id, label=action.label, action_type=action.type,
-                                  source=source, message=str(why), dry_run=self.platform.dry_run, skipped=True)
+                                  source=source, message=str(why), dry_run=self.platform.dry_run, skipped=True,
+                                  confirm=float(getattr(why, "seconds", 0.0)))  # hooks.AskAgain：要再按一次
         else:
             result = self.dispatcher.run(action_id, source)
         if fire_id is not None:
@@ -925,7 +948,7 @@ class Runtime:
         if not self.config.air_mouse.enabled:
             raise GestureError("空中滑鼠是實驗室功能：先到「設定 → 實驗室」打開它", 409)
         if self.locked:
-            raise GestureError("手勢鎖著：先解開（雙手張開停住，或狀態球裡的開關）", 409)
+            raise GestureError("暫停手勢中：先繼續（雙手張開停住，或狀態球裡的開關）", 409)
         if self.camera_state.get("state") in ("off", "error", "unavailable"):
             state = self.camera_on()
             if state.get("state") in ("off", "error", "unavailable"):
@@ -1029,6 +1052,7 @@ class Runtime:
             self._apply_config(new)
 
     def _apply_config(self, new: Config) -> None:
+        new = self._keep_camera_override(new)
         old = self.config
         self.config = new
         self._sync_engine()  # 綁定改了＝要評估的手勢跟著改；參數改了＝引擎的門檻跟著改

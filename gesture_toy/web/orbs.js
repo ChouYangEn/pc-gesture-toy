@@ -16,7 +16,8 @@
 //   layout.frame(now)                每一格（畫手、進度圈）
 //   layout.feed()                    動態紀錄變了
 //   layout.gesture(ev, meta)         手勢觸發了
-//   layout.actionStart(id) / actionDone(id, ok)
+//   layout.actionStart(id) / actionDone(id, ok, res)   res＝server 回的結果（沒做成、沒送出的那一列寫原因，S-A）
+//   layout.confirm(id, secs)         有後果的項目按了第一下（計畫 1.9）：那一列寫「再按一次確認」＋倒數；回 false＝畫不了（退回提示）
 //   layout.drawer(open)              輸出抽屜開關了
 //   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
 //   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
@@ -88,7 +89,7 @@
     let resizer = null;
 
     let glyphName = '';
-    let lockShown = false;  // 狀態那一疊畫的時候手勢鎖是什麼（變了就重畫）
+    let lockShown = false;  // 狀態那一疊畫的時候是不是暫停手勢（變了就重畫）
     let airShown = false;   // 空中滑鼠是不是開著（一樣：變了就重畫）
     let airWord = '';       // 那一列的小字（開著／暫停中／點太快了）：變了也重畫
     // 空中滑鼠那一列的小字：跟 nav.js 的橫幅同一套說法（暫停＝手不見了或剛回來還沒穩住；burst＝點太快了）
@@ -108,7 +109,7 @@
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
       off: '鏡頭關', starting: '啟動中', watching: '偵測中', idle: '偵測中', arming: '停住…',
-      armed: '已武裝', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '暫停中',
+      armed: '準備好', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '暫停中',
       waiting: '等鏡頭',
     };
     const IND_ = () => window.GTIndicator || { camWaiting: () => false, pauseHow: () => '' };
@@ -651,7 +652,7 @@
     }
 
     // ---------------------------------------------------------------- 狀態球的那一疊
-    // 進度圈（武裝時跑滿、已武裝時倒數）：track ＋ arc 兩個圓，周長 2π·46
+    // 進度圈（準備時跑滿、準備好時倒數）：track ＋ arc 兩個圓，周長 2π·46
     const RING_C = 2 * Math.PI * 46;
     function ringSvg(cls) {
       const NS = 'http://www.w3.org/2000/svg';
@@ -758,7 +759,7 @@
             : (meta.glyph ? meta.glyph + ' ' : '') + '比出來停住就觸發';
           add(meta.icon, meta.text + ' → ' + bd.label, sub, t, () => core.simulate(bd.gesture), '#f472b6');
         });
-      // 暫停全部手勢（以前叫「手勢鎖」）：狀態球點一下也是它；暫停時狀態球、那條光都是琥珀色＋⏸
+      // 暫停全部手勢（0.3.0 的名字改掉了）：狀態球點一下也是它；暫停時狀態球、那條光都是琥珀色＋⏸
       lockShown = S.locked;
       const lk = el('span', 'o-switch');
       lk.setAttribute('aria-hidden', 'true');
@@ -1052,6 +1053,30 @@
 
     function slotOf(id) { const o = orbs.find((x) => x.a.id === id); return o && o.slot; }
     function rowOf(id) { const r = rows.find((x) => x.a && x.a.id === id); return r && r.el; }
+
+    // 「再按一次確認（3 秒）」（計畫 1.9；server 的 hooks.AskAgain）：寫在那一列的說明的位置，每秒少一，時間到或做了就拿掉。
+    // 不用提示：這個版面的提示在最下面，會蓋住最下面那一列——偏偏要再按的就是它
+    const asks = new Map(); // 那一列 → {tag, timer}
+    function askAgain(node, secs) {
+      clearAsk(node);
+      const tag = el('small', 'o-row-ask');
+      tag.setAttribute('role', 'status');
+      let left = Math.max(1, Math.round(secs));
+      const paint = () => { tag.textContent = '再按一次確認（' + left + ' 秒）'; };
+      paint();
+      (node.querySelector('.o-row-text') || node).append(tag);
+      node.classList.add('is-asking');
+      const timer = setInterval(() => { left -= 1; if (left <= 0) clearAsk(node); else paint(); }, 1000);
+      asks.set(node, { tag, timer });
+    }
+    function clearAsk(node) {
+      const a = node && asks.get(node);
+      if (!a) return;
+      clearInterval(a.timer);
+      a.tag.remove();
+      node.classList.remove('is-asking');
+      asks.delete(node);
+    }
 
     function pulse(node, ok) {
       if (!node) return;
@@ -1380,8 +1405,17 @@
       },
       // res＝server 回的結果（ok、skipped、message）：沒做成、沒送出的那一列留著原因（S-A：markResult）
       actionDone(id, ok, res) {
+        if (ok) clearAsk(rowOf(id)); // 做了＝不用再問；沒做（就是在問的那一下：app.js 的 run() 拿到回應也會叫這裡）留著
         [rowOf(id), slotOf(id)].forEach((n) => { if (n) { n.classList.remove('is-running'); pulse(n, ok); } });
-        if (res && res.action_type !== 'menu') markResult(id, ok, res);
+        // 在問「再按一次確認」的那一下（res.confirm，hooks.AskAgain）不是沒做成：confirm() 寫在那一列上，不寫「沒送出」
+        if (res && res.action_type !== 'menu' && !(res.confirm > 0)) markResult(id, ok, res);
+      },
+      confirm(id, secs) {
+        const n = rowOf(id);
+        if (!n || !n.isConnected || !n.getClientRects().length) return false; // 那一疊收起來了：app.js 退回提示
+        n.classList.remove('is-running');
+        askAgain(n, secs);
+        return true;
       },
 
       drawer(isOpen) {

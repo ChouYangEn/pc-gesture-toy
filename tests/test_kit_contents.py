@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -294,6 +295,30 @@ def test_the_launcher_itself_is_not_the_browser_it_checks(rt):
     plat.foreground = Foreground("msedge.exe", WINDOW_TITLE)
     assert kitsend.target(r).exe == "chrome.exe"
     assert r.run_action("kit.browser.refresh", "gesture").ok
+
+
+def test_kitsend_asks_the_system_package_through_its_public_method():
+    """送給誰只有一條規則（P3 的 ``SystemExt.target``）：kitsend 叫的是公開的方法，不是 P3 的私有 ``_target``
+    （私有的改名就默默退回「現在最前面的」——啟動器自己在最前面時會看錯視窗）。"""
+    import inspect
+
+    from gesture_toy.system import SystemExt
+
+    assert callable(getattr(SystemExt, "target", None))
+    assert not re.search(r"[\"'.]_target\b", inspect.getsource(kitsend))
+    fg = Foreground("chrome.exe", "新分頁")
+    picked = []
+
+    class Ext:
+        def target(self):
+            picked.append(True)
+            return fg
+
+    class Platform:
+        def last_foreground(self):
+            raise AssertionError("有 system 這一包就不自己讀")
+    r = SimpleNamespace(ext={"system": Ext()}, platform=Platform())
+    assert kitsend.target(r) is fg and picked == [True]
 
 
 def test_any_app_turns_the_check_off_for_browser_and_slides(rt):

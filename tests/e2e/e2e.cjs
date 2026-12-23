@@ -74,10 +74,13 @@ async function step(name, fn) {
 // ---------------------------------------------------------------- 起一份 GestureToy
 // opts.seed：全新的設定資料夾（第一次啟動從 v0.4.0 的種子複製）；沒給＝放一份 0.3.0 的設定（tests/fixtures/actions-v030.toml：
 // 有選單、子選單、左右滑綁桌面）——這個檔的每一段都是照它寫的（P5 換了種子，只有 P5 那一段用全新的）
+// opts.toured：導覽（P11）已經看過了（onboarding.json＝done）——全新的設定資料夾第一次「要放哪幾組」就是 P5 自己的對話框，
+// 不是導覽的第 3 張。要哪一種先講清楚，不要靠誰先跳出來（導覽開著時每一個鍵都是它的）
 function freshHome(opts) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-e2e-'));
   temps.push(home);
   if (!(opts && opts.seed)) fs.copyFileSync(path.join(ROOT, 'tests', 'fixtures', 'actions-v030.toml'), path.join(home, 'actions.toml'));
+  if (opts && opts.toured) fs.writeFileSync(path.join(home, 'onboarding.json'), JSON.stringify({ state: 'done', step: 3, t: 0 }) + '\n');
   const local = path.join(home, 'local');
   for (const sub of [['Google', 'Chrome']]) {
     const dir = path.join(local, ...sub, 'User Data');
@@ -795,14 +798,14 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     await step('lock: both palms (simulated) lock and unlock, the status says so', async () => {
       await clearToasts(page);
       await api(page, '/api/gestures/two.both_open/simulate', {});
-      await waitToast(page, /手勢鎖上了/);
+      await waitToast(page, /暫停手勢：/);
       ok((await api(page, '/api/state')).locked === true, 'server is locked');
       // 暫停中：狀態球點一下是「繼續」（P4），那一疊從旁邊的小箭頭打開；「暫停手勢」那一列說暫停中
       if (!(await page.isVisible('#o-cam'))) await page.click('#o-status-more');
       await page.waitForSelector('#o-stack >> text=暫停中：手勢不做任何事');
       ok(true, 'the status stack says locked');
       await api(page, '/api/gestures/two.both_open/simulate', {});
-      await waitToast(page, /手勢鎖解開了/);
+      await waitToast(page, /手勢繼續了/);
     });
 
     await step('edge strip: collapsing and clicking the strip expands it', async () => {
@@ -1028,8 +1031,8 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await openSettings(page);
       await link(page, '擴充組');
       await page.waitForSelector('#set-body button:has-text("加入這組")');
-      await page.click('#set-body button:has-text("加入這組")'); // 內建的只有「簡報遙控（範例）」
-      await waitToast(page, /簡報遙控（範例）：加了 6 項/);
+      await page.click('#set-body button:has-text("加入這組")'); // 內建的只有寫法範例「擴充組範例：簡報遙控」
+      await waitToast(page, /擴充組範例：簡報遙控：加了 6 項/);
       let s = await settingsOf(page);
       ok(s.launcher.includes('slides') && s.actions.some((a) => a.id === 'slides.next'), 'the built-in orb is in the file');
       ok(!Object.values(s.bindings).some((v) => String(v).startsWith('slides')), 'adding binds no gesture');
@@ -1536,7 +1539,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await watching();
       await clearToasts(page);
       await page.click('#o-status');
-      await waitToast(page, /手勢鎖上了/);
+      await waitToast(page, /暫停手勢：/);
       const t = await toastText(page);
       ok(!/雙手/.test(t) && /點狀態球/.test(t), 'one hand: the pause toast says how to resume without both palms (' + t + ')');
       ok(/點狀態球就繼續/.test(await page.textContent('#o-hero-cam')), 'and so does the clock row');
@@ -1874,10 +1877,18 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(!st2.kits.choose && !st2.kits.enabled.includes('capture'), 'the choice is written (' + st2.kits.enabled + ')');
       ok(JSON.stringify(st2.config.launcher) === JSON.stringify(['kit.media', 'kit.browser', 'kit.windows', 'my']),
         'the home row follows the choice');
+      // --camera off 不只管啟動那一刻：第一次存設定（這個選擇）重新載入，設定檔的 [camera] enabled = true 不能把鏡頭開回來
+      ok(st2.camera.state === 'off' && !st2.camera.message && st2.config.camera.enabled === false,
+        '--camera off sticks after the first settings write (' + JSON.stringify(st2.camera) + ')');
     });
     await step('p5: browser keys are not sent when notepad is in front (not sent, not an error)', async () => {
       const r = await api(page, '/api/actions/kit.browser.refresh', {});
       ok(r.status === 200 && r.ok === false && r.skipped === true && /瀏覽器/.test(r.message), 'skipped with a reason (' + r.message + ')');
+      // 沒送出（契約 4.3）：黃色的「沒送出：原因」，不是紅色的錯誤
+      await waitToast(page, /沒送出：.*瀏覽器/);
+      ok(await page.evaluate(() => [...document.querySelectorAll('.toast')].every((t) => !/沒送出/.test(t.textContent)
+        || (t.classList.contains('skip') && !t.classList.contains('err') && t.getAttribute('role') === 'status'))),
+        'the not-sent toast is the amber kind, not an error (' + (await toastText(page)) + ')');
       ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'not sent: the launcher stays');
       // 送給別的視窗的快捷鍵：先收起啟動器再送（執行之後＝收起）
       const m = await api(page, '/api/actions/kit.windows.show_desktop', {});
@@ -2084,8 +2095,6 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     await step('p10 cheat sheet: ? lists only what is on, Esc closes and gives the focus back', async () => {
       await page.click('#set-close');
       await settled(page, 400);
-      // --camera off 只管啟動那一刻：存過設定之後設定檔的 [camera] enabled 又回來了（核心的行為，不是這一包的）；這裡明確關掉
-      await api(page, '/api/camera', { on: false });
       await page.keyboard.press('?');
       await page.waitForSelector('.ctl-sheet-sec');
       const text = await page.textContent('.ctl-sheet');
@@ -2180,7 +2189,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   // 全新的設定資料夾（v0.4.0 的種子）：第一次的選擇照預設、再勾簡報。dry-run 的前景是記事本（platform/dryrun.py）：
   // 瀏覽器、簡報的鍵不送；視窗、截圖的鍵從啟動器按要先收起、把焦點還給記事本、才送（app 的 log 看得到 dry-run 的順序）
   if (want('p6')) {
-    app = await startApp(['--camera', 'off'], { seed: true });
+    app = await startApp(['--camera', 'off'], { seed: true, toured: true });  // 導覽看過了：第一次的選擇是 P5 的對話框
     page = await open(browser, app.url, SIDEBAR);
     shotPage = page;
     const reshow = async () => {
@@ -2275,13 +2284,18 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await openOrb('kit.windows');
       ok((await rowsOf()).includes('kit.windows.close'), 'close window is in the orb now');
       const since = app.log().length;
+      await clearToasts(page);
       await page.click('.o-row[data-id="kit.windows.close"]');
-      await waitToast(page, /再按一次確認/);
+      // 1.9：「再按一次確認（3 秒）」寫在那一列上（倒數），不跳提示——提示會蓋住最下面那一列，偏偏要再按的就是它
+      await page.waitForSelector('.o-row.is-asking[data-id="kit.windows.close"] .o-row-ask', { timeout: 5000 });
+      const ask = await page.textContent('.o-row[data-id="kit.windows.close"] .o-row-ask');
+      ok(/^再按一次確認（[1-3] 秒）$/.test(ask), 'the row itself asks, with a countdown (' + ask + ')');
+      await settled(page, 300);
+      ok(!/再按一次確認/.test(await toastText(page)), 'no toast covers the row (' + (await toastText(page)) + ')');
+      ok(await onTop(page, '.o-row[data-id="kit.windows.close"]'), 'the row is on top where you press it');
       ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'the first press only asks');
       ok(!dry(since).some((l) => l.includes("'f4'")), 'nothing was sent yet');
-      // 第二下：確認的提示（toast）現在疊在最下面那一列上（「toast 不蓋住主要按鈕」那一條；要修在 P4／P5 的網頁：提示寫在那一列上，1.9），
-      // 這裡直接按那一顆，量的是「3 秒內再按一次＝送出」
-      await page.$eval('.o-row[data-id="kit.windows.close"]', (b) => b.click());
+      await page.click('.o-row[data-id="kit.windows.close"]');   // 真的點（Playwright 先確認那一點沒被蓋住）
       const sent = await hidden();
       ok(sent, 'the second press within 3 seconds sends (' + (await toastText(page)) + ')');
       await settled(page, 400);
@@ -2312,7 +2326,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   if (want('p7')) {
     // 全新的設定資料夾（v0.4.0 的種子）：媒體那一顆是內建工具組的 kit.media，最後一項是「聲音」那一組（kit.sound）。
     // dry-run：示範的 Chrome（YouTube，在播、不收速度、有一顆「略過」）與 Spotify；假的音量 50%、麥克風開著
-    app = await startApp(['--camera', 'off'], { seed: true });
+    app = await startApp(['--camera', 'off'], { seed: true, toured: true });  // 導覽看過了：第一次的選擇是 P5 的對話框
     page = await open(browser, app.url, SIDEBAR);
     shotPage = page;
     const media = () => api(page, '/api/media');
@@ -2429,7 +2443,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   // ============================================================ v0.4.0 P8 新增工具的精靈（那一包的；P0 先留位置，只改這一段）
   if (want('p8')) {
     // 全新的設定資料夾（v0.4.0 的種子：首頁有「我的」、內建工具組）——A8 量的就是新使用者第一次新增一個工具
-    app = await startApp(['--camera', 'off'], { seed: true });
+    app = await startApp(['--camera', 'off'], { seed: true, toured: true });  // 導覽看過了：第一次的選擇是 P5 的對話框
     page = await open(browser, null, SIDEBAR);
     // P9 的掛載點（wizardFile、wizardSave）：一個探針代替還沒做的「我的東西」
     await page.addInitScript(() => {
@@ -2454,10 +2468,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     await page.goto(app.url);
     shotPage = page;
     await page.waitForSelector('.o-slot');
-    await page.waitForSelector('.modal .kit-chooser', { timeout: 5000 }).catch(() => {});
-    if (await page.$('.modal .kit-chooser')) await page.click('.modal-actions >> text=開始用');  // 第一次的選擇：照預設
+    await page.waitForSelector('.modal .kit-chooser', { timeout: 5000 });
+    await page.click('.modal-actions >> text=開始用');  // 第一次的選擇：照預設
     await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
-    await api(page, '/api/camera', { on: false });  // --camera off 只管啟動那一刻（存過設定，[camera] enabled 又回來了）
     await settled(page, 500);
     await clearToasts(page);
     const panelNow = async () => (await api(page, '/api/state')).panel;
@@ -2878,7 +2891,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await link(page, '剛剛發生什麼');
       await page.waitForSelector('.gd-log-item[data-kind="gesture"]', { timeout: 5000 });
       const row = '.gd-log-item[data-kind="gesture"][data-result="suppressed"]';
-      ok(/沒有執行：手勢鎖著/.test(await page.textContent(row)), 'the reason in 中文: ' + await page.textContent(row));
+      ok(/沒有執行：暫停手勢中/.test(await page.textContent(row)), 'the reason in 中文: ' + await page.textContent(row));
       ok(!(await unnamed(page, '#set-body')).length, 'every control on the log page has a name: ' + (await unnamed(page, '#set-body')).join(' | '));
       await page.click(row + ' .gd-log-fix');
       await page.waitForSelector(row + ' .gd-fix [data-fix="hand:right"]');

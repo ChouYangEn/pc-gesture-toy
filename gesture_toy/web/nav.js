@@ -107,7 +107,7 @@
   // 鏡頭「關＋原因」＝開不到、在等每 30 秒一次的安靜重試（P13 的 [camera] retry）：它還想開著——是「等鏡頭」，不是「關」
   function camWaiting(cam) { return !!cam && cam.state === 'off' && !!cam.message; }
 
-  // 暫停全部手勢（以前叫手勢鎖）怎麼暫停／繼續：狀態球一定可以；[hotkeys] 有綁 ui.lock 就說那組鍵；
+  // 暫停全部手勢（0.3.0 的名字改掉了）怎麼暫停／繼續：狀態球一定可以；[hotkeys] 有綁 ui.lock 就說那組鍵；
   // 只看一隻手（[camera] num_hands = 1，P13）時「雙手張開停住」比不出來，就不說它
   function pauseHow(cfg, resume) {
     const c = cfg || {};
@@ -487,7 +487,7 @@
     function flash(cls, ms) {
       const b = strip();
       if (!b) return;
-      // 滑成了：app.js 收成一條時的 flashStrip 寫了兩次、後面那個（黃光＝沒執行）贏，成功也閃黃光——這裡換回「往外閃」
+      // 滑成了＝「往外閃」（is-fired）只在這裡；app.js 的 flashStrip 只管「看到了卻沒執行」的黃光（is-refused）
       b.classList.remove('is-fired', 'is-miss', 'is-refused');
       void b.offsetWidth;
       b.classList.add(cls);
@@ -550,7 +550,7 @@
     function onMiss(ev) {
       const text = MISS_SAY[ev.reason];
       if (!text || ['has-practice', 'has-settings', 'has-modal'].some((c) => body.classList.contains(c))) return; // 練習場自己說得更細
-      if (IND.current.state === 'paused') return; // 暫停中（手勢鎖、鎖定、遊戲）：滑成了也不會執行，不要叫人「再滑遠一點」
+      if (IND.current.state === 'paused') return; // 暫停中（暫停手勢、鎖定、遊戲）：滑成了也不會執行，不要叫人「再滑遠一點」
       if (isStrip()) { flash('is-miss', 900); say(text); }
       else {
         const L = core.layout();

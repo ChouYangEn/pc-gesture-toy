@@ -218,7 +218,7 @@ keys = ["f5"]
 
 - **P6**（**做完了**，[下面](#四組用鍵的工具瀏覽器視窗與桌面截圖編輯簡報p6)）：`browser`／`windows`／`capture`／`edit` 補完、
   新的 `slides`（`default = false`、`[kit.foreground]` 是簡報軟體與瀏覽器）、側鍵 `mouse.back`／`mouse.forward`。
-  還沒做的：`dev`（唯一能有 `command` 的組，Should）；`config/packs/slides.toml` 留著當擴充組的寫法範例（拿掉要改 P5、P10 的測試，見下面）。
+  還沒做的：`dev`（唯一能有 `command` 的組，Should）；`config/packs/slides.toml` 決定**留著當擴充組的寫法範例**（名字改成「擴充組範例：簡報遙控」，見下面）。
   換分頁、捲頁已經是 `after_run = "stay"`（S-A：顯示但不拿焦點、有焦點時先還回去）。
 - **P7**（做完了，docs/media.md「聲音」）：`media.toml`、`sound.toml`（項目是內建的 `sound.volume_up`／`volume_down`／`volume_mute`／`mic_mute`，
   P5 空殼的 `kit.sound.*` 寫在 `renamed`）；播放器不支援、沒有在播、讀不到麥克風＝結果帶 `skipped=True`；
@@ -318,8 +318,10 @@ keys = ["f5"]
 | 結束放映 | `.end` | Esc |
 | **從這一張放映**、**白畫面** | `.from_here`、`.white` | Shift+F5、W |
 
-擴充組那邊的「簡報遙控（範例）」（`config/packs/slides.toml`）是同一組鍵的**擴充組寫法範例**，還留著：P5 的 `test_packs.py`、P10 的
-`test_controls.py`、e2e 的擴充組那一段拿它當內建的那一組；要拿掉得一起換掉那些測試（契約 7.1 說的「換成工具組」，內容已經在這一組了）。
+擴充組那邊的「擴充組範例：簡報遙控」（`config/packs/slides.toml`）是同一組鍵的**擴充組寫法範例**——決定（v0.4.0 整合）：**留著、名字說清楚**，
+不拿掉。要用簡報的鍵就開這一組（只送給簡報軟體與瀏覽器、跟著版本更新）；那一組是給人照著寫自己的擴充組、也讓 0.3.0 加過它的人「再加一次」
+認得出已經有的（id 不改，`test_packs.py` 釘住）。P5 的 `test_packs.py`、P10 的 `test_controls.py`、e2e 的擴充組那一段照舊拿它當內建的那一組；
+`test_packs.py::test_the_builtin_pack_is_only_the_format_example` 守著它的名字與說明指到這一組、這一組送得出它的每一個鍵。
 
 ### 從啟動器按：讓開、把焦點還回去、才送（`kitsend.hand_back`）
 

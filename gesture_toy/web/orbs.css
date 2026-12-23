@@ -473,6 +473,10 @@ body.is-nav .o-rail.is-crowded .o-orbs { scrollbar-width: thin; scrollbar-color:
   font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35;
 }
 .o-row-detail.mono { font-family: var(--mono); font-size: 11px; }
+/* 有後果的項目按了第一下（計畫 1.9）：說明換成「再按一次確認（3 秒）」，整列琥珀色框（orbs.js 的 askAgain；不用會蓋住這一列的提示） */
+.o-row.is-asking { border-color: color-mix(in srgb, var(--amber) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--amber) 45%, transparent), 0 0 22px -8px var(--amber); }
+.o-row.is-asking .o-row-text > small:not(.o-row-ask), .o-row.is-asking .o-row-detail { display: none; }
+.o-row-text .o-row-ask, .o-row.is-sel .o-row-text .o-row-ask { color: var(--amber); font-weight: 650; }
 .o-row.is-sel .o-row-text small, .o-row.is-sel .o-row-detail { color: color-mix(in srgb, var(--c) 25%, #d6dbff); }
 
 .o-row-meta { display: flex; align-items: center; gap: 6px; color: var(--muted); }

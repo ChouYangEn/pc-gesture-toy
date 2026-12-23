@@ -155,11 +155,64 @@ url = "https://example.com/2"
     rt.shutdown()
 
 
+def test_camera_flag_survives_settings_writes_until_the_file_changes_it(tmp_path, platform, monkeypatch):
+    """``--camera off``：第一次存設定（第一次的工具組選擇、任何一次存檔）重新載入，設定檔的 ``enabled = true`` 不能把鏡頭開回來；
+    要等設定檔的 ``[camera] enabled`` 自己變了（人明確改了鏡頭的設定）才照設定檔。``--camera on`` 反過來也一樣。"""
+    import os
+    import time
+
+    from gesture_toy import config as configmod
+
+    body = '[camera]\nenabled = {on}\n\n[[actions]]\nid = "one"\ntype = "url"\nlabel = "一"\nurl = "https://example.com/1"\n'
+    path = write_config(tmp_path / "actions.toml", body.format(on="true"))
+    rt = Runtime(configmod.load(path), platform, token=TOKEN, port=8765, home=tmp_path)
+    calls: list[str] = []
+    monkeypatch.setattr(rt, "camera_on", lambda: calls.append("on"))
+    monkeypatch.setattr(rt, "camera_off", lambda: calls.append("off"))
+    bump = iter(range(5, 100, 5))
+
+    def write(text: str, how: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        t = time.time() + next(bump)
+        os.utime(path, (t, t))
+        if how == "settings":
+            rt.settings_applied(configmod.load(path))   # 設定畫面寫完檔
+        else:
+            assert rt.reload_if_changed()               # 檔案監看
+    try:
+        rt.override_camera(False, file_enabled=True)    # __main__：--camera off
+        assert rt.config.camera.enabled is False
+        write(body.format(on="true") + '\n[[actions]]\nid = "two"\ntype = "url"\nlabel = "二"\nurl = "https://example.com/2"\n',
+              "settings")
+        assert "two" in rt.config.actions and rt.config.camera.enabled is False and calls == []
+        write(body.format(on="true"), "watch")
+        assert rt.config.camera.enabled is False and calls == []
+        assert rt.config_public()["camera"]["enabled"] is False
+        # 人明確改了鏡頭的設定：從此照設定檔
+        write(body.format(on="false"), "settings")
+        assert rt.config.camera.enabled is False and calls == []
+        write(body.format(on="true"), "watch")
+        assert rt.config.camera.enabled is True and calls == ["on"]
+
+        # --camera on（start-camera.bat）、設定檔寫 false：存檔也不關
+        calls.clear()
+        rt.override_camera(True, file_enabled=True)
+        write(body.format(on="false"), "watch")          # 這是「改了」：照設定檔
+        assert rt.config.camera.enabled is False and calls == ["off"]
+        calls.clear()
+        rt.override_camera(True, file_enabled=False)
+        write(body.format(on="false") + "\n", "settings")
+        assert rt.config.camera.enabled is True and calls == []
+    finally:
+        rt.shutdown()
+
+
 # ---------------------------------------------------------------- 模型快取
 
 def test_model_custom_path_must_exist(tmp_path):
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError) as exc:
         modelmod.ensure_model(tmp_path, str(tmp_path / "nope.task"))
+    assert isinstance(exc.value, modelmod.ModelError)  # 要人處理的那一種：鏡頭執行緒不自動重試（camera._prepare）
     f = tmp_path / "mine.task"
     f.write_bytes(b"x")
     assert modelmod.ensure_model(tmp_path, str(f)) == f
@@ -188,7 +241,7 @@ def test_downloaded_model_with_wrong_hash_is_discarded(tmp_path, monkeypatch):
             return False
 
     monkeypatch.setattr(modelmod.urllib.request, "urlopen", lambda *a, **k: Resp(b"tampered"))
-    with pytest.raises(RuntimeError) as exc:
+    with pytest.raises(modelmod.ModelError) as exc:
         modelmod.ensure_model(tmp_path)
     assert "SHA-256" in str(exc.value)
     assert not (tmp_path / modelmod.MODEL_NAME).exists()

@@ -231,6 +231,7 @@ kbd {
 .feed-item[data-kind="err"] .feed-icon { color: var(--red); background: rgba(251, 113, 133, .12); }
 .feed-item[data-kind="gesture"] .feed-icon { color: var(--pink); background: rgba(244, 114, 182, .14); }
 .feed-item[data-kind="info"] .feed-icon { color: var(--cyan); background: rgba(34, 211, 238, .1); }
+.feed-item[data-kind="skipped"] .feed-icon { color: var(--amber); background: rgba(251, 191, 36, .12); }
 .feed-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-text small { color: var(--muted); margin-left: 6px; }
 .feed-time { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -442,6 +443,8 @@ body.is-hidden .standby { opacity: 1; transform: translate(-50%, 0); }
 .toast.err { border-color: rgba(251, 113, 133, .5); }
 .toast.err .ico { color: var(--red); }
 .toast.info .ico { color: var(--cyan); }
+.toast.skip { border-color: rgba(251, 191, 36, .5); } /* 沒送出（ActionResult.skipped）：黃色，不是錯誤 */
+.toast.skip .ico { color: var(--amber); }
 .toast.is-pass { pointer-events: none; cursor: default; }
 .toast-x { pointer-events: auto; flex: none; margin: -2px -6px 0 0; padding: 0 6px; background: none; border: 0; color: var(--faint); font: inherit; cursor: pointer; }
 .toast-x:hover { color: inherit; }
@@ -606,7 +609,7 @@ body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gra
 .edge-strip[data-arm="arming"] span, .edge-strip[data-arm="armed"] span { opacity: .3; }
 /* 沒執行（暫停中、這隻手正在操作工具列…）的黃光也要贏過接手中／暫停的顏色 */
 .edge-strip.is-refused span { background: var(--amber); box-shadow: 0 0 10px var(--amber); animation: strip-refused .4s ease-in-out 3; }
-/* 滑成了：往外閃一下（app.js 的那一下黃光被 nav.js 換掉了） */
+/* 滑成了：往外閃一下（nav.js 的 flash；app.js 的 flashStrip 只管沒執行的黃光） */
 .edge-strip.is-fired span { animation: strip-fired .55s ease-out; } /* 手勢認到了：馬上亮一下 */
 @keyframes strip-fired { 0% { width: 12px; margin-left: -6px; filter: brightness(2); box-shadow: 0 0 14px #fff, 0 0 32px var(--cyan); } }
 /* 準備好了卻沒滑成：琥珀色閃兩下＋一行直的字「差一點：再滑遠一點」（1.5 秒；滑鼠停上去也看得到） */

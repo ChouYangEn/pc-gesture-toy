@@ -50,8 +50,8 @@ window.GTNum = function (v) {
   const HAND_NAME = { left: '左手', right: '右手' };
   const CAM_LABEL = {
     off: '鏡頭關閉', starting: '鏡頭啟動中', watching: '偵測中', idle: '偵測中',
-    arming: '停住…', armed: '已武裝', cooldown: '觸發！', fired: '觸發！',
-    error: '鏡頭錯誤', unavailable: '鏡頭套件未安裝', locked: '手勢鎖著',
+    arming: '停住…', armed: '準備好', cooldown: '觸發！', fired: '觸發！',
+    error: '鏡頭錯誤', unavailable: '鏡頭套件未安裝', locked: '暫停手勢中',
   };
   const CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11],
     [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
@@ -68,7 +68,7 @@ window.GTNum = function (v) {
     feed: [],
     points: null,
     hands: [],          // 每隻手：{hand: left|right, points, pointer, pinch, open}（只有座標）
-    locked: false,      // 手勢鎖（雙手張開停住）
+    locked: false,      // 暫停手勢（雙手張開停住；ui.lock）
     aspect: 4 / 3,
     lastOutput: null,   // 最後一次指令輸出（抽屜關掉之後還叫得回來）
     replayUntil: 0,
@@ -222,13 +222,13 @@ window.GTNum = function (v) {
     return h ? gestureMeta(h.pose).text : '';
   }
 
-  // 給 layout 的一份狀態：哪一種、標題、小字、進度（0–1，武裝圈）
+  // 給 layout 的一份狀態：哪一種、標題、小字、進度（0–1，準備的圈）
   function status() {
     const vs = visualState();
     let label = CAM_LABEL[vs] || vs;
     if (vs === 'armed' && S.det.remaining !== undefined) {
       const left = Math.max(0, S.det.remaining - (performance.now() - S.detAt) / 1000);
-      label = '已武裝 ' + left.toFixed(1) + 's';
+      label = '準備好 ' + left.toFixed(1) + 's';
     }
     let sub = '';
     if (vs === 'off') sub = S.camera.message || '滑鼠鍵盤照樣能用'; // 有原因＝開不到、在等重試（P13）
@@ -250,7 +250,7 @@ window.GTNum = function (v) {
       privacy: camOn() && !(S.state || {}).fake_camera, hand: !!S.points && vs !== 'fired' };
   }
 
-  // 暫停（手勢鎖）怎麼解開：一句話只在 nav.js 的 GTIndicator.pauseHow（狀態球、[hotkeys] 的 ui.lock、兩隻手時才說雙手張開）
+  // 暫停手勢怎麼繼續：一句話只在 nav.js 的 GTIndicator.pauseHow（狀態球、[hotkeys] 的 ui.lock、兩隻手時才說雙手張開）
   function unlockHow() {
     if (window.GTIndicator) return window.GTIndicator.pauseHow(S.config, true);
     return '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
@@ -410,6 +410,7 @@ window.GTNum = function (v) {
 
   // ---------------------------------------------------------------- toast／抽屜
   // 字一定完整顯示（會換行，不截斷）：指令、路徑被切掉就沒用了。字越多停越久，點一下就收掉。
+  // kind：ok｜err｜info｜skip（沒送出：黃色，不是錯誤；契約 4.3）
   // opts.ms＝停多久；opts.closable＝有 ✕、點擊穿過提示本身（只有 ✕ 吃點擊，不擋底下的按鈕）
   function toast(kind, text, opts) {
     const o = opts || {};
@@ -435,8 +436,8 @@ window.GTNum = function (v) {
     } else {
       el.addEventListener('click', leave);
     }
-    const base = kind === 'err' ? 4200 : 2200;
-    setTimeout(leave, o.ms || Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
+    const long = kind === 'err' || kind === 'skip'; // 要讀原因的：停久一點
+    setTimeout(leave, o.ms || Math.min(14000, (long ? 4200 : 2200) + String(text).length * (long ? 70 : 30)));
   }
 
   // ---------------------------------------------------------------- 對話框
@@ -726,14 +727,6 @@ window.GTNum = function (v) {
       layout.hide();
     }
   }
-  // 收成一條的時候手勢觸發了：那一條馬上亮一下（看得到「認到了」，不用等視窗展開或動作做完）
-  function flashStrip() {
-    if (!document.body.classList.contains('is-strip')) return;
-    const st = $('#edge-strip');
-    st.classList.remove('is-fired');
-    void st.offsetWidth;
-    st.classList.add('is-fired');
-  }
   // 原生視窗收成右邊的一條光（[app] dock = "edge"）：整頁只剩那一條，點它就展開
   function setStrip(on) {
     document.body.classList.toggle('is-strip', !!on);
@@ -761,7 +754,7 @@ window.GTNum = function (v) {
     if (practice) practice.onEvent(ev);
     if (ev.practice) return; // 練習場：只是練習，不進紀錄
     if (ev.hand && !replaying()) meta.text = (ev.hand === 'left' ? '左手' : '右手') + meta.text;
-    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（手勢鎖著，沒有執行）'); flashStrip(ev.why); return; }
+    if (ev.locked && !replaying()) { pushFeed('gesture', 'lock', meta.text + '（暫停手勢中，沒有執行）'); flashStrip(ev.why); return; }
     // 觸發了、綁的動作沒執行（設定開著、這隻手正在操作工具列）：紀錄寫原因（server 的 log 也有一行）
     if (ev.suppressed && ev.action && !replaying()) {
       pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || ev.action), '沒有執行：' + (ev.why || ev.suppressed));
@@ -777,8 +770,7 @@ window.GTNum = function (v) {
       if (!S.feed.length) pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'));
       return;
     }
-    S.flashUntil = performance.now() + 1200;
-    flashStrip();
+    S.flashUntil = performance.now() + 1200; // 收成一條時「認到了」的那一下亮光是 nav.js 的（P4：is-fired）
     const src = ev.source === 'simulate' ? '（模擬）' : ev.blur ? '（模糊補判）' : '';
     pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'), src,
       { pendingAction: ev.action || null });
@@ -786,7 +778,7 @@ window.GTNum = function (v) {
     renderStatus();
   }
 
-  // 收成一條時看不到紀錄：手勢看到了、卻沒執行（手勢鎖著、這隻手正在操作工具列…），那一條閃黃光，滑鼠停上去看得到原因
+  // 收成一條時看不到紀錄：手勢看到了、卻沒執行（暫停手勢中、這隻手正在操作工具列…），那一條閃黃光，滑鼠停上去看得到原因
   function flashStrip(why) {
     const s = $('#edge-strip');
     if (!s || !document.body.classList.contains('is-strip')) return;
@@ -800,10 +792,16 @@ window.GTNum = function (v) {
   function onAction(ev) {
     // 選單／顯示收起本身就看得到；沒做成的（例如上一次還在執行）照樣要說
     if ((ev.action_type === 'menu' || ev.action_type === 'ui') && ev.ok) return;
+    // 有後果的項目從啟動器按了第一下（計畫 1.9，hooks.AskAgain：confirm＝幾秒內再按）：「再按一次確認」＋倒數寫在那一列上，
+    // 不跳提示——球那一排的提示在最下面，會蓋住最下面那一列（偏偏就是要再按的那一列）。版面畫不了（看不到那一列）才退回提示
+    if (ev.confirm > 0 && !replaying() && layout && layout.confirm && layout.confirm(ev.action_id, ev.confirm)) return;
     if (claimParts('quietAction', ev)) return; // v0.4.0（P11，log.js）：「不要記下我用過這個」——提示不說名字、不進紀錄
     const ok = !!ev.ok;
+    const skip = !ok && !!ev.skipped; // 沒送出（契約 4.3）：故意不送，不是錯誤——黃色的「沒送出：原因」
+    const kind = ok ? 'ok' : skip ? 'skipped' : 'err';
+    const icon = ok ? 'check' : skip ? 'spark' : 'x';
     if (replaying()) {
-      if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');
+      if (!S.feed.some((f) => f.text === ev.label)) pushFeed(kind, icon, ev.label, ev.message || '');
       return;
     }
     const src = { gesture: '手勢', hotkey: '快捷鍵', simulate: '模擬', ui: '' }[ev.source] || '';
@@ -814,11 +812,13 @@ window.GTNum = function (v) {
       g.sub = [g.sub, ev.message].filter(Boolean).join(' · ');
       if (layout) layout.feed();
     } else {
-      pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, [src, ev.message].filter(Boolean).join(' · '));
+      pushFeed(kind, icon, ev.label, [src, skip ? '沒送出' : '', ev.message].filter(Boolean).join(' · '));
     }
     if (ev.source !== 'ui' && layout && layout.actionDone) layout.actionDone(ev.action_id, ok, ev);
     if (ev.output !== null && ev.output !== undefined && ev.action_type === 'command') {
       openDrawer(ev.label, ev.exit_code, ev.output);
+    } else if (skip) {
+      toast('skip', ev.label + ' · ' + (ev.confirm > 0 ? ev.message : '沒送出：' + (ev.message || '這次沒有送出')));
     } else {
       toast(ok ? 'ok' : 'err', ev.label + (ev.message ? ' · ' + ev.message : ''));
     }
@@ -870,8 +870,8 @@ window.GTNum = function (v) {
       case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
       case 'lock':
         S.locked = !!ev.locked;
-        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（' + unlockHow() + '）' : '手勢鎖解開了');
-        pushFeed('info', 'lock', S.locked ? '手勢鎖上了' : '手勢鎖解開了');
+        toast(S.locked ? 'info' : 'ok', S.locked ? '暫停手勢：手勢不會做任何事（' + unlockHow() + '）' : '手勢繼續了');
+        pushFeed('info', 'lock', S.locked ? '暫停手勢' : '手勢繼續了');
         renderStatus();
         if (layout && layout.render) { layout.render(); }
         break;
