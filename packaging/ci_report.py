@@ -370,6 +370,11 @@ def release_kind(ver: str) -> int:
     return 0
 
 
+def _maintainer_notes(body: str) -> str:
+    """範本裡給維護的人看的整行註解（例如「0.4.0 每一包併進來時補一行」的位置）：不進 Release 的說明。"""
+    return re.sub(r"^<!--(?!\s*/?internal\b).*?-->[ \t]*\n", "", body, flags=re.S | re.M)
+
+
 def _internal_block(body: str, keep: bool) -> str:
     """<!-- internal --> … <!-- /internal -->：draft 留下內容（拿掉標記），公開的整段拿掉。"""
     pat = re.compile(r"^<!-- internal\b[^\n]*-->\n(.*?)^<!-- /internal -->\n", re.S | re.M)
@@ -396,7 +401,7 @@ def sha256_file(path: Path) -> str:
 def notes(template: Path, setup: Path, out: Path, ver: str, env=os.environ) -> int:
     """Release 的說明＝checked-in 的範本（{version} 換掉）＋這一次建出來的安裝檔的 SHA-256 與來源。"""
     digest = sha256_file(setup)
-    body = _internal_block(_read(template), keep=not is_public(ver)).replace("{version}", ver).rstrip()
+    body = _internal_block(_maintainer_notes(_read(template)), keep=not is_public(ver)).replace("{version}", ver).rstrip()
     rows = [f"| 檔案 | `{setup.name}`（{_mb(setup.stat().st_size)}） |", f"| SHA-256 | `{digest}` |",
             f"| 核對檔 | `{setup.name}.sha256`（內容：`<SHA-256> *{setup.name}`） |"]
     sha = env.get("GITHUB_SHA", "")

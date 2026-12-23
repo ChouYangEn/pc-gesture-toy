@@ -1,6 +1,6 @@
 # GestureToy ✦ 生活啟動器
 
-> **測試版（Beta）· v0.3.0**：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
+> **測試版（Beta）· v0.4.0 開發中**（最近一個測試版是 v0.3.0）：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
 > 實驗室的空中滑鼠只用合成的手測過，還沒在真的 webcam 上試過**（門檻可能要依你的鏡頭與光線調：設定 → 手勢 → 滑動的靈敏度）。
 > 遇到問題請開 [issue](https://github.com/ChouYangEn/pc-gesture-toy/issues/new/choose)。 *Beta: works with mouse and keyboard;
 > webcam gestures are tested on synthetic hands only so far.*
@@ -699,7 +699,7 @@ Click an orb and its items fan out to the left: hotkeys, CLI tools, URLs (in a c
 folders and programs. Everything is data in your own `actions.toml`, editable from a built-in settings screen.
 Optionally, a webcam lets you trigger the same actions with hand gestures (70 built-in gestures including finger-combination
 swipes, two hands with per-hand bindings, plus gestures you record yourself), pinch to move through the orbs, and a
-practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.3.0)**: mouse, keyboard and
+practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.4.0 in development; the latest test build is v0.3.0)**: mouse, keyboard and
 settings are well tested; the webcam features are tested on synthetic hands only so far. Mouse and keyboard work fully without a
 camera. It is an experiment: success means it is still running a week later.
 
