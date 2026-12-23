@@ -347,6 +347,8 @@ class GestureEngine:
     def update(self, frame: Frame) -> list[GestureEvent]:
         """餵一格畫面，回傳這一格的事件（通常是空的）。``frame.t`` 要單調遞增。"""
         t = frame.t
+        if t < self.t - 1e-6:
+            self.reset()  # 時間倒退＝換了一個來源（鏡頭重開）：所有進行中的手勢作廢
         self.t = t
         self._events = []
         assigned = self._assign(frame)
@@ -407,7 +409,7 @@ class GestureEngine:
                 d["clutch"] = dets["clutch"].snapshot(t, self)
             pd = dets["pinch"]
             if "pinch" in self._active and pd.state == "active":
-                d["drag"] = pd._data()
+                d["drag"] = pd.data()
             hands.append(d)
         out: dict = {"t": round(t, 4), "hands": hands,
                      "last": self.last_fire.to_dict() if self.last_fire else None}

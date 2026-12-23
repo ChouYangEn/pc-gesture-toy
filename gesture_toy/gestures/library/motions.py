@@ -556,10 +556,10 @@ class PinchDrag:
 
     def end(self, t: float, slot: Slot, ctx, reason: str) -> None:
         if self.state == "active":
-            ctx.emit("motion.pinch_drag", slot.name, 0.9, "end", self._data(reason=reason), t)
+            ctx.emit("motion.pinch_drag", slot.name, 0.9, "end", self.data(reason=reason), t)
         self.reset()
 
-    def _data(self, **extra) -> dict:
+    def data(self, **extra) -> dict:
         x, y = self.pos
         d = {"x": round(x, 4), "y": round(y, 4),
              "dx": round((x - self.origin[0]) * self.aspect / self.palm, 3),
@@ -592,12 +592,12 @@ class PinchDrag:
                 self.pos = self.origin = self.filter(t, raw)
                 self.palm = g.palm
                 self.last_contact = t
-                ctx.emit("motion.pinch_drag", slot.name, 0.9, "start", self._data(distance=round(g.pinch, 3)), t)
+                ctx.emit("motion.pinch_drag", slot.name, 0.9, "start", self.data(distance=round(g.pinch, 3)), t)
             return
         if contact:
             self.last_contact = t
             self.pos = self.filter(t, (g.pinch_point[0] / g.aspect, g.pinch_point[1]))
-            ctx.emit("motion.pinch_drag", slot.name, 0.9, "hold", self._data(distance=round(g.pinch, 3)), t)
+            ctx.emit("motion.pinch_drag", slot.name, 0.9, "hold", self.data(distance=round(g.pinch, 3)), t)
         elif t - self.last_contact > p["release"]:
             self.end(t, slot, ctx, "released")
 
