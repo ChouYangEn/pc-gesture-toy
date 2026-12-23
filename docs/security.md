@@ -131,6 +131,17 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - pywebview 載入的是同一個本機網址（含 token），所以上面所有的檢查照樣適用；`private_mode=True`（不留 cookie、快取）。
 - 讀游標（`GetCursorPos`）只拿座標、不記錄；搬視窗只搬我們自己的（找視窗靠標題）。系統匣選單只呼叫 runtime 自己的函式。
 
+## 安裝程式請它結束：`--stop`（`gesture_toy/instance.py`）
+
+安裝程式（`packaging/gesture_toy.iss`）在升級、解除安裝之前跑 `GestureToy.exe --stop`，免得檔案還在用、換不掉。
+
+- **沒有新的 HTTP 端點、不碰 token**：「請結束」是 Windows 的具名事件（`Local\GestureToy-stop-<程式資料夾的雜湊>`），
+  只有同一個 Windows 使用者、同一個登入工作階段的程式打得開；它只能做一件事——讓 GestureToy 走跟系統匣「結束」一樣的路關掉。
+  能發這個訊號的程式本來就能直接結束這個行程，所以沒有多給誰任何能力。
+- `<狀態資料夾>\run\instance.json` 只有 pid、執行檔路徑、版本，**沒有 token、沒有秘密**；結束時刪掉。
+- 15 秒內沒結束才強制結束，而且只結束**執行檔就是同一個檔**的那個 pid（pid 會被別的程式重用，`QueryFullProcessImageNameW` 比對）。
+- 名字帶程式資料夾的雜湊：解除安裝 A 資料夾的 GestureToy 不會去關 B 資料夾（或原始碼版）的那一份。
+
 ## 執行指令的規則（`gesture_toy/platform/base.py`）
 
 - `argv` 一定是 list，`shell=False`，**絕不**把指令 join 成字串給 shell。設定檔裡寫成一串字串會直接被拒絕。

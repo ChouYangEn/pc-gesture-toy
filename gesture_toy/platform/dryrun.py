@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from typing import Callable, Sequence
 
 from . import browsers
@@ -17,6 +18,11 @@ from .base import COMMAND_MODES, CommandResult, Platform
 FAKE_EXE = {"chrome": "chrome.exe", "edge": "msedge.exe", "firefox": "firefox.exe"}
 
 log = logging.getLogger(__name__)
+
+# 「請結束」訊號（listen_for_stop）：真的平台是作業系統裡的具名物件，跨行程看得到；dry-run 只在這個行程裡，
+# 所以放在模組層（測試裡「在跑的那一份」與「--stop」用兩個 DryRunPlatform 也找得到彼此）
+_STOP_LOCK = threading.Lock()
+_STOP_SIGNALS: dict[str, threading.Event] = {}
 
 
 class DryRunPlatform(Platform):
@@ -121,3 +127,44 @@ class DryRunPlatform(Platform):
     ) -> Callable[[], None] | None:
         self._record("hotkey_listener", tuple(keys))
         return None
+
+    # ---- 「請結束」 ----
+    def listen_for_stop(self, name: str, on_stop: Callable[[], None]) -> Callable[[], None] | None:
+        signal = threading.Event()
+        closing = threading.Event()
+        with _STOP_LOCK:
+            _STOP_SIGNALS[name] = signal
+
+        def wait() -> None:
+            while not closing.is_set():
+                if signal.wait(0.05):
+                    if not closing.is_set():
+                        on_stop()
+                    return
+
+        threading.Thread(target=wait, name="stop-signal", daemon=True).start()
+
+        def close() -> None:  # 等於「這個行程結束了」：訊號跟著消失
+            closing.set()
+            with _STOP_LOCK:
+                if _STOP_SIGNALS.get(name) is signal:
+                    del _STOP_SIGNALS[name]
+
+        return close
+
+    def request_stop(self, name: str) -> bool:
+        with _STOP_LOCK:
+            signal = _STOP_SIGNALS.get(name)
+        if signal is None:
+            return False
+        self._record("request_stop", name)
+        signal.set()
+        return True
+
+    def is_listening(self, name: str) -> bool:
+        with _STOP_LOCK:
+            return name in _STOP_SIGNALS
+
+    def kill_process(self, pid: int, exe: str) -> bool:
+        self._record("kill_process", pid, exe)  # dry-run：不真的結束任何行程
+        return False

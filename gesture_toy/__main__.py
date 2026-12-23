@@ -6,6 +6,7 @@
     python -m gesture_toy --dry-run       # 什麼都不真的做（Linux 上一律是這樣）
     python -m gesture_toy --fake-camera   # 合成的手（示範用，隱含 --dry-run）
     GestureToy.exe --selftest out.txt     # 打包好的 exe 自己檢查一遍（CI 跑它；exe 沒有主控台，結果寫進檔案）
+    GestureToy.exe --stop                 # 請同一個資料夾在跑的那一份結束（安裝程式升級、解除安裝前用；instance.py）
 """
 
 from __future__ import annotations
@@ -90,6 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--selftest", nargs="?", const="", metavar="REPORT",
                    help="檢查這一份程式本身（套件、網頁、設定、手部模型、本機 server）就結束；"
                         "給了檔名就把結果也寫進那個檔（打包好的 exe 沒有主控台）")
+    p.add_argument("--stop", action="store_true",
+                   help="請同一個資料夾在跑的那一份 GestureToy 結束、等它結束（安裝程式升級與解除安裝前用）")
     p.add_argument("--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"GestureToy {__version__}")
     return p
@@ -129,6 +132,12 @@ def main(argv: list[str] | None = None) -> int:
         from . import selftest
 
         return selftest.run(report=Path(args.selftest) if args.selftest else None, say=_say)
+    if args.stop:
+        from . import instance
+        from .platform import get_platform
+
+        # 不開 log、不建設定檔：安裝程式在升級、解除安裝前跑它，只做「請它結束、等它結束」
+        return instance.stop(get_platform(dry_run=os.name != "nt"), home_dir(), say=_say)
     if args.list_profiles:
         return list_profiles()  # 在開 log 檔之前：信箱一個字都不會進 log
     if args.doctor:
@@ -205,6 +214,25 @@ def main(argv: list[str] | None = None) -> int:
         log_config=None,  # 用我們自己的 logging：pythonw 沒有 stderr，uvicorn 預設的設定會寫到 None
     ))
 
+    from . import instance
+
+    def stop_requested() -> None:
+        """安裝程式（或 --stop）請我們結束：跟系統匣的「結束」走同一條路。"""
+        log.info("收到「請結束」（安裝程式或 --stop），正在結束")
+        if rt.shell is not None:
+            rt.shell.quit()
+        rt.hub.close_from_signal()
+        server.should_exit = True
+
+    leave = instance.announce(platform, home, stop_requested)
+    try:
+        return _serve(args, cfg, rt, server, platform, dry)
+    finally:
+        leave()
+
+
+def _serve(args, cfg, rt, server, platform, dry: bool) -> int:
+    """起 server、開視窗，直到結束（系統匣的「結束」、Ctrl+C、--stop）。"""
     _say(f"GestureToy {__version__}  ·  {'DRY-RUN（只記錄、不執行）' if dry else 'Windows'}  ·  設定檔 {cfg.source}")
     _say(f"啟動器網址（含這次的 token，只在這個視窗顯示）：\n  {rt.url}")
     if cfg.app.summon_hotkey:

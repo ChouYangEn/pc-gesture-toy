@@ -78,6 +78,7 @@ gesture_toy/
   doctor.py     環境檢查（start.bat 呼叫；只用標準庫）；Python 範圍 PY_MIN／CAMERA_PY_MAX（start.bat 用同一組數字）
   paths.py      你的設定、備份、圖示、本機狀態放在哪；第一次複製範例、搬舊的 config/actions.toml
   selftest.py   --selftest：這一份程式本身（打包好的 exe 建完一定跑）
+  instance.py   一份在跑的 GestureToy：「請結束」訊號、run 檔、--stop（安裝程式升級與解除安裝前用）
   config.py     設定檔讀取與驗證（讀寫共用）；resolve_binding
   settings.py   設定畫面的寫入（tomlkit、保留註解、版本、備份、匯入匯出）
   icons.py      自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
@@ -110,6 +111,7 @@ python -m gesture_toy --doctor         # 檢查環境（start.bat 先跑它；--
 python -m gesture_toy --check          # 只檢查設定檔
 python -m gesture_toy --fake-camera    # 合成的手，整條手勢管線跑給你看（隱含 --dry-run）
 python -m gesture_toy --selftest out.txt  # 檢查這一份程式（exe：GestureToy.exe --selftest out.txt）
+python -m gesture_toy --stop           # 請同一個資料夾在跑的那一份結束（安裝程式用；docs/security.md）
 tools\build-exe.bat                    # 在 Windows 上建 dist\GestureToy\GestureToy.exe（docs/build.md）
 python -m pytest                       # 全部測試（不需要鏡頭、不送真的按鍵、幾秒內跑完）
 node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node＋playwright）
