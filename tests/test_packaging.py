@@ -622,12 +622,16 @@ def test_workflow_creates_drafts_below_0_4_0_and_never_duplicates_them():
     assert "@flags" in run[run.index("gh release create"):] and "--prerelease\n" not in run  # prerelease 一律、draft 照版本
 
 
-def test_release_notes_say_internal_only_for_drafts(ci, tmp_path):
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_release_notes_say_internal_only_for_drafts(ci, tmp_path, eol):
+    """CRLF：Windows 的 checkout（git 的 autocrlf）——v0.3.0 在 Windows CI 上公開版的說明留下了 <!-- internal --> 標記。"""
     setup = tmp_path / "GestureToy-Setup-0.3.0.exe"
     setup.write_bytes(b"MZ" + b"\0" * 18)
+    template = tmp_path / "release-notes.md"
+    template.write_bytes((PACKAGING / "release-notes.md").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", eol))
     for ver, internal in (("0.3.0", True), ("0.4.0", False)):
         out = tmp_path / f"notes-{ver}.md"
-        assert ci.notes(PACKAGING / "release-notes.md", setup, out, ver, {}) == 0
+        assert ci.notes(template, setup, out, ver, {}) == 0
         text = out.read_text(encoding="utf-8")
         assert ("內部測試版（不公開）" in text) is internal, ver
         assert "<!--" not in text and "測試版（Beta）" in text  # 標記一律拿掉；Beta 的說明一律在
