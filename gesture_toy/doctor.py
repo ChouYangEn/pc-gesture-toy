@@ -37,6 +37,38 @@ BASE_MODULES = ("fastapi", "uvicorn")
 CAMERA_MODULES = ("mediapipe", "cv2")
 STAMP_NAME = "gesture-toy-installed.json"
 
+# 哪些 Python 能用（start.bat 的 :try_python 寫的是同一組數字，tests/test_doctor.py 對過）：
+# - 3.11 以上：config.py 要 tomllib。
+# - 鏡頭套件（mediapipe、opencv、numpy、matplotlib）在 Windows（win_amd64）有現成 wheel 的是 3.11～3.15
+#   （2026-12 查 PyPI：3.16 的 numpy／matplotlib／pydantic-core 還沒有 wheel，連 fastapi 都要自己編譯）。
+# - 3.12 最穩：start.bat 第一個找它，Windows 上的建置也用它。
+PY_MIN = (3, 11)
+CAMERA_PY_MAX = (3, 15)
+PY_PREFERRED = (3, 12)
+WINGET_PYTHON = "winget install -e --id Python.Python.3.12 --scope user"
+
+
+def python_fits_camera(version: tuple[int, ...] | None = None) -> bool:
+    """這個 Python 有沒有鏡頭套件的 wheel（3.11～3.15）。"""
+    v = tuple((version or sys.version_info)[:2])
+    return PY_MIN <= v <= CAMERA_PY_MAX
+
+
+def camera_python_problem(version: tuple[int, ...] | None = None) -> str:
+    """鏡頭套件裝不起來的原因（版本不合）；合的話回空字串。"""
+    v = tuple((version or sys.version_info)[:2])
+    if python_fits_camera(v):
+        return ""
+    shown = ".".join(map(str, v))
+    lo, hi = ".".join(map(str, PY_MIN)), ".".join(map(str, CAMERA_PY_MAX))
+    return (f"Python {shown} has no camera packages (mediapipe and opencv publish Windows wheels for "
+            f"{lo} to {hi}). Install Python 3.12 ({WINGET_PYTHON}), delete .venv and run start.bat again.")
+
+
+def frozen() -> bool:
+    """PyInstaller 打包的 exe：套件都包在裡面，不用（也不能）pip install。"""
+    return bool(getattr(sys, "frozen", False))
+
 
 @dataclass
 class Report:
@@ -72,11 +104,20 @@ def in_venv() -> bool:
     return sys.prefix != getattr(sys, "base_prefix", sys.prefix)
 
 
-def check_python(r: Report) -> None:
-    ver = ".".join(map(str, sys.version_info[:3]))
-    if sys.version_info < (3, 11):  # 走不到這裡（config.py 要 tomllib），但寫清楚
+def check_python(r: Report, version: tuple[int, ...] | None = None) -> None:
+    v = tuple(version or sys.version_info[:3])
+    ver = ".".join(map(str, v[:3]))
+    if v[:2] < PY_MIN:  # 走不到這裡（config.py 要 tomllib），但寫清楚
         r.add(FAIL, f"Python {ver} is too old; GestureToy needs 3.11 or newer.",
-              "Fix: winget install Python.Python.3.12, then delete .venv and run start.bat again.")
+              f"Fix: {WINGET_PYTHON}, then delete .venv and run start.bat again.")
+        return
+    if frozen():
+        r.add(OK, f"Python {ver} (bundled in GestureToy.exe)")
+        return
+    if not python_fits_camera(v):
+        r.add(WARN, f"Python {ver} is newer than the camera packages support (3.11 to 3.15).",
+              "Mouse and keyboard work; the camera stays off. For the camera:",
+              f"{WINGET_PYTHON}, delete .venv, then run start.bat again.")
         return
     if in_venv():
         where = ".venv" if Path(sys.prefix).name == ".venv" else sys.prefix
@@ -135,11 +176,22 @@ def check_packages(r: Report, *, req_name: str, modules: tuple[str, ...], fix: b
                    root: Path = configmod.REPO_ROOT, stamp: Path | None = None,
                    installer: Callable[[Path], int] = pip_install) -> None:
     """裝了沒、要不要（重）裝。``needed=False``＝這次用不到（例如沒開鏡頭），只報告。"""
-    req = root / req_name
-    stamp = stamp or stamp_path()
     label = "Camera packages" if req_name == CAMERA_REQ else "Packages"
     names = ", ".join("opencv" if m == "cv2" else m for m in modules)
     missing = missing_modules(modules)
+    if frozen():  # exe：套件是包進去的，沒有 pip 可以用
+        if missing:
+            r.add(FAIL if needed else INFO, f"{label} are missing from this build ({', '.join(missing)}).",
+                  "Download the latest GestureToy build again.")
+        else:
+            r.add(OK, f"{label} bundled ({names})")
+        return
+    if req_name == CAMERA_REQ and missing and not python_fits_camera():
+        r.add(FAIL if needed else INFO, f"{label} cannot be installed on this Python.",
+              camera_python_problem())
+        return
+    req = root / req_name
+    stamp = stamp or stamp_path()
     data = read_stamp(stamp)
     digest = requirement_digest(req)
     changed = data.get(req_name) != digest
@@ -166,9 +218,9 @@ def check_packages(r: Report, *, req_name: str, modules: tuple[str, ...], fix: b
     still = missing_modules(modules)
     if code != 0 or still:
         hint = ["Read the pip messages above. Check your internet connection or proxy, then run start.bat again."]
-        if req_name == CAMERA_REQ and sys.version_info >= (3, 13):
-            hint.append("mediapipe may not support this Python yet: install Python 3.12 "
-                        "(winget install Python.Python.3.12), delete .venv and try again.")
+        if req_name == CAMERA_REQ and sys.version_info[:2] != PY_PREFERRED:
+            hint.append(f"Python 3.12 is the safest for the camera packages: {WINGET_PYTHON}, "
+                        "delete .venv and try again.")
         r.add(FAIL, f"pip install -r {req_name} failed (exit code {code}).", *hint)
         return
     data[req_name] = digest

@@ -30,13 +30,26 @@ class FrameSink(Protocol):
     def on_status(self, state: str, message: str = "") -> None: ...
 
 
+CAMERA_MODULES = ("cv2", "mediapipe")
+
+
+def missing_camera_modules() -> list[str]:
+    importlib.invalidate_caches()  # 剛在這個行程裡 pip install 完，也要找得到
+    return [m for m in CAMERA_MODULES if importlib.util.find_spec(m) is None]
+
+
 def camera_support() -> tuple[bool, str]:
     """鏡頭套件裝了沒（不真的 import，mediapipe 很重）。"""
-    missing = [m for m in ("cv2", "mediapipe") if importlib.util.find_spec(m) is None]
+    missing = missing_camera_modules()
     if missing:
+        from ..doctor import camera_python_problem  # doctor 只用標準庫
+
+        why = camera_python_problem()
+        if why:
+            return False, f"這個 Python 裝不了鏡頭套件。{why}"
         return False, (
-            f"沒有安裝 {', '.join(missing)}。要用鏡頭請執行："
-            "pip install -r requirements-camera.txt"
+            f"還沒安裝鏡頭套件（{', '.join('opencv' if m == 'cv2' else m for m in missing)}）。"
+            "可以在鏡頭開關那裡一鍵安裝，或執行：pip install -r requirements-camera.txt"
         )
     return True, ""
 

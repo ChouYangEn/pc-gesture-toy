@@ -46,8 +46,8 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 | 檢查 | 不過的時候 |
 |---|---|
 | Windows 版本 | Windows 10／11 以外只是提醒 |
-| Python 3.11 以上（先找 `py -3`，再找 `python`） | 印出 `winget install Python.Python.3.12`，裝完**重開視窗**再雙擊一次。打 `python` 跳出 Microsoft Store 的那個只是捷徑，不算 |
-| `.venv`（start.bat 旁邊的專用 Python 環境） | 第一次自動建；Python 升級後壞掉會自動重建 |
+| Python 3.11～3.15，**先找 3.12**（`py -3.12` → 3.11 → 3.13 → 3.14 → 3.15 → `py -3`／`python`，最後找剛裝好、這個視窗的 PATH 還不知道的 `%LOCALAPPDATA%\Programs\Python\Python312`） | **問你要不要幫你裝 Python 3.12**（`winget install -e --id Python.Python.3.12 --scope user`，只裝給你這個 Windows 使用者、不用系統管理員），你按 `Y` 才裝，裝完**不用重開**直接繼續。只有更新的 Python（3.16 以上）時：滑鼠鍵盤模式照樣跑，但鏡頭會關著並說明原因（鏡頭套件還沒有那一版的 wheel）。打 `python` 跳出 Microsoft Store 的那個只是捷徑，不算 |
+| `.venv`（start.bat 旁邊的專用 Python 環境） | 第一次自動建；Python 升級後壞掉會自動重建；用太新的 Python 建的、現在有 3.12 了，也會重建 |
 | 套件 | **只有第一次、`requirements*.txt` 改過、或套件不見了**才 `pip install`（記在 `.venv\gesture-toy-installed.json`），平常啟動不重裝 |
 | 鏡頭模式：鏡頭套件、手部模型 | 第一次自動裝；模型第一次開鏡頭時下載 |
 | 設定檔 | 跟 `--check` 一樣，列出哪一個動作、哪一個欄位錯了 |

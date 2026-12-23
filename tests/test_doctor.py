@@ -86,14 +86,66 @@ def test_start_bat_uses_flags_that_exist():
         for camarg in ("", "--camera on"):
             parser.parse_args(c.replace("%CAMARG%", camarg).split())
     assert "--doctor --fix" in text
-    assert "winget install Python.Python.3.12" in text
-    assert "3, 11" in text  # 版本門檻跟 pyproject 的 requires-python 一致
+    assert doctor.WINGET_PYTHON in text
     assert 'requires-python = ">=3.11"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     # 結束碼：已經在跑＝4（__main__.EXIT_ALREADY_RUNNING），不是錯誤
     assert f'"%RC%"=="{cli.EXIT_ALREADY_RUNNING}"' in text
     # 出錯一定 pause，視窗才不會一閃就不見
     fail = text[text.index("\r\n:fail\r\n"):]
     assert "pause" in fail.split(":end")[0]
+
+
+def test_start_bat_python_range_matches_the_doctor():
+    """start.bat 的版本範圍（3.11～3.15）跟 doctor.PY_MIN／CAMERA_PY_MAX 是同一組數字。"""
+    text = (ROOT / "start.bat").read_bytes().decode("ascii")
+    lo = ", ".join(map(str, doctor.PY_MIN))
+    hi = ", ".join(map(str, doctor.CAMERA_PY_MAX))
+    probes = re.findall(r'sys\.exit\(0 if \((\d+, \d+)\) <= v <= \((\d+, \d+)\)', text)
+    assert len(probes) == 2 and set(probes) == {(lo, hi)}  # 找 Python 與檢查 .venv 各一次
+
+
+def test_start_bat_prefers_python_312_and_asks_before_installing():
+    text = (ROOT / "start.bat").read_bytes().decode("ascii")
+    order = re.findall(r"call :try_python (py -3(?:\.\d+)?|python)\r\n", text)
+    assert order[:6] == ["py -3.12", "py -3.11", "py -3.13", "py -3.14", "py -3.15", "py -3"]
+    assert order[6] == "python"
+    assert "Python312\\python.exe" in text  # winget 裝完、PATH 還舊的時候直接找
+    # 只有回答 Y 才裝：choice 在 winget install 前面，N（errorlevel 2）就離開
+    body = text[text.index("\r\n:offer_python\r\n"):]
+    body = body[:body.index("goto :eof\r\n\r\n")]
+    assert body.index("if not defined ASK goto :eof") < body.index("choice /c YN")
+    assert body.index("choice /c YN") < body.index("if errorlevel 2 goto :eof") < body.index("\r\nwinget install -e")
+    assert "--scope user" in body
+    # 不互動模式（GESTURE_TOY_NONINTERACTIVE=1）不問、不等按鍵
+    assert 'if "%GESTURE_TOY_NONINTERACTIVE%"=="1" set "ASK="' in text
+    guarded = False  # 這一段（從上一個標籤開始）有沒有先 if not defined ASK goto …
+    for ln in text.split("\r\n"):
+        s = ln.strip().lower()
+        if s.startswith(":"):
+            guarded = False
+        if s.startswith("if not defined ask goto"):
+            guarded = True
+        if re.match(r"(if defined ask )?(pause|timeout|choice)\b", s) and not (s.startswith("if defined ask") or guarded):
+            pytest.fail(f"沒有先看 ASK 就停下來：{ln}")
+
+
+def test_python_range_helpers():
+    assert doctor.python_fits_camera((3, 12)) and doctor.python_fits_camera((3, 15))
+    assert not doctor.python_fits_camera((3, 16)) and not doctor.python_fits_camera((3, 10))
+    assert doctor.camera_python_problem((3, 12)) == ""
+    why = doctor.camera_python_problem((3, 16))
+    assert "3.16" in why and doctor.WINGET_PYTHON in why
+    r, out = report()
+    doctor.check_python(r, (3, 16, 0))
+    assert out[0].startswith("[!!] Python 3.16.0 is newer") and not r.failed
+
+
+def test_camera_packages_on_a_too_new_python(reqs, monkeypatch):
+    monkeypatch.setattr(doctor, "python_fits_camera", lambda v=None: False)
+    monkeypatch.setattr(doctor, "camera_python_problem", lambda v=None: "too new")
+    kw = dict(req="requirements-camera.txt", modules=("mediapipe", "cv2"), missing=("mediapipe", "cv2"))
+    r, out, calls = run_packages(reqs, monkeypatch, needed=True, **kw)
+    assert calls == [] and r.failed and out[1].strip() == "too new"  # 不白白跑一次一定失敗的 pip
 
 
 def test_start_camera_bat_delegates():
