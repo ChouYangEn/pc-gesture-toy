@@ -2,6 +2,7 @@
 //
 //   球＝[launcher] items：menu 的球點了往左展開一疊選項（膠囊列），選項裡的 menu 再往下展開一層；
 //   一般動作的球點了直接執行。最上面的小球是鏡頭／手勢的狀態，點開是鏡頭開關、手勢試試、最近的動作。
+//   最下面固定一顆小的「收起」（內建、不能刪、不佔 1～9）：用手捏著往下拉到底、快速捏一下（或 ↓ 到底再 Enter）就收起來。
 //
 // 跟 app.js 的約定（grid.js 也一樣）：window.GTLayouts.<名字> = function (core) { return layout }
 //   layout.mount() / unmount()       掛上／拿掉自己的事件
@@ -60,7 +61,8 @@
 
     let orbs = [];          // [{a, slot, btn}]，順序＝[launcher] items
     let sig = '';           // 設定的指紋：沒變就不重畫（重畫會打斷升起來的動畫）
-    let focusOrb = 0;       // 鍵盤停在哪一顆；-1＝最上面的狀態球
+    let focusOrb = 0;       // 鍵盤停在哪一顆；-1＝最上面的狀態球；orbs.length＝最下面的「收起」
+    let hideOrb = null;     // 最下面那顆「收起」：{slot, btn}
     let open = null;        // {kind: 'menu'|'status', orb, page: [menu id…], expanded: id|null}
     let zone = 'rail';      // 'rail'＝在球上移動；'stack'＝在選項裡移動
     let rows = [];          // 看得到的選項（含展開的那一層），照畫面順序：{a, el, depth} 或狀態頁的 {el, action}
@@ -122,14 +124,39 @@
         box.append(slot);
         return { a, slot, btn };
       });
-      focusOrb = Math.min(focusOrb, orbs.length - 1);
+      hideOrb = buildHideOrb();
+      box.append(hideOrb.slot);
+      focusOrb = Math.min(focusOrb, orbs.length);
       fitRail();
     }
 
+    // 最下面那顆「收起」：內建、永遠在最後、不能刪，不算進 1～9。用手捏著往下拉，拉到底就是它（Esc 也是收起）
+    const HIDE_TIP = '收起（Esc）';
+    function buildHideOrb() {
+      const slot = el('div', 'o-slot o-slot-hide');
+      slot.dataset.type = 'hide';
+      const btn = el('button', 'o-orb o-orb-hide');
+      btn.type = 'button';
+      btn.id = 'o-hide-orb';
+      btn.setAttribute('aria-label', HIDE_TIP);
+      const icon = el('span', 'o-orb-icon');
+      icon.innerHTML = ICON('arrow-down');
+      btn.append(icon);
+      slot.append(btn);
+      btn.addEventListener('click', () => { setOrbFocus(orbs.length, false); activateOrb(orbs.length, 'mouse'); });
+      onHover(btn, () => { setOrbFocus(orbs.length, false); showTip(orbs.length); });
+      btn.addEventListener('mouseleave', () => showTip(zone === 'rail' && document.activeElement === btn ? orbs.length : null));
+      return { slot, btn };
+    }
+    const isHide = (i) => i === orbs.length;
+    function railBtn(i) { return i === -1 ? $('#o-status') : isHide(i) ? hideOrb && hideOrb.btn : orbs[i] && orbs[i].btn; }
+    function railSlot(i) { return isHide(i) ? hideOrb && hideOrb.slot : orbs[i] && orbs[i].slot; }
+
     // 球的大小跟著數量與視窗高度走：少的時候大顆、多的時候縮小，再多就捲動
+    const HIDE_SLOT = 0.72; // 「收起」那一格的高度（orbs.css 的 .o-slot-hide 用同一個比例）
     function fitRail() {
       const box = $('#o-orbs');
-      const n = Math.max(1, orbs.length);
+      const n = Math.max(1, orbs.length) + HIDE_SLOT; // 最下面那顆「收起」小一點
       const avail = box.clientHeight || window.innerHeight * 0.7;
       const slot = Math.max(58, Math.min(90, Math.floor(avail / n)));
       const orb = Math.max(44, Math.min(66, slot - 20));
@@ -137,26 +164,57 @@
       rail.style.setProperty('--slot', slot + 'px');
       rail.style.setProperty('--orb', orb + 'px');
       rail.classList.toggle('is-crowded', slot * n > avail + 1);
+      edges(box);
     }
 
-    // 只在垂直方向把 node 捲進 box 看得到的地方；不用 scrollIntoView（它也會橫著捲，
-    // 而且進場動畫時選項還在右邊 38px，會把整疊往左捲掉一截）
+    // 把 node 捲進 box 看得到的地方（只捲垂直）：球那一排、選項那一疊。用手捏著上下選、鍵盤、食指模式都走這裡，
+    // 所以焦點那一格一定整個看得到，旁邊的捲軸跟著動。
+    // - 位置沿著 offsetParent 一路加到 box（box 一定是 position: relative）：不受進場動畫的 transform 影響，也不怕中間
+    //   有 position: relative 的 <li>（以前直接拿 offsetTop 減 box.offsetTop：選項的 <li> 是 relative，算出來永遠是負的，
+    //   選單一長就一直捲回最上面，往下選的那一格跑到畫面外）。不用 scrollIntoView：它也會橫著捲，進場時選項還在右邊 38px
+    // - 上下各留大約半格，下一格、上一格會露出一截（知道還有）；跑出視窗的那一截不算看得到
+    // - 平滑地捲（prefers-reduced-motion 時直接跳）；連續好幾下時接著上一次的目標算，不被還在捲的位置騙
+    const scrollGoal = new WeakMap();
     function reveal(box, node) {
+      if (!box || !node) return;
       box.scrollLeft = 0;
-      const top = node.offsetTop - box.offsetTop;
-      const bottom = top + node.offsetHeight;
-      if (top < box.scrollTop) box.scrollTop = Math.max(0, top - 8);
-      else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
+      let top = 0;
+      let n = node;
+      while (n && n !== box) { top += n.offsetTop; n = n.offsetParent; }
+      if (n !== box) return; // 不在 box 裡、或還沒排版
+      const h = node.offsetHeight;
+      const r = box.getBoundingClientRect();
+      const clipTop = Math.max(0, -r.top);
+      const view = box.clientHeight - clipTop - Math.max(0, r.bottom - window.innerHeight);
+      const goal = scrollGoal.get(box);
+      const cur = goal && performance.now() - goal.at < 600 ? goal.top : box.scrollTop;
+      const pad = Math.max(0, Math.min(Math.round(h * 0.6), Math.floor((view - h) / 2)));
+      let to = cur;
+      if (top - pad < cur + clipTop) to = top - pad - clipTop;
+      else if (top + h + pad > cur + clipTop + view) to = top + h + pad - clipTop - view;
+      to = Math.max(0, Math.min(Math.round(to), box.scrollHeight - box.clientHeight));
+      if (Math.abs(to - box.scrollTop) < 1) { scrollGoal.delete(box); return; }
+      scrollGoal.set(box, { top: to, at: performance.now() });
+      if (reduce() || !box.scrollTo) box.scrollTop = to;
+      else box.scrollTo({ top: to, behavior: 'smooth' });
     }
+    // 還有東西在上面／下面：那一邊淡出（orbs.css 的 [data-more]），跟捲軸一起告訴人「還有」
+    function edges(box) {
+      if (!box) return;
+      const more = (box.scrollTop > 2 ? 'up ' : '') + (box.scrollTop + box.clientHeight < box.scrollHeight - 2 ? 'down' : '');
+      if ((box.dataset.more || '') !== more.trim()) box.dataset.more = more.trim();
+    }
+    function onListScroll(e) { edges(e.currentTarget); }
 
     function setOrbFocus(i, domFocus) {
-      focusOrb = Math.max(-1, Math.min(i, orbs.length - 1));
+      focusOrb = Math.max(-1, Math.min(i, orbs.length));
       orbs.forEach((o, k) => o.slot.classList.toggle('is-focus', k === focusOrb && zone === 'rail'));
+      if (hideOrb) hideOrb.slot.classList.toggle('is-focus', isHide(focusOrb) && zone === 'rail');
       $('#o-status').classList.toggle('is-focus', focusOrb === -1 && zone === 'rail');
       if (domFocus !== false) {
-        const target = focusOrb === -1 ? $('#o-status') : orbs[focusOrb] && orbs[focusOrb].btn;
+        const target = railBtn(focusOrb);
         if (target) target.focus({ preventScroll: true });
-        if (focusOrb >= 0 && orbs[focusOrb]) reveal($('#o-orbs'), orbs[focusOrb].slot);
+        if (focusOrb >= 0) reveal($('#o-orbs'), railSlot(focusOrb));
         showTip(kbd && focusOrb >= 0 && !open ? focusOrb : null);
       }
     }
@@ -183,7 +241,7 @@
     // 球的名字：浮在球的左邊。放在那一排外面，才不會被可以捲動的那一排裁掉
     function showTip(i) {
       const tip = $('#o-tip');
-      const o = i === null || i === undefined || open ? null : orbs[i];
+      const o = i === null || i === undefined || open ? null : isHide(i) ? hideOrb && { a: { label: HIDE_TIP }, ...hideOrb } : orbs[i];
       if (!o) { tip.classList.remove('is-on'); return; }
       const r = o.btn.getBoundingClientRect();
       tip.textContent = o.a.label;
@@ -194,6 +252,7 @@
     }
 
     function activateOrb(i, how) {
+      if (isHide(i)) { if (open) close(); showTip(null); core.hide(); return; }
       const o = orbs[i];
       if (!o) return;
       if (o.a.type === 'menu') {
@@ -246,7 +305,11 @@
       rows = [];
       if (open.kind === 'status') renderStatusPage(head, list);
       else renderMenuPage(head, list);
-      if (animate) { st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop'); }
+      if (animate) {
+        st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop');
+        list.scrollTop = 0; // 換了一頁（另一個選單、往下一層）：從最上面開始，不留上一頁捲到的位置
+        scrollGoal.delete(list);
+      }
       setSel(Math.min(sel, rows.length - 1), false);
     }
 
@@ -412,6 +475,7 @@
       sel = Math.max(0, Math.min(i, rows.length - 1));
       rows.forEach((r, k) => r.el.classList.toggle('is-sel', k === sel && zone === 'stack'));
       orbs.forEach((o) => o.slot.classList.remove('is-focus'));
+      if (hideOrb) hideOrb.slot.classList.remove('is-focus');
       $('#o-status').classList.remove('is-focus');
       if (zone === 'rail') setOrbFocus(focusOrb, false);
       if (domFocus !== false && zone === 'stack') {
@@ -476,6 +540,7 @@
       link.style.setProperty('--ly', Math.round(cy) + 'px');
       link.style.setProperty('--c', getComputedStyle(open.kind === 'status' ? $('#o-status') : orbs[open.orb].slot).getPropertyValue('--c'));
       if (first) { link.classList.remove('draw'); void link.offsetWidth; link.classList.add('draw'); }
+      edges($('#o-rows'));
     }
 
     // ---------------------------------------------------------------- 狀態球的那一疊
@@ -711,7 +776,7 @@
     }
 
     function riseTargets() {
-      return [$('#o-status'), ...orbs.map((o) => o.slot), $('#o-foot')].filter(Boolean);
+      return [$('#o-status'), ...orbs.map((o) => o.slot), hideOrb && hideOrb.slot, $('#o-foot')].filter(Boolean);
     }
 
     function rise() {
@@ -800,7 +865,6 @@
     function onVeil() { close(); }
     function onStatusClick() { openStatus('mouse'); }
     function onOut() { core.reopenDrawer(); }
-    function onHideBtn() { core.hide(); }
     function onGear() { close(); core.openSettings(); }
 
     function slotOf(id) { const o = orbs.find((x) => x.a.id === id); return o && o.slot; }
@@ -821,11 +885,12 @@
         $('#o-status').addEventListener('click', onStatusClick);
         onHover($('#o-status'), () => setOrbFocus(-1, false));
         $('#o-out').addEventListener('click', onOut);
-        $('#o-hide').addEventListener('click', onHideBtn);
         $('#o-gear').addEventListener('click', onGear);
         $('#o-rail').addEventListener('mousemove', onRailMove);
         $('#o-rail').addEventListener('mouseleave', onRailLeave);
-        if (window.ResizeObserver) { resizer = new ResizeObserver(() => { fitRail(); place(); }); resizer.observe($('#o-orbs')); }
+        if (window.ResizeObserver) { resizer = new ResizeObserver(() => { fitRail(); place(); edges($('#o-orbs')); }); resizer.observe($('#o-orbs')); }
+        $('#o-orbs').addEventListener('scroll', onListScroll, { passive: true });
+        $('#o-rows').addEventListener('scroll', onListScroll, { passive: true });
         rootEl().addEventListener('pointerdown', onPointer);
         rootEl().addEventListener('pointermove', onPointer);
       },
@@ -834,12 +899,13 @@
         $('#o-veil').removeEventListener('click', onVeil);
         $('#o-status').removeEventListener('click', onStatusClick);
         $('#o-out').removeEventListener('click', onOut);
-        $('#o-hide').removeEventListener('click', onHideBtn);
         $('#o-gear').removeEventListener('click', onGear);
         $('#o-rail').removeEventListener('mousemove', onRailMove);
         $('#o-rail').removeEventListener('mouseleave', onRailLeave);
         rootEl().removeEventListener('pointerdown', onPointer);
         rootEl().removeEventListener('pointermove', onPointer);
+        $('#o-orbs').removeEventListener('scroll', onListScroll);
+        $('#o-rows').removeEventListener('scroll', onListScroll);
         if (resizer) resizer.disconnect();
         cancelAnims();
       },
@@ -908,13 +974,14 @@
           case 'ArrowDown':
           case 'ArrowUp': {
             e.preventDefault();
-            const next = k === 'ArrowDown' ? Math.min(orbs.length - 1, focusOrb + 1) : Math.max(-1, focusOrb - 1);
+            // 往下最後一站是「收起」（orbs.length）
+            const next = k === 'ArrowDown' ? Math.min(orbs.length, focusOrb + 1) : Math.max(-1, focusOrb - 1);
             const was = !!open;
             setOrbFocus(next, !was);
-            // 已經有一疊開著（像選單列）：移到別顆球就換成那顆的；不是選單的球就收起來
+            // 已經有一疊開著（像選單列）：移到別顆球就換成那顆的；不是選單的球（含「收起」）就把那一疊收起來
             if (was) {
               if (next === -1) openStatus('preview');
-              else if (orbs[next].a.type === 'menu') openStack({ kind: 'menu', orb: next, page: [orbs[next].a.id], expanded: null });
+              else if (orbs[next] && orbs[next].a.type === 'menu') openStack({ kind: 'menu', orb: next, page: [orbs[next].a.id], expanded: null });
               else { close(); }
               setOrbFocus(next);
             }
@@ -927,6 +994,7 @@
           case ' ': {
             e.preventDefault();
             if (focusOrb === -1) { openStatus('key'); break; }
+            if (isHide(focusOrb)) { if (k !== 'ArrowLeft') activateOrb(focusOrb, 'key'); break; }
             const o = orbs[focusOrb];
             if (o && (k !== 'ArrowLeft' || o.a.type === 'menu')) activateOrb(focusOrb, 'key');
             break;
@@ -1052,12 +1120,14 @@
             kind: r && r.a ? r.a.type : 'status' };
         }
         const o = orbs[focusOrb];
-        return { zone: 'rail', index: focusOrb + 1, count: orbs.length + 1,
-          label: focusOrb === -1 ? '鏡頭與手勢' : o ? o.a.label : '', kind: focusOrb === -1 ? 'status' : o ? o.a.type : '' };
+        // 0＝狀態球、1～n＝球、n+1＝最下面的「收起」
+        return { zone: 'rail', index: focusOrb + 1, count: orbs.length + 2, orbs: orbs.length,
+          label: focusOrb === -1 ? '鏡頭與手勢' : isHide(focusOrb) ? '收起' : o ? o.a.label : '',
+          kind: focusOrb === -1 ? 'status' : isHide(focusOrb) ? 'hide' : o ? o.a.type : '' };
       },
       navTarget() {
         if (zone === 'stack' && open && rows[sel]) return rows[sel].el;
-        return focusOrb === -1 ? $('#o-status-orb') : orbs[focusOrb] && orbs[focusOrb].btn;
+        return focusOrb === -1 ? $('#o-status-orb') : railBtn(focusOrb);
       },
     };
   };

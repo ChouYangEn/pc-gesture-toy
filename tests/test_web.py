@@ -183,3 +183,40 @@ def test_help_texts_do_not_hard_code_the_arm_window():
     for name in ("practice.js", "app.js", "settings.js"):
         src = (WEB / name).read_text(encoding="utf-8")
         assert not re.search(r"(?<![\d.])2 秒內|arm_window: 2 ", src), name
+
+
+def test_the_focused_row_is_scrolled_into_view():
+    """擁有者：「用 snap＋上下的時候，選單有很多選項，旁邊的 slider 也要可以動」。以前 reveal() 拿 offsetTop 減 box.offsetTop：
+    選項的 <li> 是 position: relative，算出來永遠是負的，選單一長就一直捲回最上面。現在沿著 offsetParent 一路加到捲動的那一層。"""
+    js = (WEB / "orbs.js").read_text(encoding="utf-8")
+    reveal = js[js.index("function reveal(box, node)"):js.index("function edges(box)")]
+    assert "n = n.offsetParent" in reveal and "n !== box" in reveal and "node.offsetTop - box.offsetTop" not in reveal
+    assert "behavior: 'smooth'" in reveal and "reduce()" in reveal  # 平滑，但 prefers-reduced-motion 時直接跳
+    css = (WEB / "orbs.css").read_text(encoding="utf-8")
+    rows = re.search(r"\.o-rows \{[^}]*\}", css).group(0)
+    orbs = re.search(r"\.o-orbs \{[^}]*\}", css).group(0)
+    assert "position: relative" in rows and "position: relative" in orbs  # offsetParent 的那一層就是捲動的那一層
+    assert '.o-rows[data-more="down"]' in css and '.o-orbs[data-more="down"]' in css  # 還有東西的那一邊淡出
+    # 換一頁從最上面開始；選到的那一列（鍵盤、捏、食指模式）一定叫 reveal
+    assert "list.scrollTop = 0" in js
+    set_sel = js[js.index("function setSel(i, domFocus)"):js.index("function back()")]
+    assert "reveal($('#o-rows'), rows[sel].el)" in set_sel
+    # 手勢盒：指標只對到看得到的那一段，指到上下緣就捲
+    pr = (WEB / "practice.js").read_text(encoding="utf-8")
+    assert "edgeScroll(ny)" in pr and "function edgeScroll" in pr
+
+
+def test_the_hide_orb_is_the_last_stop_of_the_orb_column():
+    """擁有者：「收起可以直接放在外面這一列的最下面，使用者可以直接往下拉就關掉」：內建、最後一顆、不能刪、不佔 1～9。"""
+    js = (WEB / "orbs.js").read_text(encoding="utf-8")
+    build = js[js.index("function buildRail()"):js.index("function fitRail()")]
+    assert build.index("box.append(slot)") < build.index("box.append(hideOrb.slot)")  # 一般的球之後
+    hide = js[js.index("function buildHideOrb()"):js.index("const isHide")]
+    assert "o-num" not in hide and "'收起（Esc）'" in js and "contextmenu" not in hide  # 沒有數字、不能編輯
+    assert "Math.min(orbs.length, focusOrb + 1)" in js  # ↓（捏著往下）最後一站是它
+    assert "if (isHide(i)) { if (open) close(); showTip(null); core.hide(); return; }" in js
+    info = js[js.index("navInfo() {"):js.index("navTarget() {")]
+    assert "count: orbs.length + 2" in info and "'hide'" in info
+    nav_js = (WEB / "nav.js").read_text(encoding="utf-8")
+    assert "info.kind === 'hide'" in nav_js
+    assert 'id="o-hide"' not in HTML  # 底下那顆小的收起鍵換成了這顆球（不要兩個）

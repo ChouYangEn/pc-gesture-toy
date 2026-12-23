@@ -596,7 +596,12 @@
       const r = area.getBoundingClientRect();
       const nx = Math.min(1, Math.max(0, (hd.pointer[0] - 0.15) / 0.7));
       const ny = Math.min(1, Math.max(0, (hd.pointer[1] - 0.15) / 0.7));
-      const x = nx * r.width, y = ny * r.height;
+      // 盒子比畫面高（項目多、視窗矮）：指標只對到看得到的那一段，指到上下緣就往那邊捲（捏著的時候不捲：指標定住了）
+      const vr = body.getBoundingClientRect();
+      const top = Math.max(r.top, vr.top);
+      const visH = Math.max(1, Math.min(r.bottom, vr.bottom) - top);
+      const x = nx * r.width, y = (top - r.top) + ny * visH;
+      if (!hd.pinch) edgeScroll(ny);
       cursor.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
       cursor.style.setProperty('--c', HAND_COLOR[hd.hand]);
       cursor.classList.add('is-on');
@@ -604,6 +609,14 @@
       const hit = document.elementFromPoint(r.left + x, r.top + y);
       const tile = hit && hit.closest ? hit.closest('.box-tile') : null;
       setHover(box.tiles.find((t) => t.el === tile) || null);
+    }
+    // 指標在看得到的那一段的上下 12% 以內：往那邊捲，越靠邊越快（每一格最多 12px）
+    function edgeScroll(ny) {
+      const max = body.scrollHeight - body.clientHeight;
+      if (max <= 0) return;
+      const EDGE = 0.12;
+      const v = ny > 1 - EDGE ? (ny - (1 - EDGE)) / EDGE : ny < EDGE ? -(EDGE - ny) / EDGE : 0;
+      if (v) body.scrollTop = Math.max(0, Math.min(max, body.scrollTop + Math.round(v * 12)));
     }
     function setHover(t) {
       if (!box || box.hover === t) return;

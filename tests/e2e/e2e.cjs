@@ -222,7 +222,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(st.config.start_view === 'status', 'start_view is status');
       // 這台沒有手部模型（GESTURE_TOY_MODEL_CACHE 指到空資料夾）：預設開鏡頭，但不能在啟動時偷偷下載，所以是關的
       ok(st.camera.state === 'off', 'camera stays off when the model is not local (got ' + st.camera.state + ')');
-      ok((await page.$$('.o-slot')).length === st.config.launcher.length, 'one orb per launcher item');
+      ok((await page.$$('.o-slot:not(.o-slot-hide)')).length === st.config.launcher.length, 'one orb per launcher item');
+      ok(await page.evaluate(() => { const last = document.querySelector('#o-orbs').lastElementChild; return !!last && last.classList.contains('o-slot-hide') && !!last.querySelector('#o-hide-orb'); }),
+        'the built-in 收起 orb is the last one in the column');
       ok(/鏡頭/.test(await page.textContent('#o-cam')), 'status stack shows the camera row');
     });
     await page.context().close();
@@ -812,6 +814,77 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
         ok(feedAfter === feedBefore && !toastsAfter, 'nothing ran under ' + sheet + (feedAfter === feedBefore ? '' : ' (feed: ' + feedAfter + ')')
           + (toastsAfter ? ' (toast: ' + toastsAfter + ')' : ''));
         await page.keyboard.press('Escape');
+        await settled(page, 400);
+      }
+    });
+
+    await step('pinch navigation: a long list scrolls with the highlight; the last stop below the orbs hides', async () => {
+      await clearToasts(page);
+      // 矮的視窗＋很長的選單（「媒體」暫時放 16 項）：用手往下選，選到的那一列一定整個看得到，捲軸跟著走
+      await page.setViewportSize({ width: 440, height: 560 });
+      const st0 = await api(page, '/api/state');
+      const acts = st0.config.actions;
+      const media = acts.media.items.slice();
+      const extra = Object.keys(acts).filter((id) => !['menu', 'ui'].includes(acts[id].type) && !media.includes(id));
+      const long = media.concat(extra).slice(0, 16);
+      ok(long.length >= 12, 'enough items for a long list (' + long.length + ')');
+      const put = (items) => settingsOf(page).then((snap) => api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'set_items', id: 'media', items }] }));
+      try {
+        await put(long);
+        // 網頁拿到新設定了（球的名字帶項目數）；有開著的一疊才按 Esc（沒有的話 Esc 是收起）
+        await page.waitForFunction((n) => /（(\d+) 項）/.test((document.querySelector('.o-slot[data-id="media"] .o-orb') || {}).ariaLabel || '')
+          && document.querySelector('.o-slot[data-id="media"] .o-orb').ariaLabel.includes('（' + n + ' 項）'), long.length, { timeout: 5000 });
+        if (await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack'))) await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+        await page.keyboard.press('Home');  // 第 1 顆球
+        const at = st0.config.launcher.indexOf('media');
+        await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+        if (at > 0) await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: at });
+        await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'in' });
+        await page.waitForFunction((n) => document.querySelectorAll('#o-rows .o-row').length === n, long.length, { timeout: 5000 });
+        // 焦點那一列整個在 #o-rows 看得到的範圍裡（也在視窗裡）
+        const selInView = () => page.waitForFunction(() => {
+          const row = document.querySelector('#o-rows .o-row.is-sel');
+          const box = document.querySelector('#o-rows');
+          if (!row || !box) return false;
+          const a = row.getBoundingClientRect();
+          const b = box.getBoundingClientRect();
+          return a.top >= Math.max(b.top, 0) - 1 && a.bottom <= Math.min(b.bottom, window.innerHeight) + 1;
+        }, null, { timeout: 4000 }).then(() => true, () => false);
+        const last = await page.evaluate(() => {
+          const rows = [...document.querySelectorAll('#o-rows .o-row')];
+          const r = rows[rows.length - 1].getBoundingClientRect();
+          return { below: r.top > Math.min(document.querySelector('#o-rows').getBoundingClientRect().bottom, window.innerHeight) };
+        });
+        ok(last.below, 'the last row starts below the fold');
+        for (let i = 1; i < long.length; i++) {
+          await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+          if (i === 7) ok(await selInView(), 'row 8 is fully visible while moving down');
+        }
+        ok(await selInView(), 'the last row is fully visible after moving down past the fold');
+        const scrolled = await page.evaluate(() => ({ top: document.querySelector('#o-rows').scrollTop, more: document.querySelector('#o-rows').dataset.more }));
+        ok(scrolled.top > 0 && /up/.test(scrolled.more || ''), 'the list scrolled and shows there is more above (' + JSON.stringify(scrolled) + ')');
+        ok(/選項 16／16/.test(await page.textContent('#nav-hint')), 'the hint counts the last row');
+        // 一下跳回第一列（食指模式指到最上面）：也要捲回去
+        await inject(page, { type: 'nav', op: 'point', hand: 'right', y: 0 });
+        ok(await selInView(), 'jumping back to the first row scrolls up again');
+        ok(await page.evaluate(() => document.querySelector('#o-rows').scrollTop) === 0, 'back at the top');
+        // 退出那一疊，往下拉到底：最後一站是「收起」，快速捏一下就收起來
+        await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
+        await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+        await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 20 });
+        ok(/最下面/.test(await page.textContent('#nav-hint')) && /收起/.test(await page.textContent('.nav-hint-label')),
+          'the last stop is 收起 (' + await page.textContent('#nav-hint') + ')');
+        ok(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'o-hide-orb', 'focus is on the 收起 orb');
+        await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
+        const hidden = await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 }).then(() => true, () => false);
+        ok(hidden, 'a snap on the last stop hides the launcher');
+        await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
+      } finally {
+        await api(page, '/api/ui/show', {});
+        await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 }).catch(() => {});
+        await put(media);
+        await page.setViewportSize(SIDEBAR);
         await settled(page, 400);
       }
     });

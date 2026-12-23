@@ -82,7 +82,8 @@
     function where(info) {
       if (!info) return '';
       if (info.zone === 'stack') return '選項 ' + (info.index + 1) + '／' + info.count;
-      return info.index === 0 ? '狀態' : '球 ' + info.index + '／' + (info.count - 1);
+      if (info.kind === 'hide') return '最下面';  // 球那一排最後一站：「收起」
+      return info.index === 0 ? '狀態' : '球 ' + info.index + '／' + (info.orbs || info.count - 1);
     }
     function showHint(info, point) {
       hint.hidden = false;
