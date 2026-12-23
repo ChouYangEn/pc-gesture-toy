@@ -12,11 +12,13 @@
   that the Start menu, desktop and Startup shortcuts appear and disappear. It refuses to run when GestureToy
   is really installed on this computer (the smoke test installs and uninstalls the same AppId).
 
-  1. silent install: files, uninstall registration (HKCU ...\Uninstall\{AppId}_is1), shortcuts
-  2. the installed GestureToy.exe --selftest
+  1. silent install: files, uninstall registration (HKCU ...\Uninstall\{AppId}_is1), shortcuts (their targets read
+     with the Unicode IShellLinkW; the Start menu one is opened for real and must run the installed exe, then --stop)
+  2. the installed GestureToy.exe --selftest, including the hand model loading from the folder with Chinese characters
   3. start it for real (--no-browser): the page answers, it announces itself for --stop, the settings appear
      in %APPDATA%\GestureToy, nothing is written into the program folder
-  4. run the installer again while it runs (upgrade in place): Setup asks it to quit first (--stop)
+  4. run the installer again while it runs (upgrade in place): Setup asks it to quit first (--stop); with
+     -WithShortcuts this time without autostart: Setup removes the Startup shortcut, the other two stay
   5. start it again, uninstall silently while it runs: the uninstaller asks it to quit; the program folder,
      the registration and the shortcuts are gone; your settings and local data are kept (the default)
   6. install again, uninstall with /DELETEUSERDATA: the settings and local data are gone too
@@ -111,8 +113,8 @@ Info "program:   $App"
 Info "settings:  $Settings"
 Info "local:     $Local"
 
-function Invoke-Setup([string]$log) {
-  $argv = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$App`"", "/TASKS=`"$Tasks`"", "/LOG=`"$log`"")
+function Invoke-Setup([string]$log, [string]$tasks = $Tasks) {
+  $argv = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$App`"", "/TASKS=`"$tasks`"", "/LOG=`"$log`"")
   if (-not $WithShortcuts) { $argv += "/NOSHORTCUTS" }
   $t0 = Get-Date
   $p = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList $argv
@@ -146,8 +148,80 @@ function Test-LogLine([string]$log, [string]$text) {
   if (-not (Test-Path $log)) { return $false }
   return [bool](Select-String -LiteralPath $log -SimpleMatch -Pattern $text -Quiet)
 }
+function Test-SamePath([string]$a, [string]$b) {
+  # full paths, case-insensitive (like Windows)
+  if (-not $a -or -not $b) { return $false }
+  try { $a = [IO.Path]::GetFullPath($a).TrimEnd("\"); $b = [IO.Path]::GetFullPath($b).TrimEnd("\") } catch { return $false }
+  return [string]::Equals($a, $b, [StringComparison]::OrdinalIgnoreCase)
+}
+# A shortcut's target, Unicode-safe. WScript.Shell's shortcut object is ANSI: a target in a folder with Chinese
+# characters came back as "?? ???" in v0.3.0's first CI run, and the checks failed although the shortcuts were right.
+# IShellLinkW is the shell's own Unicode interface (compiled with -WithShortcuts); Shell.Application, also Unicode,
+# is the fallback if that does not compile. C# 5 only: Windows PowerShell 5.1 compiles it with .NET Framework's csc.
+$ShellLinkSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+
+namespace GestureToySmoke {
+  [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IShellLinkW {
+    [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int size, IntPtr findData, uint flags);
+  }
+
+  [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+  class ShellLinkObject { }
+
+  public static class ShellLink {
+    public static string Target(string lnk) {
+      object link = new ShellLinkObject();
+      try {
+        ((IPersistFile)link).Load(lnk, 0);
+        StringBuilder file = new StringBuilder(32768);
+        Marshal.ThrowExceptionForHR(((IShellLinkW)link).GetPath(file, file.Capacity, IntPtr.Zero, 0));
+        return file.ToString();
+      } finally {
+        Marshal.ReleaseComObject(link);
+      }
+    }
+  }
+}
+'@
 function Get-LinkTarget([string]$lnk) {
-  try { return (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).TargetPath } catch { return "" }
+  if (-not (Test-Path -LiteralPath $lnk)) { return "" }
+  try { return [GestureToySmoke.ShellLink]::Target($lnk) } catch { }
+  try {
+    $item = (New-Object -ComObject Shell.Application).Namespace((Split-Path -Parent $lnk)).ParseName((Split-Path -Leaf $lnk))
+    return [string]$item.GetLink.Path
+  } catch { return "" }
+}
+function Get-AppProcesses {
+  # every running GestureToy.exe with the full path of its executable (CIM strings are Unicode)
+  try { return @(Get-CimInstance Win32_Process -Filter "Name = 'GestureToy.exe'") } catch { return @() }
+}
+function Start-FromLink([string]$lnk) {
+  # open the shortcut like a double-click does (ShellExecute on the .lnk) and see which exe really starts
+  $old = @(Get-AppProcesses | ForEach-Object { $_.ProcessId })
+  try { Start-Process -FilePath $lnk } catch { return @{ Id = 0; Path = ""; Why = "could not open it: $($_.Exception.Message)" } }
+  for ($i = 0; $i -lt 60; $i++) {
+    Start-Sleep -Milliseconds 500
+    $new = @(Get-AppProcesses | Where-Object { $old -notcontains $_.ProcessId })
+    if ($new.Count) { return @{ Id = [int]$new[0].ProcessId; Path = [string]$new[0].ExecutablePath; Why = "" } }
+  }
+  return @{ Id = 0; Path = ""; Why = "no new GestureToy.exe process within 30 s" }
+}
+function Stop-Started([int]$id, [string]$dataHome) {
+  # ask it to quit like the installer does (--stop), once it has announced itself; end it if it is still there
+  for ($i = 0; $i -lt 60 -and -not (Test-Path (Join-Path $dataHome "run\instance.json")); $i++) { Start-Sleep -Milliseconds 500 }
+  $t0 = Get-Date
+  $code = "?"
+  try { $code = (Start-Process -FilePath $Exe -ArgumentList @("--stop") -Wait -PassThru).ExitCode } catch { $code = $_.Exception.Message }
+  $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
+  $quit = (-not $proc) -or $proc.WaitForExit(10000)
+  Info ("the copy started from the shortcut: --stop exit {0}, {1} after {2:N0} s" -f $code, $(if ($quit) { "it quit" } else { "still running, ended it" }), ((Get-Date) - $t0).TotalSeconds)
+  # nothing of it may stay: step 3 starts the installed exe again (a second copy would just say "already running")
+  Get-AppProcesses | Where-Object { Test-SamePath $_.ExecutablePath $Exe } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 function Get-Listing([string]$dir) {
   if (-not (Test-Path $dir)) { return @() }
@@ -170,9 +244,18 @@ if (Test-Path $App) {
 $reg = Get-ItemProperty $UninstKey -ErrorAction SilentlyContinue
 Check "registered for uninstalling (HKCU, $($reg.DisplayName), version $($reg.DisplayVersion))" ($null -ne $reg -and $reg.DisplayName -like "GestureToy*")
 if ($WithShortcuts) {
-  Check "Start menu shortcut starts the installed exe" ((Get-LinkTarget $StartLnk) -eq $Exe) "$StartLnk -> $(Get-LinkTarget $StartLnk)"
-  Check "desktop shortcut starts the installed exe" ((Get-LinkTarget $DeskLnk) -eq $Exe) "$DeskLnk -> $(Get-LinkTarget $DeskLnk)"
-  Check "Startup shortcut (autostart) starts the installed exe" ((Get-LinkTarget $BootLnk) -eq $Exe) "$BootLnk -> $(Get-LinkTarget $BootLnk)"
+  try { Add-Type -TypeDefinition $ShellLinkSource -Language CSharp } catch { Info "IShellLinkW helper did not compile, reading shortcuts with Shell.Application: $($_.Exception.Message)" }
+  foreach ($s in @(@("Start menu shortcut", $StartLnk), @("desktop shortcut", $DeskLnk), @("Startup shortcut (autostart)", $BootLnk))) {
+    $target = Get-LinkTarget $s[1]
+    Check "$($s[0]) points at the installed exe" (Test-SamePath $target $Exe) "$($s[1]) -> $target"
+  }
+  # all three point at the same exe: open one of them for real and see that the installed exe is what runs. That copy
+  # gets its own GESTURE_TOY_HOME (inherited like APPDATA), so what it writes stays out of the checks below
+  $env:GESTURE_TOY_HOME = Join-Path $WorkDir "shortcut-home"
+  $started = Start-FromLink $StartLnk
+  Check "Start menu shortcut starts the installed exe" (Test-SamePath $started.Path $Exe) "$StartLnk started: $($started.Path) $($started.Why)"
+  if ($started.Id) { Stop-Started $started.Id $env:GESTURE_TOY_HOME }
+  Remove-Item Env:GESTURE_TOY_HOME
 } else {
   Check "no shortcuts (/NOSHORTCUTS)" (-not ((Test-Path $StartLnk) -or (Test-Path $DeskLnk) -or (Test-Path $BootLnk)))
 }
@@ -185,6 +268,12 @@ if (-not $p.WaitForExit(180000)) { Stop-Leftover $p }
 $stText = if (Test-Path $st) { [IO.File]::ReadAllText($st, [Text.Encoding]::UTF8) } else { "(no report)" }
 $bad = ($stText -split "`r?`n" | Where-Object { $_ -match "^\[XX\]" }) -join "`n"
 Check "installed GestureToy.exe --selftest (exit $(if ($p.HasExited) { $p.ExitCode } else { 'timeout' }))" ($p.HasExited -and $p.ExitCode -eq 0) $bad
+# v0.3.0: MediaPipe's native loader could not open the hand model under "GestureToy <Chinese>\_internal" (it opens
+# files with the ANSI code page); the app now hands it the model's bytes. The selftest says so in this line
+# (NON_ASCII_NOTE in gesture_toy/selftest.py), and the folder here has Chinese characters, so the note must be there.
+$modelLine = "[OK] Hand model (bundled, SHA-256 ok, from a non-ASCII folder) loads and runs"
+$camLines = ($stText -split "`r?`n" | Where-Object { $_ -match "Hand model|camera" }) -join "`n"
+Check "installed selftest loads the hand model from the folder with Chinese characters" ($stText.Contains($modelLine)) $camLines
 
 # ---------------------------------------------------------------- 3. start it for real
 $before = Get-Listing $App
@@ -194,8 +283,14 @@ Check "announces itself for --stop (run\instance.json)" (Test-Path (Join-Path $L
 Check "settings created in %APPDATA%\GestureToy\actions.toml" (Test-Path (Join-Path $Settings "actions.toml"))
 
 # ---------------------------------------------------------------- 4. upgrade in place while it runs
-$r = Invoke-Setup (Join-Path $WorkDir "install-2.log")
+# with shortcuts: this time without "start at sign-in", so Setup's [Code] has to read the Startup shortcut's target
+# (in the folder with Chinese characters) to know it is ours and remove it
+$r = Invoke-Setup (Join-Path $WorkDir "install-2.log") $(if ($WithShortcuts) { "desktopicon" } else { $Tasks })
 Check "upgrade in place while it runs (exit $($r[0]), $($r[1]) s)" ($r[0] -eq 0) "See $WorkDir\install-2.log"
+if ($WithShortcuts) {
+  Check "upgrade without autostart removed the Startup shortcut" (-not (Test-Path $BootLnk)) "$BootLnk -> $(Get-LinkTarget $BootLnk) (see $WorkDir\install-2.log)"
+  Check "upgrade kept the Start menu and desktop shortcuts" ((Test-SamePath (Get-LinkTarget $StartLnk) $Exe) -and (Test-SamePath (Get-LinkTarget $DeskLnk) $Exe))
+}
 Check "Setup asked the running copy to quit first" ((Wait-Exit $live.Process 5) -and (Test-LogLine (Join-Path $WorkDir "install-2.log") "GestureToy.exe --stop: exit code 0"))
 Stop-Leftover $live.Process
 Check "still one uninstall registration, same folder" ((Test-Path $UninstKey) -and ((Get-ItemProperty $UninstKey).InstallLocation.TrimEnd("\") -eq $App))
