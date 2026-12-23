@@ -1802,7 +1802,8 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     temps.push(gridDir);
     const gridToml = path.join(gridDir, 'actions.toml');
     fs.writeFileSync(gridToml, fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8')
-      .replace(/^layout = .*$/m, 'layout = "grid"').replace(/^window = .*$/m, 'window = "app"'), 'utf8');
+      .replace(/^layout = .*$/m, 'layout = "grid"').replace(/^window = .*$/m, 'window = "app"')
+      .replace(/^choose = true.*$/m, ''), 'utf8');   // 不是全新的設定資料夾：第一次的選擇／導覽（P5、P11）不要擋住鍵盤
     app = await startApp(['--camera', 'off', '--config', gridToml]);
     page = await open(browser, app.url, { width: 1100, height: 760 });
     await page.waitForSelector('.tile');
@@ -1857,11 +1858,17 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(st.kits && st.kits.choose === true && st.kits.active.length === 6, 'kits are on and the choice is pending');
       ok((await page.$$('.o-slot:not(.o-slot-hide)')).length === 5, 'five orbs');
       ok(st.config.bindings.length === 3, 'three gestures bound (' + st.config.bindings.map((b) => b.gesture) + ')');
-      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
-      ok(/要放哪幾組/.test(await page.textContent('.modal-title')), 'the first-run choice is a dialog');
+      // 第一次的選擇在導覽（P11）的第 3 張：導覽接手（kitsFirstRun），不另外跳對話框；導覽的「下一步」＝這一包的「開始用」
+      await page.waitForSelector('.gd-ob-card', { timeout: 5000 });
+      await page.click('.gd-ob-next');
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-kits.kit-chooser .kit-pick', { timeout: 5000 });
+      ok(/要放哪幾個/.test(await page.textContent('.gd-ob-kits .kit-chooser-q')), 'the first-run choice is in the tour');
       ok((await page.$$('.kit-pick input:checked')).length === 6, 'the defaults are ticked');
       await page.click('.kit-pick:has(input[value="capture"])');
-      await page.click('.modal-actions >> text=開始用');
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-card[data-step="3"]', { timeout: 5000 });
+      await page.click('.gd-ob-skip');
       await page.waitForFunction(() => document.querySelectorAll('.o-slot:not(.o-slot-hide)').length === 4, null, { timeout: 5000 });
       const st2 = await api(page, '/api/state');
       ok(!st2.kits.choose && !st2.kits.enabled.includes('capture'), 'the choice is written (' + st2.kits.enabled + ')');
@@ -2129,19 +2136,756 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P6 四組用鍵的工具（那一包的；P0 先留位置，只改這一段）
+  // 全新的設定資料夾（v0.4.0 的種子）：第一次的選擇照預設、再勾簡報。dry-run 的前景是記事本（platform/dryrun.py）：
+  // 瀏覽器、簡報的鍵不送；視窗、截圖的鍵從啟動器按要先收起、把焦點還給記事本、才送（app 的 log 看得到 dry-run 的順序）
   if (want('p6')) {
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    const reshow = async () => {
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 });
+      await settled(page, 350);
+      await clearToasts(page);
+    };
+    const openOrb = async (id) => {
+      await page.click('.o-slot[data-id="' + id + '"] .o-orb');
+      await page.waitForSelector('.o-row[data-id^="' + id + '."], .o-row[data-id^="mouse."]', { timeout: 5000 });
+      await settled(page, 300);
+    };
+    const rowsOf = () => page.$$eval('.o-row[data-id]', (rs) => rs.map((r) => r.dataset.id));
+    const hidden = () => page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 })
+      .then(() => true, () => false);
+    // app 的 log 裡 dry-run 平台記下的事（[dry-run] ('hotkey', ('win', 'left'))…），從 since 之後
+    const dry = (since) => app.log().slice(since).split('\n').filter((l) => l.includes('[dry-run]')).map((l) => l.slice(l.indexOf('[dry-run]')));
+
+    await step('p6: every kit orb lists its items with icons and keycaps; slides is off until you tick it', async () => {
+      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
+      ok(!(await page.isChecked('.kit-pick input[value="slides"]')), 'slides is not ticked by default');
+      await page.click('.kit-pick:has(input[value="slides"])');
+      await page.click('.modal-actions >> text=開始用');
+      await page.waitForSelector('.o-slot[data-id="kit.slides"]', { timeout: 5000 });
+      const st = await api(page, '/api/state');
+      ok(st.config.launcher.join() === 'kit.media,kit.browser,kit.windows,kit.capture,kit.slides,my',
+        'home row (' + st.config.launcher + ')');
+      const want = {
+        'kit.browser': ['mouse.back', 'mouse.forward', 'kit.browser.refresh', 'kit.browser.new_tab', 'kit.browser.next_tab',
+          'kit.browser.prev_tab', 'kit.browser.reopen_tab', 'kit.browser.zoom_in', 'kit.browser.zoom_out',
+          'kit.browser.zoom_reset', 'kit.browser.address', 'kit.browser.find', 'kit.browser.page_down', 'kit.browser.page_up'],
+        'kit.windows': ['kit.windows.show_desktop', 'kit.windows.task_view', 'kit.windows.switch_app', 'kit.windows.snap_left',
+          'kit.windows.snap_right', 'kit.windows.maximize', 'kit.windows.restore', 'kit.windows.desktop_prev',
+          'kit.windows.desktop_next', 'kit.windows.other_screen'],
+        'kit.capture': ['kit.capture.snip', 'kit.capture.clipboard', 'kit.capture.screen', 'kit.capture.window'],
+        'kit.slides': ['kit.slides.start', 'kit.slides.next', 'kit.slides.prev', 'kit.slides.black', 'kit.slides.end'],
+      };
+      for (const [orb, ids] of Object.entries(want)) {
+        await openOrb(orb);
+        const rows = await rowsOf();
+        ok(JSON.stringify(rows) === JSON.stringify(ids), orb + ' rows (' + rows + ')');
+        const bolts = await page.$$eval('.o-row[data-id] .o-row-icon svg', (ss) => ss.length);
+        ok(bolts === ids.length, orb + ': every row has a drawn icon');
+        ok(!(await page.$('.o-row[data-id$="close_tab"], .o-row[data-id$=".close"], .o-row[data-id$="close_desktop"]')),
+          orb + ': nothing that closes things is on by default');
+        await page.keyboard.press('Escape');
+        await settled(page, 200);
+      }
+      await openOrb('kit.browser');
+      const caps = await page.$$eval('.o-row[data-id="kit.browser.zoom_in"] kbd', (ks) => ks.map((k) => k.textContent));
+      ok(JSON.stringify(caps) === '["Ctrl","="]', 'zoom keycaps read Ctrl + = (' + caps + ')');
+      ok(/側鍵/.test(await page.textContent('.o-row[data-id="mouse.back"]')), 'back says it is the side button');
+      await page.keyboard.press('Escape');
+    });
+
+    await step('p6: from the launcher: browser keys are not sent to notepad; the side button hides the launcher first', async () => {
+      await openOrb('kit.browser');
+      await page.click('.o-row[data-id="kit.browser.refresh"]');
+      await waitToast(page, /不是瀏覽器.*notepad/);
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'not sent: the launcher stays');
+      const since = app.log().length;
+      await page.click('.o-row[data-id="mouse.back"]');
+      ok(await hidden(), 'the side button collapsed the launcher first (the cursor may be on it)');
+      await waitToast(page, /側鍵/);
+      ok(!dry(since).some((l) => l.includes("'hotkey'")), 'a side button is not a key');
+      await reshow();
+    });
+
+    await step('p6: window and capture keys: hide, give the focus back to the window before, then send', async () => {
+      for (const [orb, id, keys] of [['kit.windows', 'kit.windows.snap_left', "('win', 'left')"],
+        ['kit.capture', 'kit.capture.snip', "('win', 'shift', 's')"]]) {
+        await openOrb(orb);
+        const since = app.log().length;
+        await page.click('.o-row[data-id="' + id + '"]');
+        ok(await hidden(), id + ': the launcher collapsed');
+        await settled(page, 400);
+        const seen = dry(since);
+        const at = (what) => seen.findIndex((l) => l.includes(what));
+        ok(at("'minimize'") >= 0 && at("'minimize'") < at("'restore_foreground', 'notepad.exe'")
+          && at("'restore_foreground'") < at(keys), id + ': hide → give the focus back → send (' + seen.join(' | ') + ')');
+        await reshow();
+      }
+    });
+
+    await step('p6: a dangerous item you show asks again from the launcher, then sends', async () => {
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev,
+        ops: [{ op: 'kits_hide', kit: 'windows', item: 'kit.windows.close', hidden: false }] });
+      ok(r.status === 200, 'showing a hidden item is a settings op');
+      await settled(page, 500);
+      await openOrb('kit.windows');
+      ok((await rowsOf()).includes('kit.windows.close'), 'close window is in the orb now');
+      const since = app.log().length;
+      await page.click('.o-row[data-id="kit.windows.close"]');
+      await waitToast(page, /再按一次確認/);
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'the first press only asks');
+      ok(!dry(since).some((l) => l.includes("'f4'")), 'nothing was sent yet');
+      // 第二下：確認的提示（toast）現在疊在最下面那一列上（「toast 不蓋住主要按鈕」那一條；要修在 P4／P5 的網頁：提示寫在那一列上，1.9），
+      // 這裡直接按那一顆，量的是「3 秒內再按一次＝送出」
+      await page.$eval('.o-row[data-id="kit.windows.close"]', (b) => b.click());
+      const sent = await hidden();
+      ok(sent, 'the second press within 3 seconds sends (' + (await toastText(page)) + ')');
+      await settled(page, 400);
+      ok(dry(since).some((l) => l.includes("('alt', 'f4')")), 'Alt+F4 went out');
+      await reshow();
+    });
+
+    await step('p6: slide keys only go to slides or a browser; the settings page offers the suggested gestures', async () => {
+      await openOrb('kit.slides');
+      await page.click('.o-row[data-id="kit.slides.next"]');
+      await waitToast(page, /簡報軟體或瀏覽器/);
+      await page.keyboard.press('Escape');
+      const list = await api(page, '/api/kits/list');
+      const browserKit = list.kits.find((k) => k.id === 'browser');
+      ok(browserKit.suggested.map((s) => s.gesture + '=' + s.action).join() ===
+        'fingers.1000.swipe_left=mouse.back,fingers.1000.swipe_right=mouse.forward,motion.v_swipe_right=kit.browser.next_tab,'
+        + 'motion.v_swipe_left=kit.browser.prev_tab', 'browser suggestions (' + browserKit.suggested.map((s) => s.gesture) + ')');
+      ok(browserKit.suggested.every((s) => s.can_bind) && (await api(page, '/api/state')).config.bindings.length === 3,
+        'suggested, not bound');
+      ok(list.kits.find((k) => k.id === 'edit').items.find((i) => i.id === 'kit.edit.cut').danger, 'cut is marked dangerous');
+      await clearToasts(page);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P7 媒體與聲音（那一包的；P0 先留位置，只改這一段）
   if (want('p7')) {
+    // 全新的設定資料夾（v0.4.0 的種子）：媒體那一顆是內建工具組的 kit.media，最後一項是「聲音」那一組（kit.sound）。
+    // dry-run：示範的 Chrome（YouTube，在播、不收速度、有一顆「略過」）與 Spotify；假的音量 50%、麥克風開著
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    const media = () => api(page, '/api/media');
+    const waitFor = async (fn, ms) => {
+      const end = Date.now() + (ms || 5000);
+      while (Date.now() < end) { if (await fn()) return true; await settled(page, 100); }
+      return false;
+    };
+    await step('p7: the kit media orb shows playing; its card has the target switch, the skip button and the sound rows', async () => {
+      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
+      await page.click('.modal-actions >> text=開始用');
+      await page.waitForSelector('.o-slot[data-id="kit.media"].m-playing .m-eq', { timeout: 5000 });
+      ok((await media()).indicator.orbs.join() === 'kit.media', 'the kit orb is the media orb');
+      await page.click('.o-slot[data-id="kit.media"] .o-orb');
+      await page.waitForSelector('.m-card .m-sound .m-range');
+      ok(/示範/.test(await page.textContent('.m-card .m-title')), 'the now-playing card is in the kit orb');
+      ok(await page.inputValue('.m-card .m-range') === '50' && (await page.textContent('.m-card .m-pct')) === '50%', 'volume 50%');
+      ok((await page.textContent('.m-card .m-mic-state')) === '開著' && await page.isVisible('.m-card .m-mic'), 'the mic row says on');
+      await page.waitForSelector('.m-card .m-skipbtn.is-ready', { timeout: 5000 });
+      await page.click('.m-card .m-skipbtn');
+      await page.waitForFunction(() => /按了 YouTube 的「略過」/.test(document.querySelector('.m-card .m-note').textContent));
+      await page.selectOption('.m-card .m-select', 'Spotify.exe');
+      await page.waitForFunction(() => /Spotify/.test(document.querySelector('.m-card .m-sub').textContent));
+      await page.selectOption('.m-card .m-select', 'auto');
+      await page.waitForFunction(() => /YouTube/.test(document.querySelector('.m-card .m-sub').textContent));
+    });
+    await step('p7: volume and mic mute from the media orb (card slider, speaker, mic; the sound rows)', async () => {
+      await page.focus('.m-card .m-range');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(() => document.querySelector('.m-card .m-pct').textContent === '52%');
+      ok(await waitFor(async () => (await media()).sound.volume === 0.52), 'the slider set the system volume');
+      await page.click('.m-card .m-spk');
+      await page.waitForSelector('.m-card .m-vol.is-muted');
+      ok((await media()).sound.muted === true, 'speaker muted');
+      await page.click('.m-card .m-spk');
+      await page.waitForSelector('.m-card .m-vol:not(.is-muted)');
+      await page.click('.m-card .m-mic');
+      await page.waitForSelector('.m-card .m-mic.is-muted');
+      ok((await page.textContent('.m-card .m-mic-state')) === '靜音中' && (await media()).sound.mic === true, 'mic muted from the card');
+      ok(await page.getAttribute('.m-card .m-mic', 'aria-checked') === 'true', 'the mic row is a switch that says muted');
+      // 那一疊裡的「聲音」（kit.sound：媒體的最後一項）往下展開：用手選、鍵盤也按得到的兩項
+      await clearToasts(page);
+      await page.click('.o-row[data-id="kit.sound"]');
+      await page.waitForSelector('.o-row[data-id="sound.mic_mute"]');
+      await page.click('.o-row[data-id="sound.mic_mute"]');
+      await waitToast(page, /麥克風：打開/);
+      await page.waitForSelector('.m-card .m-mic:not(.is-muted)');
+      await page.click('.o-row[data-id="sound.volume_up"]');
+      await waitToast(page, /音量 55%/);
+      await page.waitForFunction(() => document.querySelector('.m-card .m-pct').textContent === '55%');
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'sound items keep the launcher open (after_run stay)');
+    });
+    await step('p7: an unsupported media op is not sent (yellow), not an error', async () => {
+      const r = await api(page, '/api/actions/media.faster', {});
+      ok(r.status === 200 && r.ok === false && r.skipped === true && /加速/.test(r.message), 'skipped with a reason (' + r.message + ')');
+      const c = await api(page, '/api/media/command', { op: 'faster' });
+      ok(c.ok === false && c.skipped === true, 'the card command says not sent too');
+      await clearToasts(page);
+    });
+    await step('p7: kit.sound on its own is a small volume and mic card', async () => {
+      const s = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: s.rev, ops: [{ op: 'kits_enable', kit: 'sound', home: true }] });
+      ok(r.status === 200, 'kit.sound on the home row');
+      await page.waitForSelector('.o-slot[data-id="kit.sound"]');
+      ok(!(await page.$('.o-slot[data-id="kit.sound"].m-playing')), 'a sound-only orb is not a media orb');
+      await page.click('.o-slot[data-id="kit.sound"] .o-orb');
+      await page.waitForSelector('.m-card.is-sound-only .m-range');
+      ok(!(await page.$('.m-card.is-sound-only .m-title')), 'no now-playing part in the sound card');
+      await page.click('.m-card.is-sound-only .m-mic');
+      await page.waitForSelector('.m-card.is-sound-only .m-mic.is-muted');
+      await page.click('.m-card.is-sound-only .m-mic');
+      await page.waitForSelector('.m-card.is-sound-only .m-mic:not(.is-muted)');
+    });
+    await step('p7: settings: [media] is editable; auto skip asks with its notice; suggested gestures apply with a preview', async () => {
+      const notice = (await media()).skip.notice;
+      await openSettings(page);
+      await link(page, '媒體與聲音');
+      await page.waitForSelector('.m-autoskip');
+      await page.click('.set-seg-btn >> text=15 秒');
+      ok(await waitFor(async () => ((await settingsOf(page)).sections.media || {}).seek_seconds === 15), 'seek_seconds is written');
+      await page.click('.set-seg-btn >> text=只有改速度');
+      ok(await waitFor(async () => JSON.stringify(((await settingsOf(page)).sections.media || {}).fallback_keys)
+        === '["faster","slower","speed_reset"]'), 'fallback_keys is written');
+      ok((await page.textContent('.m-autoskip small')) === notice, 'the toggle shows the exact notice');
+      await page.click('.m-autoskip');
+      await page.waitForSelector('.modal .m-notice');
+      ok((await page.textContent('.modal .m-notice')) === notice, 'turning it on asks first, with the same notice');
+      await page.click('.modal-actions >> text=打開');
+      ok(await waitFor(async () => ((await settingsOf(page)).sections.media || {}).auto_press_skip === true), 'auto_press_skip is written');
+      ok((await media()).skip.auto === true, 'the controller follows');
+      await page.fill('.m-names', 'Skip\n略過');
+      await page.click('.m-names-row >> text=存「略過」的字');
+      ok(await waitFor(async () => JSON.stringify(((await settingsOf(page)).sections.media || {}).skip_names) === '["Skip","略過"]'),
+        'skip_names is written');
+      await page.selectOption('#set-body select.set-input', 'spotify');
+      ok(await waitFor(async () => ((await settingsOf(page)).sections.media || {}).target === 'spotify'), 'the default target is written');
+      await page.waitForSelector('.m-suggest .m-apply:not([disabled])');
+      await page.click('.m-suggest .m-apply');
+      await page.waitForSelector('.modal .m-diff');
+      ok((await page.$$('.modal .m-diff .is-add')).length === 6, 'the preview lists the six free gestures');
+      await page.click('.modal-actions >> text=綁上 6 個');
+      ok(await waitFor(async () => (await settingsOf(page)).bindings['pose.fist'] === 'sound.mic_mute'), 'the suggestions are bound');
+      const b = (await settingsOf(page)).bindings;
+      ok(b['pose.thumbs_up'] === 'media.play_pause' && Object.keys(b).length === 3 + 6, 'the three seed bindings stay (' + Object.keys(b) + ')');
+      await page.waitForSelector('.m-suggest .m-sug[data-state="ok"]');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P8 新增工具的精靈（那一包的；P0 先留位置，只改這一段）
   if (want('p8')) {
+    // 全新的設定資料夾（v0.4.0 的種子：首頁有「我的」、內建工具組）——A8 量的就是新使用者第一次新增一個工具
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, null, SIDEBAR);
+    // P9 的掛載點（wizardFile、wizardSave）：一個探針代替還沒做的「我的東西」
+    await page.addInitScript(() => {
+      window.__p9 = { file: 0, save: 0 };
+      (window.GTParts = window.GTParts || []).push({
+        name: 'probe9',
+        make() {
+          return {
+            wizardFile(ctx) {
+              window.__p9.file += 1;
+              const b = document.createElement('label');
+              b.className = 'probe9';
+              b.textContent = '複製一份到我的東西（探針）';
+              ctx.box.append(b);
+              if (/report\.docx$/i.test(ctx.draft.path)) ctx.set({ source: ctx.draft.path, path: '@files/report/report.docx' });
+            },
+            wizardSave(ctx) { window.__p9.save += 1; window.__p9.ops = ctx.ops.map((o) => o.op); },
+          };
+        },
+      });
+    });
+    await page.goto(app.url);
+    shotPage = page;
+    await page.waitForSelector('.o-slot');
+    await page.waitForSelector('.modal .kit-chooser', { timeout: 5000 }).catch(() => {});
+    if (await page.$('.modal .kit-chooser')) await page.click('.modal-actions >> text=開始用');  // 第一次的選擇：照預設
+    await page.waitForFunction(() => !document.querySelector('.modal'), null, { timeout: 5000 });
+    await api(page, '/api/camera', { on: false });  // --camera off 只管啟動那一刻（存過設定，[camera] enabled 又回來了）
+    await settled(page, 500);
+    await clearToasts(page);
+    const panelNow = async () => (await api(page, '/api/state')).panel;
+    // 照網頁的 paste 事件貼上（剪貼簿是瀏覽器的、測試碰不到；精靈讀的就是 clipboardData）
+    const paste = (sel, text) => page.evaluate(([sel, text]) => {
+      const target = sel ? document.querySelector(sel) : document.body;
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, [sel, text]);
+    await page.evaluate(() => { window.__acts = []; window.__es.addEventListener('message', (m) => { const ev = JSON.parse(m.data); if (ev.type === 'action') window.__acts.push(ev.action_id || ev.id || ev.action); }); });
+
+    // A8：新增一個工具，從「＋」到存好 ≤ 4 次點擊＋1 次輸入、≤ 4 步、≤ 30 秒（兩個入口：一疊的「＋ 新增到這裡」、小抄的「新增捷徑」）
+    await step('p8 A8: 「我的」→ ＋ 新增到這裡 → paste a URL → 下一步 → first recommended → 完成: 4 clicks + 1 paste, 4 steps', async () => {
+      await page.keyboard.press('Escape');  // 啟動時開著的狀態那一疊
+      await settled(page);
+      await page.click('.o-slot[data-id="my"] .o-orb');  // 到入口（打開「我的」那一疊）
+      await page.waitForSelector('#o-stack-foot .wiz-addrow');
+      let clicks = 0;
+      const t0 = Date.now();
+      await page.click('#o-stack-foot .wiz-addrow'); clicks++;
+      await page.waitForSelector('.wiz[data-step="1"] .wiz-input');
+      ok(await panelNow() === 'settings', 'while the wizard is open gestures only show (panel = settings)');
+      ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('wiz-input')), 'the input has the focus');
+      await paste('.wiz-input', 'https://example.com/notes');
+      await page.waitForSelector('.wiz[data-step="2"]');
+      ok(await page.inputValue('.wiz-name-input') === 'example.com', 'the name comes from the domain');
+      ok(/我的/.test(await page.$eval('.wiz-field select[aria-label="放在哪裡"]', (s) => s.options[s.selectedIndex].text)), 'the destination is 我的');
+      await page.click('.wiz-foot .btn-primary'); clicks++;  // 下一步：挑手勢
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      const first = await page.$eval('.wiz-pick', (b) => b.dataset.gesture);
+      await page.click('.wiz-pick >> nth=0'); clicks++;
+      await page.waitForSelector('.wiz[data-step="4"]');
+      ok(await panelNow() === 'practice', 'trying it: every gesture is evaluated and nothing runs (panel = practice)');
+      await page.click('.wiz-foot .btn-primary'); clicks++;  // 完成
+      await page.waitForSelector('.wiz-undo');
+      const wall = Date.now() - t0;
+      const last = await page.evaluate(() => window.__wizardLast);
+      ok(clicks <= 4 && last.inputs === 1, 'A8: ' + clicks + ' clicks + ' + last.inputs + ' paste (target ≤ 4 + 1)');
+      ok(last.clicks === clicks, 'the wizard counted the same clicks (' + last.clicks + ')');
+      ok(last.steps.length <= 4 && JSON.stringify(last.steps) === '[1,2,3,4]', 'A8: four steps (' + last.steps + ')');
+      ok(last.ms <= 30000 && wall <= 30000, 'A8: from ＋ to saved ' + last.ms + ' ms in the page, ' + wall + ' ms wall (target ≤ 30 s)');
+      console.log('     A8 url: ' + clicks + ' clicks, ' + last.inputs + ' paste, steps ' + last.steps + ', ' + last.ms + ' ms (page) / ' + wall + ' ms (wall)');
+      const s = await settingsOf(page);
+      const made = s.actions.find((a) => a.id === last.id);
+      ok(made && made.type === 'url' && made.url === 'https://example.com/notes' && made.icon === 'globe', 'the action is written (' + JSON.stringify(made) + ')');
+      ok((s.actions.find((a) => a.id === 'my').items || []).includes(last.id), 'it is in 我的');
+      ok(s.bindings[first] === last.id, 'the gesture is bound (' + first + ')');
+      ok(await panelNow() === 'none', 'closed: the panel is back to none');
+      ok(/好了：比/.test(await page.textContent('.wiz-undo')), 'the done line says which gesture opens it');
+      await page.click('.wiz-undo .wiz-x');
+    });
+
+    // A8（第二個入口）：範本直接到第 3 步
+    await step('p8 A8: 小抄「新增捷徑」→ 複製 → first recommended → 完成: the built-in copy gets the gesture, no second action', async () => {
+      await page.click('#o-veil', { position: await veilSpot(page), force: true });
+      await settled(page);
+      const before = (await settingsOf(page)).actions.length;
+      await page.keyboard.press('?');
+      await page.waitForSelector('.ctl-sheet-foot .wiz-sheet-add');
+      let clicks = 0;
+      const t0 = Date.now();
+      await page.click('.ctl-sheet-foot .wiz-sheet-add'); clicks++;
+      await page.waitForSelector('.wiz [data-template="copy"]');
+      ok(!(await page.$('.ctl-sheet')), 'the cheat sheet closed');
+      await page.click('.wiz [data-template="copy"]'); clicks++;
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      ok(/複製/.test(await page.textContent('.wiz-q')), 'step 3 names the built-in 複製');
+      const first = await page.$eval('.wiz-pick', (b) => b.dataset.gesture);
+      await page.click('.wiz-pick >> nth=0'); clicks++;
+      await page.waitForSelector('.wiz[data-step="4"]');
+      await page.click('.wiz-foot .btn-primary'); clicks++;
+      await page.waitForSelector('.wiz-undo');
+      const wall = Date.now() - t0;
+      const last = await page.evaluate(() => window.__wizardLast);
+      ok(clicks <= 4 && last.inputs === 0 && last.steps.length <= 4, 'A8: ' + clicks + ' clicks, ' + last.inputs + ' inputs, steps ' + last.steps);
+      ok(last.ms <= 30000, 'A8: ' + last.ms + ' ms (target ≤ 30 s)');
+      console.log('     A8 template: ' + clicks + ' clicks, steps ' + last.steps + ', ' + last.ms + ' ms (page) / ' + wall + ' ms (wall)');
+      const s = await settingsOf(page);
+      ok(last.id === 'kit.edit.copy' && s.bindings[first] === 'kit.edit.copy', 'the built-in kit.edit.copy is bound (' + last.id + ')');
+      ok(s.actions.length === before, 'no second action for the same keys');
+    });
+
+    await step('p8 復原 puts it back', async () => {
+      const g = (await page.evaluate(() => window.__wizardLast)).gesture;
+      await page.click('.wiz-undo .wiz-undo-btn');
+      await waitToast(page, /復原了/);
+      ok(!(g in (await settingsOf(page)).bindings), 'the binding is gone again');
+    });
+
+    await step('p8 careful: 貼上 only gets gestures that need preparation (controls page entry, keys → template)', async () => {
+      await openSettings(page);
+      await link(page, '操作與按鍵');
+      await page.waitForSelector('.ctl-tools .wiz-ctl-add');
+      await page.click('.ctl-tools .wiz-ctl-add');
+      await page.waitForSelector('.wiz .wiz-rec');
+      ok(await panelNow() === 'settings', 'over the settings: still only shows');
+      await page.click('.wiz [data-template="paste"]');
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      ok(/有後果|貼上/.test(await page.textContent('.wiz-note.is-warn')), 'it says why it is careful');
+      const shown = await page.$$eval('.wiz-pick', (bs) => bs.map((b) => b.dataset.gesture));
+      const plan = await api(page, '/api/wizard/plan', { action: 'kit.edit.paste' });
+      const g = (await api(page, '/api/gestures')).gestures;
+      const byId = Object.fromEntries(g.map((x) => [x.id, x]));
+      ok(shown.length > 0 && shown.every((x) => byId[x].clutch || (byId[x].params.hold || 0) >= 0.8
+        || (plan.recommended.find((r) => r.gesture === x) || {}).params), 'every pick needs preparation (' + shown + ')');
+      ok(!shown.some((x) => /^fingers\.|^pose\.(pinch|open_palm|point|fist)$/.test(x) && !byId[x].clutch), 'no finger combos, no system shapes');
+      await page.click('.wiz .wiz-row >> text=看全部手勢');
+      ok(await page.isDisabled('.wiz-other[data-gesture="fingers.1001.swipe_up"]'), 'a finger combo cannot be picked for paste');
+      await page.keyboard.press('Escape');  // 第 3 步 → 第 1 步
+      await page.keyboard.press('Escape');  // 關掉
+      ok(!(await page.$('.wiz')), 'Esc walks back and closes');
+    });
+
+    await step('p8 keys: the recorder turns Ctrl+Shift+M into a hotkey action; swapping a used gesture asks first', async () => {
+      await page.click('.ctl-tools .wiz-ctl-add');
+      await page.waitForSelector('.wiz .wiz-rec');
+      await page.focus('.wiz .wiz-rec');
+      await page.keyboard.press('Control+Shift+KeyM');
+      ok(/Ctrl\+Shift\+M/.test((await page.textContent('.wiz-rec')).replace(/\s/g, '')), 'the keys show as Ctrl+Shift+M');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.wiz[data-step="2"]');
+      ok(await page.inputValue('.wiz-name-input') === '快捷鍵（Ctrl+Shift+M）', 'named after the keys');
+      ok(/不放進球/.test(await page.$eval('.wiz-field select[aria-label="放在哪裡"]', (s) => s.options[s.selectedIndex].text)), 'from the controls page: no orb');
+      await page.fill('.wiz-name-input', '麥克風靜音（Teams）');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-used-row');
+      ok(await page.isDisabled('.wiz-used-row:has-text("向上滑") button') === false, 'a used gesture can be swapped in');
+      await page.click('.wiz-used-row:has-text("雙手張開停住") button');  // 「暫停手勢」：GestureToy 自己的，換之前再問一次
+      await page.waitForSelector('.wiz[data-step="4"]');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.modal');
+      ok(/本來是「暫停/.test(await page.textContent('.modal')), 'swapping GestureToy\'s own gesture asks first (' + (await page.textContent('.modal')).slice(0, 80) + ')');
+      await page.click('.modal-actions >> text=取消');
+      await settled(page, 300);
+      ok(!!(await page.$('.wiz[data-step="4"]')) && (await settingsOf(page)).bindings['two.both_open'] === 'ui.lock', 'cancel: nothing written');
+      await page.click('.wiz .wiz-x[aria-label="上一步"]');
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      await page.click('.wiz-pick >> nth=0');
+      await page.waitForSelector('.wiz[data-step="4"]');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.wiz-undo');
+      const s = await settingsOf(page);
+      const madeId = await page.evaluate(() => window.__wizardLast.id);
+      const made = s.actions.find((a) => a.id === madeId);
+      ok(made && JSON.stringify(made.keys) === '["ctrl","shift","m"]' && made.label === '麥克風靜音（Teams）', 'the hotkey action is written (' + JSON.stringify(made) + ')');
+      ok(Object.values(s.bindings).includes(made.id), 'and bound');
+      await page.click('.wiz-undo .wiz-x');
+    });
+
+    await step('p8 settings: the home card and an orb page open the wizard; 440 px, no sideways scroll, every control has a name', async () => {
+      await settingsHome(page);
+      await page.waitForSelector('.wiz-entry');
+      await page.click('.wiz-entry');
+      await page.waitForSelector('.wiz .wiz-kind');
+      const unnamed = await page.evaluate(() => [...document.querySelectorAll('.wiz button, .wiz input, .wiz select')]
+        .filter((n) => !(n.getAttribute('aria-label') || n.textContent.trim() || n.placeholder)).map((n) => n.outerHTML.slice(0, 80)));
+      ok(!unnamed.length, 'every control has a name (' + unnamed.join(' | ') + ')');
+      ok(await page.evaluate(() => { const b = document.querySelector('.wiz-body'); return b.scrollWidth <= b.clientWidth + 1; }), 'no sideways scroll at 440 px');
+      ok(await page.evaluate(() => document.querySelector('.wiz').getBoundingClientRect().width <= 440), 'fits 440 px');
+      await page.click('.wiz-kind >> text=內建的工具');
+      await page.waitForSelector('.wiz-item[data-id="kit.windows.show_desktop"]');
+      await page.click('.wiz-item[data-id="kit.windows.show_desktop"]');
+      await page.waitForSelector('.wiz[data-step="3"]');
+      ok(/顯示桌面/.test(await page.textContent('.wiz-q')), 'a built-in item jumps to step 3');
+      await page.click('.wiz-head .wiz-x[aria-label="關掉精靈"]');
+      await page.click('.set-item[data-id="my"] .set-item-main');
+      await page.waitForSelector('.wiz-menu-add');
+      await page.click('.wiz-menu-add');
+      await page.waitForSelector('.wiz .wiz-input');
+      ok(await page.evaluate(() => !!document.querySelector('.wiz')), 'an orb page opens it too');
+      await page.keyboard.press('Escape');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+
+    await step('p8 try it: 模擬一次 says 看到了 and runs nothing', async () => {
+      await page.evaluate(() => { window.__acts = []; });
+      await page.keyboard.press('?');
+      await page.waitForSelector('.ctl-sheet-foot .wiz-sheet-add');
+      await page.click('.ctl-sheet-foot .wiz-sheet-add');
+      await page.waitForSelector('.wiz [data-template="play_pause"]');
+      await page.click('.wiz [data-template="play_pause"]');
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      await page.click('.wiz-pick >> nth=0');
+      await page.waitForSelector('.wiz[data-step="4"]');
+      await page.click('.wiz .btn >> text=模擬一次');
+      await page.waitForSelector('.wiz-result.is-ok');
+      ok(/看到了/.test(await page.textContent('.wiz-result')) && /沒有真的/.test(await page.textContent('.wiz-result')), 'it saw the gesture');
+      await settled(page, 400);
+      ok(!(await page.evaluate(() => window.__acts.length)), 'nothing ran (' + await page.evaluate(() => JSON.stringify(window.__acts)) + ')');
+      await page.click('.wiz-head .wiz-x[aria-label="關掉精靈"]');
+      ok(await panelNow() === 'none', 'closing without saving: panel back to none');
+      ok(!Object.values((await settingsOf(page)).bindings).includes('media.play_pause'), 'closing without 完成 writes nothing');
+    });
+
+    await step('p8 search, paste, drop: no result → ＋ 新增…; a pasted path; the P9 file hook; a file without a path falls back', async () => {
+      await page.keyboard.press('/');
+      await page.waitForSelector('.ctl-search-input');
+      await page.keyboard.insertText('zzqq工具');
+      await page.waitForSelector('.ctl-hit[data-kind="add"]');
+      ok(/新增「zzqq工具」/.test(await page.textContent('.ctl-hit[data-kind="add"]')), 'no result offers ＋ 新增');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.wiz .wiz-input');
+      ok(await page.inputValue('.wiz-input') === 'zzqq工具', 'the wizard opens with the text');
+      await page.keyboard.press('Escape');
+      ok(!(await page.$('.wiz')), 'closed');
+      // 側邊欄上貼一個路徑：直接到第 2 步；P9 的掛載點拿到草稿、改成 @files
+      const saves = await page.evaluate(() => window.__p9.save);
+      await paste(null, 'C:\\work\\report.docx');
+      await page.waitForSelector('.wiz[data-step="2"] .probe9');
+      ok(await page.inputValue('.wiz-name-input') === 'report.docx', 'named after the file');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick');
+      await page.click('.wiz-pick >> nth=0');
+      await page.waitForSelector('.wiz[data-step="4"]');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.wiz-undo');
+      const p9 = await page.evaluate(() => window.__p9);
+      ok(p9.file >= 1 && p9.save === saves + 1 && p9.ops.includes('put_action'), 'wizardFile and wizardSave are called (' + JSON.stringify(p9) + ')');
+      const fileId = await page.evaluate(() => window.__wizardLast.id);
+      const made = (await settingsOf(page)).actions.find((a) => a.id === fileId);
+      ok(made && made.path === '@files/report/report.docx' && made.source === 'C:\\work\\report.docx', 'the hook changed the draft (' + JSON.stringify(made) + ')');
+      await page.click('.wiz-undo .wiz-x');
+      // 拖一個拿不到完整路徑的檔案進來：說用「選檔案」
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File(['x'], '筆記.txt', { type: 'text/plain' }));
+        document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+      });
+      await page.waitForSelector('.wiz .wiz-note.is-warn');
+      ok(/筆記\.txt.*選檔案/.test(await page.textContent('.wiz .wiz-note.is-warn')), 'a file without its full path falls back to 選檔案');
+      await page.keyboard.press('Escape');
+    });
+    await page.context().close();
+    await stopApp(app);
+
+    // 試一次（真的「鏡頭」：--fake-camera 的合成手，整條手勢管線）：骨架、量表、看到什麼；10 秒內沒比成＝給一個別的手勢；成了記進 usage.json
+    app = await startApp(['--fake-camera']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await page.waitForSelector('.o-slot');
+    await settled(page, 800);
+    await clearToasts(page);
+    await step('p8 try it live: the skeleton, what the camera sees, then 看到了 or another gesture to try', async () => {
+      await page.evaluate(() => {
+        const dt = new DataTransfer();
+        dt.setData('text/plain', 'https://example.net/demo');
+        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      });
+      await page.waitForSelector('.wiz[data-step="2"]');
+      await page.click('.wiz-foot .btn-primary');
+      await page.waitForSelector('.wiz[data-step="3"] .wiz-pick[data-gesture="pose.ok"]');
+      await page.click('.wiz-pick[data-gesture="pose.ok"]');  // 合成的手會比 OK（synthetic.demo_loop）
+      await page.waitForSelector('.wiz[data-step="4"] .wiz-canvas');
+      ok((await api(page, '/api/state')).panel === 'practice', 'trying: panel = practice');
+      await page.waitForFunction(() => /現在看到：/.test((document.querySelector('.wiz-live') || {}).textContent || ''), null, { timeout: 15000 });
+      ok(true, 'it says what the camera sees');
+      ok(await page.evaluate(() => {
+        const cv = document.querySelector('.wiz-canvas');
+        const px = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+        for (let i = 3; i < px.length; i += 4) if (px[i]) return true;
+        return false;
+      }), 'the skeleton is drawn');
+      await page.waitForSelector('.wiz-result.is-ok, .wiz-result.is-miss', { timeout: 40000 });
+      const missed = !!(await page.$('.wiz-result.is-miss'));
+      if (missed) ok(!!(await page.$('.wiz-alt')), 'not seen in 10 s: it offers another gesture');
+      // 沒比成也繼續看：合成的手一輪大約 30 秒，等它比 OK
+      const seen = await page.waitForSelector('.wiz-result.is-ok', { timeout: 45000 }).then(() => true, () => false);
+      if (seen) {
+        ok(/看到了/.test(await page.textContent('.wiz-result')), 'the synthetic OK was seen');
+        const usage = path.join(app.home, 'usage.json');
+        const until = Date.now() + 3000;
+        while (Date.now() < until && !fs.existsSync(usage)) await settled(page, 100);
+        const data = fs.existsSync(usage) ? JSON.parse(fs.readFileSync(usage, 'utf8')) : {};
+        ok(((data.gestures || {})['pose.ok'] || {}).ok >= 1, 'a success is counted in usage.json (' + JSON.stringify(data.gestures) + ')');
+      }
+      ok(seen || missed, 'seen, or missed with another gesture offered');
+      console.log('     try it live: ' + (missed ? 'missed in 10 s (alternative offered), ' : '') + (seen ? 'seen' : 'not seen'));
+      await page.click('.wiz-head .wiz-x[aria-label="關掉精靈"]');
+      ok((await api(page, '/api/state')).panel === 'none', 'closed: panel none');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P11 導覽、紀錄、隱私、說明（那一包的；P0 先留位置，只改這一段）
   if (want('p11')) {
+    // 440 px 的頁面裡：每個看得到的互動元素都有名字（字、aria-label 或 title）（A10）
+    const unnamed = (page, root) => page.evaluate((root) => [...document.querySelectorAll(root + ' button, ' + root + ' input, ' + root + ' [role="radio"]')]
+      .filter((n) => n.offsetParent !== null || n.type === 'checkbox')
+      .filter((n) => !((n.textContent || '').trim() || n.getAttribute('aria-label') || n.title || (n.labels && n.labels.length && n.labels[0].textContent.trim())))
+      .map((n) => n.outerHTML.slice(0, 90)), root);
+    const hist = (page) => api(page, '/api/history/list');
+
+    // 全新的設定資料夾：第一次啟動的導覽。鏡頭關著（沒有鏡頭也走得完），量從出現到走完的時間
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await step('p11: a fresh install opens the four-card tour; keys belong to it; no camera needed; under a minute (A10)', async () => {
+      await page.waitForSelector('.gd-ob-card', { timeout: 8000 });
+      const t0 = Date.now();
+      ok(!(await page.$('.modal .kit-chooser')), 'the tour takes over the kit choice (no separate dialog)');
+      ok(/這是你的啟動器/.test(await page.textContent('#gd-ob-title')), 'card 1: what it is');
+      ok((await page.$$('.gd-ob-orb')).length === 5, 'card 1 shows your five orbs');
+      ok(await page.isVisible('.gd-ob-skip'), 'skip is always there');
+      const st0 = await api(page, '/api/state');
+      ok(st0.history.onboarding.state === 'started', 'the server knows the tour is open (' + st0.history.onboarding.state + ')');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => /怎麼叫它出來/.test(document.querySelector('#gd-ob-title').textContent));
+      await page.keyboard.press(',');   // 開著時每一個鍵都是導覽的：逗號不會打開設定
+      await settled(page, 200);
+      ok(await page.isHidden('#settings'), 'keys belong to the tour while it is open');
+      ok(/鏡頭關著也沒關係/.test(await page.textContent('.gd-ob-try')), 'card 2 works without a camera');
+      // server 在導覽開著時讓手勢只顯示、不執行；網頁看到叫出的手勢就說「就是這樣」
+      await inject(page, { type: 'gesture', gesture: 'motion.swipe_up', name: '向上滑', hand: 'right', action: 'ui.show', label: '叫出選單',
+        source: 'gesture', suppressed: 'onboarding', why: '導覽開著：手勢只顯示、不執行' });
+      await page.waitForSelector('.gd-ob-try[data-ok="true"]', { timeout: 3000 });
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-kits .kit-pick', { timeout: 5000 });
+      ok((await page.$$('.gd-ob-kits .kit-pick input:checked')).length === 6, 'card 3 is the kit chooser with the defaults ticked');
+      ok(await onTop(page, '.gd-ob-next'), 'the main button is not covered by a toast');
+      ok(!(await unnamed(page, '.gd-ob')).length, 'every control on card 3 has a name: ' + (await unnamed(page, '.gd-ob')).join(' | '));
+      await page.click('.gd-ob-kits .kit-pick:has(input[value="capture"])');
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-card[data-step="3"]', { timeout: 5000 });
+      const st = await api(page, '/api/state');
+      ok(!st.kits.choose && !st.kits.enabled.includes('capture'), 'the toolbar choice is written (' + st.kits.enabled + ')');
+      ok(/21 個點/.test(await page.textContent('.gd-ob-private')), 'card 4 says what the camera keeps (only 21 points)');
+      await page.click('.gd-ob-cam-off');
+      await page.click('.gd-ob-seg-btn[data-mode="keep"]');
+      await page.waitForFunction(() => document.querySelector('.gd-ob-seg-btn[data-mode="keep"]').getAttribute('aria-checked') === 'true');
+      ok(!(await unnamed(page, '.gd-ob')).length, 'every control on card 4 has a name');
+      await settled(page, 600);
+      await page.click('.gd-ob-next');   // 開始用
+      const took = Date.now() - t0;
+      ok(took < 60000, 'the tour takes under a minute (' + took + ' ms)');
+      await page.waitForSelector('.ctl-sheet', { timeout: 5000 });   // 走完打開「現在可以做什麼」一次
+      ok(!(await page.$('.gd-ob')), 'the tour is gone');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      const s = await settingsOf(page);
+      ok(s.sections.privacy.history === 'keep' && s.sections.camera.enabled === false, 'card 4 wrote [privacy] history and [camera] enabled');
+      const st2 = await api(page, '/api/state');
+      ok(st2.history.onboarding.state === 'done' && !st2.history.onboarding.show, 'done is remembered');
+      await clearToasts(page);
+    });
+
+    await step('p11: the 「?」 next to the status orb opens the cheat sheet; settings can run the tour again', async () => {
+      ok(await page.isVisible('#gd-help-btn'), 'a 「?」 next to the status orb');
+      const box = await page.evaluate(() => { const a = document.querySelector('#gd-help-btn').getBoundingClientRect(); const b = document.querySelector('#o-status-orb').getBoundingClientRect(); return { a: [a.left, a.right, a.top], b: [b.left, b.right, b.top, b.bottom] }; });
+      ok(box.a[0] >= box.b[1] - 2 && box.a[2] >= box.b[2] - 10 && box.a[2] <= box.b[3], 'it sits right of the status orb (' + JSON.stringify(box) + ')');
+      ok(box.a[1] <= 440, 'it fits in 440 px');
+      await page.click('#gd-help-btn');
+      await page.waitForSelector('.ctl-sheet', { timeout: 5000 });
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      await openSettings(page);
+      await link(page, '說明與導覽');
+      ok(await page.isVisible('.gd-symptoms'), 'the 不順嗎？ table is there');
+      ok(!(await unnamed(page, '#set-body')).length, 'every control on the help page has a name');
+      await page.click('.gd-help-tour');
+      await page.waitForSelector('.gd-ob-card[data-step="0"]', { timeout: 5000 });
+      ok((await api(page, '/api/state')).history.onboarding.state === 'done', 'running it again does not reset the first-run state');
+      await page.click('.gd-ob-skip');
+      await settled(page, 300);
+      ok(!(await page.$('.gd-ob')) && await page.isVisible('#settings'), 'skip closes it and you are back in the settings');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+
+    await step('p11: 最近 in the status stack: delete one, clear all, hide it (A10)', async () => {
+      await clearToasts(page);
+      for (const id of ['media.play_pause', 'media.next', 'media.prev']) {
+        const r = await api(page, '/api/actions/' + id, {});
+        ok(r.status === 200, id + ' ran');
+      }
+      await page.waitForFunction(() => document.querySelectorAll('#o-feed .o-feed-item').length === 3, null, { timeout: 5000 });
+      ok(/上一首/.test(await page.textContent('#o-feed .o-feed-item')), 'the newest is on top of 最近');
+      await settled(page, 300);
+      await clearToasts(page);   // 三個「已送出」的提示疊在最下面：「最近」那一列在它們底下
+      if (!(await page.$('#o-panel-feed'))) await page.click('#o-status-more');
+      await page.waitForSelector('#o-panel-feed .gd-feed-x', { timeout: 5000 });
+      ok((await page.$$('#o-panel-feed .gd-feed-item')).length === 3, 'three entries in the status stack');
+      ok(!(await unnamed(page, '#o-panel-feed')).length, 'every ✕ has a name');
+      await page.click('#o-panel-feed .gd-feed-item:first-child .gd-feed-x');
+      await page.waitForFunction(() => document.querySelectorAll('#o-panel-feed .gd-feed-item').length === 2, null, { timeout: 3000 });
+      let l = await hist(page);
+      ok(l.entries.filter((e) => e.kind === 'action').map((e) => e.action).join() === 'media.next,media.play_pause', 'the server forgot that one too');
+      await page.focus('#o-panel-feed .gd-feed-item:first-child .gd-feed-x');
+      await page.keyboard.press('Delete');
+      await page.waitForFunction(() => document.querySelectorAll('#o-panel-feed .gd-feed-item').length === 1, null, { timeout: 3000 });
+      await clearToasts(page);
+      await page.click('#o-panel-feed .gd-feed-clear');
+      await page.waitForFunction(() => !document.querySelector('#o-panel-feed .gd-feed-item'), null, { timeout: 3000 });
+      l = await hist(page);
+      ok(l.entries.length === 0, 'clear all empties the history');
+      await api(page, '/api/actions/media.play_pause', {});
+      await page.waitForSelector('#o-panel-feed .gd-feed-item', { timeout: 3000 });
+      await settled(page, 300);
+      await clearToasts(page);
+      await page.click('#o-panel-feed .gd-feed-hide');
+      await page.waitForFunction(() => document.body.classList.contains('gd-no-recent'), null, { timeout: 5000 });
+      ok(await page.isHidden('#o-feed') && await page.isHidden('#o-panel-feed'), 'hidden on the home and in the status stack');
+      ok((await settingsOf(page)).sections.privacy.show_recent === false, '[privacy] show_recent = false is written');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+    });
+
+    await step('p11: 剛剛發生什麼 says why a gesture did not run; 不是我要的 → only the right hand (A10)', async () => {
+      await clearToasts(page);
+      await api(page, '/api/actions/ui.lock', {});          // 暫停手勢：比了也不執行
+      await api(page, '/api/gestures/right.motion.swipe_up/simulate', {});
+      await api(page, '/api/actions/ui.lock', {});
+      await settled(page, 300);
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '剛剛發生什麼');
+      await page.waitForSelector('.gd-log-item[data-kind="gesture"]', { timeout: 5000 });
+      const row = '.gd-log-item[data-kind="gesture"][data-result="suppressed"]';
+      ok(/沒有執行：手勢鎖著/.test(await page.textContent(row)), 'the reason in 中文: ' + await page.textContent(row));
+      ok(!(await unnamed(page, '#set-body')).length, 'every control on the log page has a name: ' + (await unnamed(page, '#set-body')).join(' | '));
+      await page.click(row + ' .gd-log-fix');
+      await page.waitForSelector(row + ' .gd-fix [data-fix="hand:right"]');
+      ok(await page.isVisible(row + ' .gd-fix [data-fix="dull"]') && await page.isVisible(row + ' .gd-fix [data-fix="unbind"]'),
+        'lower the sensitivity, one hand, unbind, open its page');
+      await page.click(row + ' .gd-fix [data-fix="hand:right"]');
+      await page.waitForFunction(() => !document.querySelector('.gd-fix'), null, { timeout: 5000 });
+      const s = await settingsOf(page);
+      ok(s.bindings['right.motion.swipe_up'] === 'ui.show' && !s.bindings['motion.swipe_up'], 'only the right hand summons now (' + JSON.stringify(s.bindings) + ')');
+      await page.click(row + ' .gd-log-fix');
+      await page.click(row + ' .gd-fix [data-fix="page"]');
+      await page.waitForFunction(() => /向上滑/.test(document.querySelector('#set-title').textContent), null, { timeout: 5000 });
+      await settingsHome(page);
+      await link(page, '紀錄與隱私');
+      ok(!(await unnamed(page, '#set-body')).length, 'every control on the privacy page has a name');
+      ok((await page.getAttribute('.gd-mode[data-mode="keep"]', 'aria-checked')) === 'true', 'the tour\'s choice shows here');
+      await page.click('.gd-mode[data-mode="session"]');
+      await page.waitForFunction(() => document.querySelector('.gd-mode[data-mode="session"]').getAttribute('aria-checked') === 'true', null, { timeout: 5000 });
+      ok((await settingsOf(page)).sections.privacy.history === 'session', 'history = session');
+      await page.click('.gd-purge');
+      await page.click('.modal-actions >> text=清除');
+      await waitToast(page, /清掉了/);
+      ok((await hist(page)).entries.length === 0, 'purge empties the history');
+      const log = fs.readFileSync(path.join(app.home, 'logs', 'gesture-toy.log'), 'utf8');
+      ok(!/媒體 play_pause|動作 media/.test(log) && /清除紀錄與 log/.test(log), 'the log file was emptied while running');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
+
+    // 0.3.0 的設定檔：沒有導覽（升級的人不會被打斷）；log 只寫 id（設定裡的網址、路徑不進 log）
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await step('p11: an existing config is not interrupted; the log keeps ids only', async () => {
+      await page.waitForSelector('.o-slot');
+      await settled(page, 800);
+      ok(!(await page.$('.gd-ob')), 'no tour for an existing config');
+      await api(page, '/api/actions/repo-status', {});
+      await api(page, '/api/actions/next-track', {});
+      await settled(page, 300);
+      const log = fs.readFileSync(path.join(app.home, 'logs', 'gesture-toy.log'), 'utf8');
+      ok(/動作 repo-status（command/.test(log), 'the id is in the log');
+      ok(!/sandbox-app|--short|專案 git status/.test(log), 'the path, the arguments and the name are not');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P9 我的東西（那一包的；P0 先留位置，只改這一段）

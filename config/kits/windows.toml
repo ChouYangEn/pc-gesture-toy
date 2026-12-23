@@ -1,25 +1,36 @@
-# GestureToy 內建工具組：視窗與桌面（kit.windows）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.6）。
+# GestureToy 內建工具組：視窗與桌面（kit.windows）
 #
-# P6 要做的：靠左／靠右半邊、最大化、最小化、切到上一個程式、搬到另一個螢幕、預設收起的那幾項
-# （關閉視窗 Alt+F4、關掉這個桌面、鎖定電腦是 danger）、只有一個桌面時說一聲（platform.desktop_count）、建議手勢。
-# 全部是「再按一次（或按相反的）就回來」的鍵；對「啟動器出現之前在最前面的視窗」做：先收、再送（after_run 照類型＝收起）。
-# 虛擬桌面留著，但**不再預設綁左右滑**（1.10）。寫法與規矩：docs/kits.md。
+# 內建工具組＝一顆做好的球（寫法與規矩：docs/kits.md；這一組每一項：docs/kits.md「視窗與桌面」；設計：
+# docs/plans/v040-experience.md 1.6）。全部是 Windows 內建的鍵，每台電腦都有。
+#
+# - 預設開著的都是「再按一次（或按相反的那一項）就回來」的鍵：顯示桌面、靠左／靠右、最大化／還原、換桌面。
+# - 對的是「啟動器出現之前在最前面的那個視窗」：從啟動器按會先收起、等它真的不見、把焦點還給那個視窗，才送鍵
+#   （gesture_toy/kitsend.py；手勢觸發的本來就送給最前面的視窗）。
+# - 虛擬桌面：只有一個桌面時照送，結果多一句「只有一個桌面：『所有視窗』裡可以新增」（讀得到桌面數才說）。
+#   不再預設綁左右滑（伸懶腰就切桌面）；想要 0.3.0 的用法，在設定 → 內建工具組 → 視窗與桌面按「綁上」。
+# - 有後果的（關閉視窗 Alt+F4、關掉這個桌面）預設收起，從啟動器按要 3 秒內再按一次（[kit] danger，1.9）。
+# - 沒有「鎖定電腦」：Windows 不讓程式模擬 Win+L（按了沒反應的不放進來）。
 
 [pack]
 id = "windows"
 name = "視窗與桌面"
-summary = "顯示桌面、所有視窗、上／下一個桌面"
+summary = "顯示桌面、所有視窗、靠左靠右、最大化、切換程式、上／下一個桌面"
 menu = "kit.windows"
 
 [pack.suggested_bindings]
+# 建議的手勢：預設一個都不綁（設定 → 內建工具組 → 視窗與桌面，一個一個按「綁上」）
 "motion.swipe_left" = "kit.windows.desktop_prev"    # 準備後向左滑：上一個桌面（0.3.0 的預設）
 "motion.swipe_right" = "kit.windows.desktop_next"   # 準備後向右滑：下一個桌面
+"two.spread" = "kit.windows.maximize"               # 雙手拉開：最大化
+"two.together" = "kit.windows.restore"              # 雙手靠近：還原／最小化
 
 [kit]
 order = 30
 home = true
 default = true
 version = "0.4.0"
+hidden = ["kit.windows.new_desktop"]
+danger = ["kit.windows.close", "kit.windows.close_desktop"]   # 預設收起＋從啟動器按要再按一次確認＋兩次之間 2 秒
 
 [launcher]
 items = ["kit.windows"]
@@ -30,9 +41,12 @@ type = "menu"
 label = "視窗與桌面"
 icon = "desktop"
 color = "#7c5cff"
-category = "視窗"
-hint = "對你原本在用的那個視窗做（先收起、再送鍵）"
-items = ["kit.windows.show_desktop", "kit.windows.task_view", "kit.windows.desktop_prev", "kit.windows.desktop_next"]
+category = "視窗與桌面"
+hint = "對你原本在用的視窗做（先收起、再送鍵）"
+items = ["kit.windows.show_desktop", "kit.windows.task_view", "kit.windows.switch_app",
+         "kit.windows.snap_left", "kit.windows.snap_right", "kit.windows.maximize", "kit.windows.restore",
+         "kit.windows.desktop_prev", "kit.windows.desktop_next", "kit.windows.other_screen",
+         "kit.windows.new_desktop", "kit.windows.close_desktop", "kit.windows.close"]
 
 [[actions]]
 id = "kit.windows.show_desktop"
@@ -40,8 +54,8 @@ type = "hotkey"
 label = "顯示桌面"
 icon = "desktop"
 color = "#7c5cff"
-category = "視窗"
-hint = "Win+D：再按一次回來"
+category = "視窗與桌面"
+hint = "全部縮下去看桌面，再按一次回來"
 keys = ["win", "d"]
 
 [[actions]]
@@ -50,9 +64,59 @@ type = "hotkey"
 label = "所有視窗"
 icon = "grid"
 color = "#22d3ee"
-category = "視窗"
-hint = "Win+Tab（工作檢視）：這裡也可以新增桌面"
+category = "視窗與桌面"
+hint = "看所有視窗、挑一個；上面可以新增、切換桌面"
 keys = ["win", "tab"]
+
+[[actions]]
+id = "kit.windows.switch_app"
+type = "hotkey"
+label = "切到上一個程式"
+icon = "windows-switch"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "回到剛剛用的那個程式，再按一次換回來"
+keys = ["alt", "tab"]
+
+[[actions]]
+id = "kit.windows.snap_left"
+type = "hotkey"
+label = "靠左半邊"
+icon = "win-left"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "這個視窗佔螢幕左半邊，另一半可以挑別的視窗"
+keys = ["win", "left"]
+
+[[actions]]
+id = "kit.windows.snap_right"
+type = "hotkey"
+label = "靠右半邊"
+icon = "win-right"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "這個視窗佔螢幕右半邊"
+keys = ["win", "right"]
+
+[[actions]]
+id = "kit.windows.maximize"
+type = "hotkey"
+label = "最大化"
+icon = "win-max"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "放到整個螢幕；「還原／最小化」回來"
+keys = ["win", "up"]
+
+[[actions]]
+id = "kit.windows.restore"
+type = "hotkey"
+label = "還原／最小化"
+icon = "win-min"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "放大的視窗先還原成原本的大小，再按一次縮到工作列"
+keys = ["win", "down"]
 
 [[actions]]
 id = "kit.windows.desktop_prev"
@@ -60,8 +124,8 @@ type = "hotkey"
 label = "上一個桌面"
 icon = "desktop-prev"
 color = "#7c5cff"
-category = "視窗"
-hint = "Ctrl+Win+←（只有一個桌面時不會動）"
+category = "視窗與桌面"
+hint = "換到左邊的虛擬桌面"
 keys = ["ctrl", "win", "left"]
 
 [[actions]]
@@ -70,6 +134,46 @@ type = "hotkey"
 label = "下一個桌面"
 icon = "desktop-next"
 color = "#7c5cff"
-category = "視窗"
-hint = "Ctrl+Win+→"
+category = "視窗與桌面"
+hint = "換到右邊的虛擬桌面"
 keys = ["ctrl", "win", "right"]
+
+[[actions]]
+id = "kit.windows.other_screen"
+type = "hotkey"
+label = "搬到另一螢幕"
+icon = "screen-move"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "接了兩個螢幕時，把這個視窗搬過去（再按一次搬回來）"
+keys = ["win", "shift", "right"]
+
+[[actions]]
+id = "kit.windows.new_desktop"
+type = "hotkey"
+label = "新的桌面"
+icon = "desktop-plus"
+color = "#7c5cff"
+category = "視窗與桌面"
+hint = "開一個新的虛擬桌面並換過去"
+keys = ["ctrl", "win", "d"]
+
+[[actions]]
+id = "kit.windows.close_desktop"
+type = "hotkey"
+label = "關掉這個桌面"
+icon = "desktop-minus"
+color = "#f87171"
+category = "視窗與桌面"
+hint = "這個桌面的視窗會搬到旁邊的桌面；從啟動器按要再按一次確認"
+keys = ["ctrl", "win", "f4"]
+
+[[actions]]
+id = "kit.windows.close"
+type = "hotkey"
+label = "關閉視窗"
+icon = "x"
+color = "#f87171"
+category = "視窗與桌面"
+hint = "關掉你原本在用的那個視窗（沒存的會問）；從啟動器按要再按一次確認"
+keys = ["alt", "f4"]

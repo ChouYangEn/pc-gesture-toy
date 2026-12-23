@@ -44,6 +44,7 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `myfiles` | `gesture_toy/myfiles.py` | `/api/myfiles/` | P9 |
 | `history` | `gesture_toy/history.py` | `/api/history/` | P11 |
 | `calibrate` | `gesture_toy/lab/calibrate.py` | `/api/calibrate/` | P12 |
+| `wizard` | `gesture_toy/wizard.py` | `/api/wizard/` | P8（P8 加的一行：精靈的範本、推薦的手勢要從 server 算，只讀／只算） |
 
 `hooks.Extension` 的方法（全部可選；只覆寫要用的——沒覆寫的每一格不花時間）。runtime、server 已經在這些地方叫：
 
@@ -77,7 +78,8 @@ CLAUDE.md 的規矩全部照舊，另外：
 `settings.apply_ops` 先認核心的修改（`put_action`、`delete_action`、`set_launcher`、`set_items`、`set_bindings`、`set_gesture_params`、
 `set_section`），再查 `hooks.SETTINGS_OPS`。各包在自己的模組用 `@hooks.settings_op("kits_hide")` 登記 `fn(doc, op)`：**只改 tomlkit 文件**，
 不寫檔、不執行；寫檔前照樣過同一個驗證器（`config.parse`）、要版本、先備份。名字不能跟核心的撞（撞了 import 時就丟）。
-簡單的 key＝value 不用登記：`set_section` 已經收 `launcher`（`items` 以外）、`presence`、`hotkeys`、`privacy`、`lock`、`quick`。
+簡單的 key＝value 不用登記：`set_section` 已經收 `launcher`（`items` 以外）、`presence`、`hotkeys`、`privacy`、`lock`、`quick`，
+P7 加了 `media`（`[media]` 本來就是 key＝value，設定畫面「媒體與聲音」用它）。
 
 ### 2.4 網頁（`window.GTParts`）
 
@@ -106,6 +108,11 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `settings(h)` | 設定畫面第一次打開時（`h`＝跟 `lab.js` 一樣的小零件），回 `{links, views, homeTop(el), menuTop(menu, el), editExtra(v, el), onEvent, frame}` |
 | `stackHead(menu, el)` | `orbs.js` 畫一疊時：標題下面（媒體卡片的同一個位置） |
 | `stackFoot(menu, el)` | `orbs.js` 畫一疊時：選項下面的 `#o-stack-foot`（**不在** ↑ ↓／捏住選的順序裡；要能選的跟 `orbs.js` 的主人說） |
+| `panel()` | `app.js` 的 `currentPanel()`（P8 加的）：疊在最上面的一包現在算哪一種大畫面——回 `'settings'`＝手勢只顯示、不執行、外殼不自動收；`'practice'`＝全部手勢都評估、只回報（精靈的「試一次」）；空的＝沒有。開、關、換的時候叫 `core.syncPanel()` |
+| `controlsTools(el)`、`sheetFoot(el, close)`、`searchEmpty(q, hits)` | `controls.js`（P10 的檔，P8 加的幾行）：「操作與按鍵」最上面那一排工具、小抄最下面（`close()`＝關小抄）、打字搜尋**沒找到**時（往 `hits` 推 `{kind, label, sub, icon, run}`，Enter／點了叫 `run()`）。精靈開著時 body 有 `has-wizard`（`controls.js` 的打字搜尋、小抄不搶鍵） |
+| `openWizard(opts)`、`wizardPick(kind, done)`、`wizardFile(ctx)`、`wizardSave(ctx)` | `wizard.js`（P8）：別包打開精靈（`core.parts.call('openWizard', {dest, kind, text, action})`）；選檔案、程式那一下（`claim`：回 true＝自己選，之後 `done({path, source, label})`）；第 2 步、草稿是檔案時（P9 放「複製一份到我的東西」：`ctx.box`、`ctx.draft`、`ctx.set({path, source, label})`）；存檔之前（`{draft, ops, id}`，可以回 Promise、丟例外＝不存） |
+| `feedList(ol, n)`（claim） | `orbs.js` 畫「最近」（首頁的 `#o-feed`、狀態那一疊的 `#o-panel-feed`）之前；回 `true`＝這一包畫了（P11 `log.js`：紀錄的單一來源、刪一筆、清除、不顯示） |
+| `quietAction(ev)`（claim） | `app.js` 的 `onAction` 說一聲之前；回 `true`＝這一包接手（P11：`no_history` 的工具提示不說名字、不進紀錄） |
 
 - `core.parts.call(name, …)`、`core.parts.claim(name, …)`、`core.parts.list()`；自己的畫面（精靈、導覽、小抄、校正）放在 `core.layer()`
   ＝`#parts-layer`：z-index 44，設定（40）、練習場（41）、疊在上面的抽屜（42）之上，空中滑鼠的橫幅（45）、toast（55）、對話框（60）之下；
@@ -123,6 +130,12 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `presence` | P1 | `state`（`off`｜`engaged`｜`paused`）、`mode`（`""`｜`nav`｜`mouse`｜`scroll`）、`hand`（`left`｜`right`｜null）、`occupied`（bool：手在忙）、`edge`（`""`｜`left`｜`right`｜`top`｜`bottom`）、`reason` |
 | `system` | P3 | `session`（`active`｜`locked`｜`asleep`）、`fullscreen`（`none`｜`video`｜`game`）、`reason` |
 | `history` | P11 | `op`（`add`｜`remove`｜`clear`）、`entry`（`add`：時間、手勢、動作 id、結果、原因——**沒有**名字以外的內容）、`id`（`remove`） |
+
+`history` 的 `entry`（P11 定）：`id`（紀錄的編號）、`t`、`kind`（`action`｜`gesture`｜`miss`）、`action`、`type`、`gesture`、`hand`、`source`、
+`result`（`ok`｜`err`｜`skipped`｜`ran`｜`suppressed`｜`unbound`｜`missed`）、`reason`（代號）、`why`（手勢沒執行的人話＝`SKIP_WHY`）、
+`label`（只有 `keep` 才有字）、`message`（動作結果的那一句話，跟 `action` 事件同一句；**只在記憶體**，不寫檔、不進 log）。
+同一個行程裡要看每一個事件的（P11 的紀錄）用 `EventHub.listen(fn)`：`publish` 之後在呼叫的那條執行緒上同步叫，要快、不做 I/O
+（P11 加的掛載點；契約外，報告裡寫明）。
 | `myfiles` | P9 | `op`（`progress`｜`done`｜`error`）、`id`（動作 id）、`done`／`total`（位元組）、`message` |
 | `quick` | 快選環（S） | `op`（`open`｜`dir`｜`close`）、`dir`（`QUICK_SLOTS` 之一）、`hand` |
 
@@ -152,6 +165,7 @@ CLAUDE.md 的規矩全部照舊，另外：
   dry-run＝`RecordingOverlay`（只記狀態的順序）；其他＝`NullOverlay`，直到 P3 加上 Windows 的分層、穿透、置頂、不拿焦點的小視窗。
 - `platform/audio.py`（P7）：`Audio.volume()`、`set_volume(level)`、`mic_muted()`、`set_mic_muted(muted)`；做不到＝None／False（那一列不出現）。
   dry-run＝`DryRunAudio`；Windows 的 Core Audio 是 P7 的（COM 在自己的執行緒、有逾時，跟 `platform/uia.py` 同一套）。
+  P7 加的：`muted()`／`set_muted(muted)`（喇叭的靜音）、`read()`（三個一起讀，`AudioState`）、`available()`；Windows＝`WindowsAudio`、macOS＝`MacAudio`（stub）。
 - `platform/mouse.py`（P2 的檔；P0 加了詞彙）：`BUTTONS = ("left", "right", "middle", "x1", "x2")`、`Mouse.hscroll(notches)`；
   Windows 的 `SendInput` 旗標（中鍵、側鍵的 `mouseData`、水平滾輪）已經做好、在 Linux 上驗結構。側鍵＝瀏覽器組的上一頁／下一頁（P6）。
 
@@ -178,7 +192,7 @@ CLAUDE.md 的規矩全部照舊，另外：
 
 - 保留的 id 前綴：`ui.`、`media.`，v0.4.0 加 `kit.`（P5）、`sound.`（P7）、`mouse.`（P6）。自己的動作不能用。
 - `[kits]` 指到不存在的組、不存在的項目**不是錯誤**（升級時內建的檔少一項、改名照樣讀得進來；那一行提示是 P5 的）。`[kits.item.*]` 只能改
-  `label`、`icon`、`color`、`hint`、`after_run`、`confirm`；各組自己的選項在 `kits.KIT_OPTIONS`（現在：`browser.any_app`、`media.thumbnail`）。
+  `label`、`icon`、`color`、`hint`、`after_run`、`confirm`；各組自己的選項在 `kits.KIT_OPTIONS`（現在：`browser.any_app`、`media.thumbnail`、`slides.any_app`（P6））。
 - `[air_mouse]` 的新鍵（`click`、`buttons`、`middle_click`、`more_hold`、`sticky_keys`、`zoom`、`speed`、`anchor`…）、`[navigation] select`、
   `[gestures] arm_pose`：**沒有先放**——各自只有一包會改那一節（P2、P1、之後），自己加就不會撞。
 - 匯入：`settings.parse_pack` 認 `config.TOP_LEVEL`（含新的六節）；`[kits]` 的匯入怎麼合是 P5 的（`set_section` 不收它）。
@@ -238,7 +252,7 @@ CLAUDE.md 的規矩全部照舊，另外：
 | **P3 光圈與系統** | `system.py`、`platform/overlay.py`、`platform/win32.py`、`shell/webview.py`、`shell/edge.py`；`tests/test_system.py`（新）、`tests/test_win32.py`、`tests/test_shell.py` |
 | **P4 指示、暫停、那條光** | `web/orbs.js`、`web/orbs.css`、`web/nav.js`、`web/nav.css`、`web/app.css`、`web/grid.js`；config.py 的 `_launcher_opts` 的 `open_at`、`idle_collapse`；`tests/test_sidebar.py` |
 | **P5 工具組的機制** | `kits.py`、`actions.py`、`packs.py`、`config/kits/`（機制；每一組的檔見 P6、P7）、`config/actions.example.toml`、`web/kits.js`、`web/kits.css`；config.py 的 `_kits`、`BUILTIN_ACTIONS` 的表；`tests/test_kits.py`（新）、`tests/test_actions.py`、`tests/test_packs.py` |
-| **P6 四組用鍵的工具** | `config/kits/browser.toml`、`windows.toml`、`capture.toml`、`edit.toml`、`slides.toml`（＋拿掉 `config/packs/slides.toml`） |
+| **P6 四組用鍵的工具** | `config/kits/browser.toml`、`windows.toml`、`capture.toml`、`edit.toml`、`slides.toml`（＋拿掉 `config/packs/slides.toml`：還沒，見 docs/kits.md「簡報」）、`kitsend.py`（送鍵的路：讓開、還焦點、側鍵）；config.py 的 `MOUSE_ACTIONS`（內建的 `mouse.*`）；`tests/test_kit_contents.py`（新） |
 | **P7 媒體與聲音** | `media/`、`platform/media_smtc.py`、`platform/appwindows.py`、`platform/uia.py`、`platform/audio.py`、`web/media.js`、`web/media.css`、`config/kits/media.toml`、`sound.toml`；config.py 的 `_media`；`tests/test_media*.py` |
 | **P8 新增工具的精靈** | `web/wizard.js`、`web/wizard.css`、`gestures/registry.py`；`tests/test_recommend.py`（新） |
 | **P9 我的東西** | `myfiles.py`、`web/myfiles.js`、`web/myfiles.css`、`packaging/gesture_toy.iss`（之後要改的話）；`tests/test_myfiles.py`（新） |

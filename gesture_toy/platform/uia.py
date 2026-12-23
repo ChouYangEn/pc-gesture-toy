@@ -210,8 +210,9 @@ def _interfaces():
     return IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, VARIANT
 
 
-def _init_com() -> None:
-    """這條執行緒進 MTA（UIA 的用戶端建議）。comtypes 一 import 就初始化 COM：先把 sys.coinit_flags 設成 MTA 再 import。"""
+def init_mta() -> None:
+    """這條執行緒進 MTA（UIA 的用戶端建議；``platform/audio.py`` 的 Core Audio 也用它）。
+    comtypes 一 import 就初始化 COM：先把 sys.coinit_flags 設成 MTA 再 import。"""
     already = "comtypes" in sys.modules
     missing = object()
     old = getattr(sys, "coinit_flags", missing)
@@ -254,7 +255,7 @@ class WindowsSkipFinder(SkipFinder):
             return None
         with self._lock:
             if self._pool is None:
-                self._pool = concurrent.futures.ThreadPoolExecutor(1, "media-uia", initializer=_init_com)
+                self._pool = concurrent.futures.ThreadPoolExecutor(1, "media-uia", initializer=init_mta)
             pool = self._pool
         fut = pool.submit(fn, *args)
         try:

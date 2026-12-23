@@ -59,7 +59,7 @@
     const ordered = (keys) => MODS.filter((m) => keys.includes(m)).concat(keys.filter((k) => !MODS.includes(k)));
     const keysText = (keys) => ordered(keys).map(keyText).join('+');
     const icon = (name, cls) => { const s = el('span', cls || 'ctl-ico'); s.innerHTML = ICON(name); s.setAttribute('aria-hidden', 'true'); return s; };
-    const blocking = () => ['has-modal', 'has-settings', 'has-practice'].some((c) => document.body.classList.contains(c));
+    const blocking = () => ['has-modal', 'has-settings', 'has-practice', 'has-wizard'].some((c) => document.body.classList.contains(c));
     function typing(t) {
       return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''));
     }
@@ -193,6 +193,7 @@
       const tools = el('div', 'ctl-tools');
       tools.append(button('現在可以做什麼（小抄）', 'btn-small', () => openSheet(), 'book'),
         button('打字搜尋', 'btn-small btn-ghost', () => openSearch(''), 'search'));
+      core.parts.call('controlsTools', tools); // v0.4.0：「＋ 把一個快捷鍵變成手勢」（P8 精靈）
       root.append(tools);
 
       if ((ctl.errors || []).length) {
@@ -704,6 +705,7 @@
         button('練習場', 'btn-small', () => { closeSheet(); core.openPanel('practice'); }, 'target'),
         button('改這些', 'btn-small btn-primary', () => { closeSheet(); core.openSettings({ view: 'controls' }); }, 'pencil'),
       );
+      core.parts.call('sheetFoot', foot, closeSheet); // v0.4.0：「新增捷徑」（P8 精靈）
       box.append(head, content, foot);
       wrap.append(box);
       wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) closeSheet(); });
@@ -836,6 +838,7 @@
       else {
         hits = s.items.map((i, n) => ({ i, n, sc: score(i, q) })).filter((x) => x.sc > 0)
           .sort((a, b) => b.sc - a.sc || a.n - b.n).slice(0, 30).map((x) => x.i);
+        if (!hits.length) core.parts.call('searchEmpty', s.input.value.trim(), hits); // v0.4.0：沒找到 →「＋ 新增…」（P8 精靈）
       }
       s.hits = hits;
       s.sel = Math.min(s.sel, Math.max(0, hits.length - 1));
@@ -880,6 +883,7 @@
       else if (it.kind === 'page') core.openSettings(it.id === 'home' ? {} : { view: it.id });
       else if (it.kind === 'sheet') openSheet();
       else if (it.kind === 'camera') core.toggleCamera();
+      else if (typeof it.run === 'function') it.run(); // 別包放進來的（searchEmpty）
     }
     function closeSearch(keepFocus) {
       if (!search) return;

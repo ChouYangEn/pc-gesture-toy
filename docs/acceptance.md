@@ -72,7 +72,7 @@ python -m pytest tests/test_everyday.py -rxX   # 一樣的測試，pytest 的樣
 | A14 | 等 P4 | Python 那一半：觸發那一格 p95 0.22 ms（網頁那一半還沒有） |
 | A16 | 等 P10、S | 直接手勢：張開停住 → 送出 p50 0.93 秒、p95 1.07 秒 |
 | A17 | 等 P2 | 食指捏 1000 次：左鍵 991、右鍵 0、中鍵 0 |
-| A18 | 等 P11、P9 | `history = "off"`：0 筆（現在什麼都不寫，所以 `keep` 那一條標了 xfail） |
+| A18 | 等 P9 | 紀錄與隱私（P11）過：`history = "off"` 硬碟上 0 筆、`keep` 只有 id（沒有網址、路徑、指令）、`session` 結束後沒有 `history.jsonl`（`test_history.py`）；我的東西等 P9 |
 | §4 | 等 P13、P1、P5 | 暗的時候向上滑 **68%**、模糊 85%、累了手肘放桌上 88%（各 40 個人）；難條件下的日常動作（每一種 6 秒）2～4 個誤觸 |
 | 字串 | 等 P4、P12、契約 | 「解鎖」「手勢鎖」還在 app.js 8、settings.js 8、practice.js 26、orbs.js 2、nav.js 1 處 |
 

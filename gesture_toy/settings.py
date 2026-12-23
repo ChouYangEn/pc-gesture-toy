@@ -38,9 +38,9 @@ MAX_BACKUPS = 10
 BACKUP_RE = re.compile(r"^actions-\d{8}-\d{6}-\d{6}\.toml$")
 # set_section 可以改的表（欄位由驗證器把關）；[navigation] 捏住選工具、[air_mouse] 實驗室的空中滑鼠；
 # v0.4.0（P0）：[launcher]（items 以外的；items 用 set_launcher）、[presence]、[hotkeys]、[privacy]、[lock]、[quick]。
-# [kits] 有巢狀的表：P5 自己登記修改（hooks.settings_op）
+# [kits] 有巢狀的表：P5 自己登記修改（hooks.settings_op）。[media]（P7）：控制誰、倒退快轉幾秒、退回快捷鍵、「略過」
 SECTIONS = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse",
-            "launcher", "presence", "hotkeys", "privacy", "lock", "quick")
+            "launcher", "presence", "hotkeys", "privacy", "lock", "quick", "media")
 CORE_OPS = ("put_action", "delete_action", "set_launcher", "set_items", "set_bindings", "set_gesture_params",
             "set_section")
 FIELD_ORDER = COMMON_FIELDS + tuple(f for fs in TYPE_FIELDS.values() for f in fs)

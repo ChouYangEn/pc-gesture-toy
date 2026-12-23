@@ -15,8 +15,13 @@ from typing import Any, Callable
 OPS = ("play_pause", "next", "prev", "seek_back", "seek_forward", "faster", "slower", "speed_reset")
 # 可以退回「切到那個程式、按它自己的快捷鍵」的（[media] fallback_keys 的名字）
 KEY_OPS = OPS
-# POST /api/media/command 另外收的兩個「設成某個數字」：跳到第幾秒、播放速度
-VALUE_OPS = {"seek_to": (0.0, 86400.0), "rate": (0.25, 4.0)}
+# 聲音（「聲音」那一組 kit.sound；media/sound.py ＋ platform/audio.py）：不是播放器的指令，是系統的音量。
+# 內建動作 sound.<op> 用它們（音量大一點、小一點；喇叭靜音、麥克風靜音是「切換」）
+SOUND_OPS = ("volume_up", "volume_down", "volume_mute", "mic_mute")
+# 卡片上「設成某個值」：音量 0～1；喇叭、麥克風 1＝靜音、0＝打開（設成那個樣子，不是切換：連點兩下也不會弄反）
+SOUND_VALUE_OPS = {"volume": (0.0, 1.0), "volume_mute": (0.0, 1.0), "mic_mute": (0.0, 1.0)}
+# POST /api/media/command 另外收的「設成某個數字」：跳到第幾秒、播放速度、上面的聲音
+VALUE_OPS = {"seek_to": (0.0, 86400.0), "rate": (0.25, 4.0), **SOUND_VALUE_OPS}
 # 按 YouTube 自己的「略過」（media/skip.py）：不是 OPS（沒有快捷鍵、沒有媒體鍵可以退）
 SKIP_OP = "press_skip"
 # 系統的媒體鍵（任何播放器都認、但只會送到 Windows 認為「現在的」那一個）：萬一什麼都不行時的最後一招

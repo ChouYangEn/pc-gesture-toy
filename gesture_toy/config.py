@@ -118,8 +118,9 @@ class Action:
 
     @property
     def builtin(self) -> bool:
-        """GestureToy 自己的（ui.*、media.*、內建工具組的 kit.*；P5）：不算「你的動作」。"""
-        return self.type in ("ui", "media") or self.id.startswith("kit.")
+        """GestureToy 自己的（ui.*、media.*、內建工具組的 kit.*；P5、滑鼠側鍵 mouse.*；P6）：不算「你的動作」。
+        保留的前綴（``RESERVED_PREFIXES``）你的設定檔不能用，所以有這個開頭的一定是內建的。"""
+        return self.type in ("ui", "media") or self.id.startswith(RESERVED_PREFIXES)
 
     def detail(self) -> str:
         """給 UI 顯示的一行說明（不是拿來執行的）。"""
@@ -193,6 +194,30 @@ MEDIA_ACTIONS: dict[str, Action] = {
     for op, label, icon, hint in _MEDIA
 }
 BUILTIN_ACTIONS.update(MEDIA_ACTIONS)
+# ---- 滑鼠側鍵（P6：瀏覽器那一組的上一頁／下一頁；gesture_toy/kitsend.py 送）：送到**游標底下**的視窗——
+# 不用切過去、檔案總管也認、在別的程式裡也不會變成別的意思（研究 #8）。type = "mouse" 只有內建的有，你的設定檔不能寫。
+# 從啟動器按一定先收起（游標可能就在啟動器上，kitsend.click）：執行之後寫明「收起」，設定畫面才不會說「留著」。
+MOUSE_ACTIONS: dict[str, Action] = {
+    "mouse.back": Action("mouse.back", "mouse", "上一頁", icon="arrow-left", color="#60a5fa", category="瀏覽器",
+                         hint="滑鼠側鍵：送到游標底下的視窗（瀏覽器、檔案總管都認）", op="x1",
+                         after_run="collapse"),
+    "mouse.forward": Action("mouse.forward", "mouse", "下一頁", icon="arrow-right", color="#60a5fa", category="瀏覽器",
+                            hint="滑鼠側鍵：送到游標底下的視窗", op="x2", after_run="collapse"),
+}
+BUILTIN_ACTIONS.update(MOUSE_ACTIONS)
+# ---- 聲音（「聲音」那一組 kit.sound；media/sound.py＋platform/audio.py：Windows 的 Core Audio）----
+# 跟媒體同一條路執行（type = "media"，op 是 media.SOUND_OPS），但不算「媒體動作」（媒體球的記號不看它們）。
+_SOUND = (
+    ("volume_up", "大聲一點", "volume-up", "系統音量大一格（5%）；讀不到音量時送鍵盤的音量鍵"),
+    ("volume_down", "小聲一點", "volume-down", "系統音量小一格（5%）"),
+    ("volume_mute", "靜音", "mute", "喇叭／耳機靜音；再按一次取消"),
+    ("mic_mute", "麥克風靜音", "mic", "預設的麥克風靜音（每個程式都聽不到，開會用）；再按一次打開"),
+)
+SOUND_ACTIONS: dict[str, Action] = {
+    f"sound.{op}": Action(f"sound.{op}", "media", label, icon=icon, color="#fb923c", category="聲音", hint=hint, op=op)
+    for op, label, icon, hint in _SOUND
+}
+BUILTIN_ACTIONS.update(SOUND_ACTIONS)
 # 內建動作的 id；自己的動作不能用。v0.4.0 先保留：kit.（內建工具組，P5）、sound.（音量、麥克風，P7）、mouse.（側鍵，P6）
 RESERVED_PREFIXES = ("ui.", "media.", "kit.", "sound.", "mouse.")
 # 內建工具組（config/kits，P5）的球與項目也會放進 BUILTIN_ACTIONS（出貨的樣子：設定畫面的名字、圖示、選項目的清單）：

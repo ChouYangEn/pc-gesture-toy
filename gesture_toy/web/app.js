@@ -10,7 +10,9 @@
 //   (window.GTParts = window.GTParts || []).push({ name, make(core) { return { …可選的方法 } } });
 //   applyState(st)、onEvent(ev)（每一個事件都會收到，自己挑 type）、frame(now)、onKey(e)（回 true＝這一下是我的）、
 //   settings(h)（設定畫面：{links, views, homeTop, menuTop, editExtra, onEvent, frame}，settings.js 叫）、
-//   stackHead(menu, el)／stackFoot(menu, el)／railEnd(el)（orbs.js 畫一疊、一排球的時候叫）。
+//   stackHead(menu, el)／stackFoot(menu, el)／railEnd(el)（orbs.js 畫一疊、一排球的時候叫）、
+//   panel()（疊在最上面的大畫面：'settings'｜'practice'｜''，currentPanel() 先問它；開關時叫 core.syncPanel()）；
+//   claim 的兩個（回 true＝這一包接手）：feedList(ol, n)（orbs.js 畫「最近」之前）、quietAction(ev)（動作做完、說一聲之前）。
 //   自己的畫面放在 core.layer()（#parts-layer：疊在設定、練習場上面，toast、對話框下面）。
 'use strict';
 // 畫面上顯示的數字：最多兩位小數、去掉尾巴的 0（0.9774999999999999 → 0.98）。只管顯示，不改存的值。
@@ -691,6 +693,8 @@ window.GTNum = function (v) {
   let panelSent = null;
   let panelChain = Promise.resolve();
   function currentPanel() {
+    const own = partPanel(); // v0.4.0：疊在最上面的一包（精靈）說自己是哪一種（'settings'＝只顯示、'practice'＝試一次）
+    if (own) return own;
     if (settings && settings.isOpen()) return 'settings';
     if (practice && practice.isOpen()) return practice.mode ? practice.mode() : 'practice';
     return 'none';
@@ -796,6 +800,7 @@ window.GTNum = function (v) {
   function onAction(ev) {
     // 選單／顯示收起本身就看得到；沒做成的（例如上一次還在執行）照樣要說
     if ((ev.action_type === 'menu' || ev.action_type === 'ui') && ev.ok) return;
+    if (claimParts('quietAction', ev)) return; // v0.4.0（P11，log.js）：「不要記下我用過這個」——提示不說名字、不進紀錄
     const ok = !!ev.ok;
     if (replaying()) {
       if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');
@@ -1035,6 +1040,13 @@ window.GTNum = function (v) {
         if (inst) parts.push(Object.assign({ name: p.name }, inst));
       } catch (e) { console.error('part ' + p.name + ' failed to start', e); }
     });
+  }
+  function partPanel() {
+    for (const p of parts) {
+      if (typeof p.panel !== 'function') continue;
+      try { const v = p.panel(); if (v) return v; } catch (e) { console.error('part ' + p.name + ' panel', e); }
+    }
+    return '';
   }
   // 一包壞掉不能拖垮別包：記在主控台（端到端測試會抓到），照常往下
   function callParts(hook, ...args) {

@@ -138,12 +138,14 @@ gesture_toy/
   events.py     執行緒 → asyncio → SSE；EVENTS＝事件名的唯一一張表
   hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS
   （v0.4.0 各包的模組，P0 先放空殼）system.py（P3：鎖定、全螢幕、系統管理員）、kits.py（P5：內建工具組、after_run）、
-                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）
+                kitsend.py（P6：工具組的鍵送給誰——從啟動器按先讓開、還焦點；滑鼠側鍵 mouse.*；只有一個桌面時說一聲）、
+                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）、
+                wizard.py（P8：新增工具的精靈：範本、一樣的動作、/api/wizard/；推薦哪幾個手勢是 registry.recommend，衝突只問 controls）
   perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
                 media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）、
-                uia（UI Automation：按 YouTube 自己的「略過」）、overlay（游標旁的光圈，P3）、audio（音量、麥克風，P7）
+                uia（UI Automation：按 YouTube 自己的「略過」）、overlay（游標旁的光圈，P3）、audio（Core Audio：音量、喇叭與麥克風靜音，P7）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
                 navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、presence（手的狀態，P1）、camera（選配）、
@@ -151,11 +153,12 @@ gesture_toy/
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）、calibrate（校正與教學，P12）
   media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
-                skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、
+                skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、sound（sound.*：音量、喇叭與麥克風靜音；讀、設在 platform/audio.py）、
                 runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）＋
-                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片）、icons.js、favicon.svg；
+                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片與音量／麥克風兩列、
+                設定的「媒體與聲音」）、icons.js、favicon.svg；
                 v0.4.0 各包（window.GTParts，P0 先放空殼）：kits、controls、wizard、myfiles、onboarding、log、help、calibrate（.js／.css）
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
 config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）

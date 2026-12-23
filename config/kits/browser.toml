@@ -1,27 +1,45 @@
-# GestureToy 內建工具組：瀏覽器（kit.browser）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.5）。
+# GestureToy 內建工具組：瀏覽器（kit.browser）
 #
-# P6 要做的：上一頁／下一頁（滑鼠側鍵 mouse.*：送到游標底下的視窗，寫進 [kit.foreground] skip）、縮放、網址列、
-# 捲頁、預設收起的那幾項（關掉分頁 Ctrl+W 是 danger）、建議手勢；換分頁、捲頁改 after_run = "stay"
-# （要等 S-A 的「顯示但不拿焦點」：現在從啟動器按，留著不收的話鍵會送到啟動器自己）。寫法與規矩：docs/kits.md。
+# 內建工具組＝一顆做好的球，跟擴充組（config/packs）同一種寫法、同一個驗證器；**不複製進你的設定**——你的設定只記
+# 開了哪幾組（[kits] enabled）、你改了什麼（[kits.browser]、[kits.item."<id>"]），內容每次啟動從這個檔讀。
+# 寫法與規矩：docs/kits.md；這一組每一項是什麼：docs/kits.md「瀏覽器」；設計：docs/plans/v040-experience.md 1.5。
 #
-# 這一組的鍵在別的程式裡是別的意思：**只送給瀏覽器**（[kit.foreground]）。最前面不是瀏覽器、或讀不到 → 不送，
-# 結果是「沒送出」＋原因（黃色，不是錯誤）。用瀏覽器核心的 app 的人可以關掉這個檢查：[kits.browser] any_app = true。
+# - **上一頁／下一頁**是滑鼠的側鍵（內建的 mouse.back／mouse.forward）：送到**游標底下**的視窗，不用切過去、
+#   檔案總管也認，在別的程式裡也不會變成別的意思，所以不檢查最前面是什麼（[kit.foreground] skip）。
+# - **其他的鍵只送給瀏覽器**：Ctrl+W、Ctrl+L、F5 在別的程式裡是別的意思（記事本的 F5 是插入時間）。送之前看
+#   「啟動器出現之前在最前面的視窗」是不是下面 apps 裡的瀏覽器；不是、或讀不到 → **不送**，結果是「沒送出」＋原因
+#   （黃色、不是錯誤，只寫執行檔名、不寫視窗標題）。用瀏覽器核心的 app 的人可以關掉這個檢查：[kits.browser] any_app = true。
+# - 從啟動器按：先收起、等它真的不見、把焦點還給原本的瀏覽器，才送鍵（gesture_toy/kitsend.py）。
+# - 有後果的「關掉這個分頁」預設收起、從啟動器按要 3 秒內再按一次（[kit] danger，1.9）。
 
 [pack]
 id = "browser"
 name = "瀏覽器"
-summary = "重新整理、分頁（只送給瀏覽器）"
+summary = "上一頁、分頁、重新整理、縮放、網址列、找字（只送給最前面的瀏覽器）"
 menu = "kit.browser"
+
+[pack.suggested_bindings]
+# 建議的手勢：預設一個都不綁（設定 → 內建工具組 → 瀏覽器，一個一個按「綁上」；精靈的推薦也排第一個）
+"fingers.1000.swipe_left" = "mouse.back"            # 食指停一下往左滑：上一頁
+"fingers.1000.swipe_right" = "mouse.forward"        # 食指停一下往右滑：下一頁
+"motion.v_swipe_right" = "kit.browser.next_tab"     # 比 V 往右滑：下一個分頁
+"motion.v_swipe_left" = "kit.browser.prev_tab"      # 比 V 往左滑：上一個分頁
 
 [kit]
 order = 20
-home = true
-default = true
+home = true                 # 開的時候放在首頁
+default = true              # 新使用者預設開著
 version = "0.4.0"
+# 預設收起（設定裡勾出來）：不常用的、在不同瀏覽器裡鍵不一樣的、有後果的
+hidden = ["kit.browser.new_window", "kit.browser.private", "kit.browser.downloads", "kit.browser.fullscreen"]
+danger = ["kit.browser.close_tab"]   # 關掉分頁：預設收起＋從啟動器按要再按一次確認＋兩次之間 2 秒
 
 [kit.foreground]
-apps = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"]
+# 執行檔名（小寫，不含 .exe）。不在這裡的瀏覽器：[kits.browser] any_app = true 就不檢查
+apps = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "whale", "librewolf",
+        "waterfox", "floorp", "zen", "thorium"]
 name = "瀏覽器"
+skip = ["mouse.back", "mouse.forward"]   # 滑鼠側鍵：送到游標底下的視窗，不看最前面是什麼
 option = "any_app"
 
 [launcher]
@@ -34,9 +52,13 @@ label = "瀏覽器"
 icon = "globe"
 color = "#60a5fa"
 category = "瀏覽器"
-hint = "只送給最前面的瀏覽器"
-items = ["kit.browser.refresh", "kit.browser.new_tab", "kit.browser.next_tab", "kit.browser.prev_tab",
-         "kit.browser.reopen_tab"]
+hint = "只送給你原本在用的瀏覽器"
+items = ["mouse.back", "mouse.forward", "kit.browser.refresh",
+         "kit.browser.new_tab", "kit.browser.next_tab", "kit.browser.prev_tab", "kit.browser.reopen_tab",
+         "kit.browser.zoom_in", "kit.browser.zoom_out", "kit.browser.zoom_reset",
+         "kit.browser.address", "kit.browser.find", "kit.browser.page_down", "kit.browser.page_up",
+         "kit.browser.close_tab", "kit.browser.new_window", "kit.browser.private", "kit.browser.downloads",
+         "kit.browser.fullscreen"]
 
 [[actions]]
 id = "kit.browser.refresh"
@@ -45,45 +67,165 @@ label = "重新整理"
 icon = "refresh"
 color = "#60a5fa"
 category = "瀏覽器"
-hint = "F5"
+hint = "重新載入這一頁"
 keys = ["f5"]
 
 [[actions]]
 id = "kit.browser.new_tab"
 type = "hotkey"
 label = "新分頁"
-icon = "plus"
+icon = "tab-new"
 color = "#60a5fa"
 category = "瀏覽器"
-hint = "Ctrl+T"
+hint = "開一個新分頁，直接打字就是搜尋"
 keys = ["ctrl", "t"]
 
 [[actions]]
 id = "kit.browser.next_tab"
 type = "hotkey"
 label = "下一個分頁"
-icon = "arrow-right"
+icon = "tab-next"
 color = "#60a5fa"
 category = "瀏覽器"
-hint = "Ctrl+Tab"
+hint = "換到右邊那一個分頁"
 keys = ["ctrl", "tab"]
 
 [[actions]]
 id = "kit.browser.prev_tab"
 type = "hotkey"
 label = "上一個分頁"
-icon = "arrow-left"
+icon = "tab-prev"
 color = "#60a5fa"
 category = "瀏覽器"
-hint = "Ctrl+Shift+Tab"
+hint = "換到左邊那一個分頁"
 keys = ["ctrl", "shift", "tab"]
 
 [[actions]]
 id = "kit.browser.reopen_tab"
 type = "hotkey"
-label = "重開剛關的分頁"
-icon = "back"
+label = "重開分頁"
+icon = "tab-reopen"
 color = "#60a5fa"
 category = "瀏覽器"
-hint = "Ctrl+Shift+T"
+hint = "剛剛關掉的分頁開回來（再按一次找更早關的）"
 keys = ["ctrl", "shift", "t"]
+
+[[actions]]
+id = "kit.browser.zoom_in"
+type = "hotkey"
+label = "放大"
+icon = "zoom-in"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "字和圖放大一級"
+keys = ["ctrl", "equal"]
+
+[[actions]]
+id = "kit.browser.zoom_out"
+type = "hotkey"
+label = "縮小"
+icon = "zoom-out"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "字和圖縮小一級"
+keys = ["ctrl", "minus"]
+
+[[actions]]
+id = "kit.browser.zoom_reset"
+type = "hotkey"
+label = "回到 100%"
+icon = "zoom-reset"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "縮放回到原本的大小"
+keys = ["ctrl", "0"]
+
+[[actions]]
+id = "kit.browser.address"
+type = "hotkey"
+label = "網址列（打字搜尋）"
+icon = "link"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "選到網址列，直接打網址或要搜尋的字"
+keys = ["ctrl", "l"]
+
+[[actions]]
+id = "kit.browser.find"
+type = "hotkey"
+label = "在這一頁找字"
+icon = "search"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "打開這一頁的搜尋框"
+keys = ["ctrl", "f"]
+
+[[actions]]
+id = "kit.browser.page_down"
+type = "hotkey"
+label = "往下捲一頁"
+icon = "chevron-down"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "往下捲一個畫面"
+keys = ["pagedown"]
+
+[[actions]]
+id = "kit.browser.page_up"
+type = "hotkey"
+label = "往上捲一頁"
+icon = "chevron-up"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "往上捲一個畫面"
+keys = ["pageup"]
+
+[[actions]]
+id = "kit.browser.close_tab"
+type = "hotkey"
+label = "關掉這個分頁"
+icon = "tab-close"
+color = "#f87171"
+category = "瀏覽器"
+hint = "從啟動器按要再按一次確認；關錯了用「重開分頁」"
+keys = ["ctrl", "w"]
+
+[[actions]]
+id = "kit.browser.new_window"
+type = "hotkey"
+label = "新視窗"
+icon = "window-new"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "再開一個瀏覽器視窗"
+keys = ["ctrl", "n"]
+
+[[actions]]
+id = "kit.browser.private"
+type = "hotkey"
+label = "無痕視窗"
+icon = "eye-off"
+color = "#94a3b8"
+category = "瀏覽器"
+hint = "Chrome、Edge、Brave 的無痕視窗；Firefox 要按 Ctrl+Shift+P（這個鍵在 Firefox 會重開剛關的視窗）"
+keys = ["ctrl", "shift", "n"]
+
+[[actions]]
+id = "kit.browser.downloads"
+type = "hotkey"
+label = "下載清單"
+icon = "download"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "看下載了什麼、打開剛下載的檔案"
+keys = ["ctrl", "j"]
+
+[[actions]]
+id = "kit.browser.fullscreen"
+type = "hotkey"
+label = "全螢幕"
+icon = "expand"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "整個螢幕只放網頁，再按一次回來"
+keys = ["f11"]

@@ -414,10 +414,12 @@ def binding_conflicts(cfg: Any, key: str, action: str, catalog: dict | None = No
     # 誤觸風險高的手勢（手指組合的「高」是很難比穩，不是誤觸）；送出去收不回來的鍵配上不用準備的手勢
     if spec.get("risk") == "high" and spec.get("category") != "fingers":
         out.append(Conflict("warn", "risk", "誤觸風險高：" + (spec.get("risk_note") or "很容易無意間比出來")))
-    act = cfg.actions.get(action)
-    if act is not None and act.type == "hotkey" and _set(act.keys) in DANGEROUS_KEYS and not spec.get("clutch"):
-        out.append(Conflict("warn", "danger", f"「{act.label}」會送 {shown(act.keys)}（送出去收不回來），「{name}」又不用先準備："
-                            "比錯一次就送出去了。建議換成要先準備的（向上滑之類），或調鈍一點"))
+    # 有後果的動作（送 DANGEROUS_KEYS 的鍵、貼上／復原、內建工具組標 danger 的）配上不用準備的手勢：規則只在
+    # registry.careful_reason／prep_problem（P8 的精靈也只推薦過得了它的）
+    careful = registry.careful_reason(action, cfg) if action in cfg.actions else ""
+    if careful and not spec.get("risk") == "high" and registry.prep_problem(gid, spec, registry.effective_hold(gid, spec, cfg)):
+        out.append(Conflict("warn", "danger", f"{careful}，「{name}」又不用先準備：比錯一次就送出去了。"
+                            "建議換成要先準備的（向上滑之類），或調鈍一點（停 1 秒以上）"))
     return out
 
 
@@ -613,7 +615,7 @@ def _type_text(a: Any) -> str:
     if a.type == "hotkey":
         return "送 " + shown(a.keys)
     return {"url": "網址", "open": "開啟", "command": "CLI／程式", "menu": "選單", "media": "媒體",
-            "ui": "GestureToy"}.get(a.type, a.type)
+            "ui": "GestureToy", "mouse": "滑鼠側鍵"}.get(a.type, a.type)  # mouse.*：P6 的上一頁／下一頁
 
 
 def _gesture_trigger(cfg: Any, key: str, aid: str, catalog: dict, conflicts: dict) -> dict:
