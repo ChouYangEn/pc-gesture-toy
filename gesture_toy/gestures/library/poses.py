@@ -121,7 +121,3 @@ class PoseClassifier:
             return "pose.call_me" if thumb == "ext" else None
         return None
 
-
-def classify_once(g: HandGeometry) -> str | None:
-    """沒有記憶的單格分類（錄自訂姿勢時檢查衝突用）。"""
-    return PoseClassifier().classify(g)[0]

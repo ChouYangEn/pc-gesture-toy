@@ -367,12 +367,13 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
 window = "sidebar"     # sidebar＝貼在主螢幕右邊、整個高度（預設）| app＝一般小視窗 | fullscreen＝全螢幕
 sidebar_width = 440    # 側邊欄的寬度，單位是「100% 縮放時的像素」；Windows 縮放 150% 時實際是 660 個像素
 layout = "orbs"        # orbs＝右邊一排球（預設）| grid＝舊的方塊格（配 window = "app" 最好看）
+effects = "light"      # light＝效能優先（預設：畫面靜止，沒有一直在動的裝飾）| full＝會動的背景、呼吸的光（比較吃 CPU／GPU）
 ```
 
 - 側邊欄：開 Edge／Chrome 的 app 視窗時先用參數告訴它位置，視窗一出現再用 Win32 把它**精確貼齊**
   主螢幕工作區（扣掉工作列）的右邊；每次叫出來都會重新貼齊（換過解析度、被拖走都會回去）。
 - 只會搬 GestureToy 自己開的那個視窗；找不到 Edge／Chrome、退回成預設瀏覽器的一般分頁時，**不會**去動你的瀏覽器。
-- `layout` 改了存檔馬上生效；`window` 要重新啟動。
+- `layout`、`effects` 改了存檔馬上生效；`window` 要重新啟動。
 
 ### 手勢綁定也是資料
 

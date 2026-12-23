@@ -64,9 +64,6 @@ class FakeBackend(MediaBackend):
                 self.current = ""
         self._notify()
 
-    def set_current(self, app_id: str) -> None:
-        self.current = app_id
-        self._notify()
 
     def session(self, app_id: str) -> FakeSession:
         return self._sessions[app_id]

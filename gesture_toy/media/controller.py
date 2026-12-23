@@ -656,9 +656,6 @@ class MediaController:
             self._timer.daemon = True
             self._timer.start()
 
-    def publish_now(self) -> None:
-        """馬上推一次（設定改了、網頁剛連上）。"""
-        self._publish_now()
 
     def _publish_now(self) -> None:
         with self._lock:

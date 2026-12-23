@@ -260,7 +260,3 @@ class HandTracker:
 def _with_hand(ev: Event, hand: str) -> Event:
     return Event(ev.kind, ev.t, ev.gesture, ev.reason, {**ev.data, "hand": hand})
 
-
-def palm_distance(a: HandFrame, b: HandFrame) -> float:
-    (ax, ay), (bx, by) = a.palm_center, b.palm_center
-    return math.hypot(ax - bx, ay - by)

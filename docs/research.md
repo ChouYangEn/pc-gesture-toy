@@ -204,6 +204,39 @@
 （`GESTURE_TOY_TEST_MODEL`）時再加一條真的 MediaPipe：程式畫的遠、小的手，640 寬找得到的格子不比 1280 寬少。
 **加任何一條擋手的規則、任何掛在每一格上的東西之前先跑上面的工具**；數字真的要變，先跟擁有者說。
 
+## 畫面的效能（2026-12-23）
+
+擁有者在 Windows 上試 v0.4.0：「用起來超級卡超級當，我沒有要你作精美的畫面，然後犧牲整體的速度」。
+`node tools/page_perf.cjs <python>` 真的起 GestureToy、用 headless Chromium（沒有 GPU，全部軟體畫：當「最壞的那一台」）量三個情境。
+CPU 是一顆核心的 %（不節流）；fps 與主執行緒是 CPU 節流 ×4。
+
+| | 改之前（c552a16） | 改之後 |
+|---|---|---|
+| 收著不動、鏡頭關：Chromium CPU | 106% | 3% |
+| 　正在跑的動畫／每秒重算樣式 | 9 個／32 次 | 0 個／2 次 |
+| 手在動（合成的手）：Chromium CPU | 115% | 34% |
+| 　fps（p95 一格） | 29（50 ms） | 60（17 ms） |
+| 練習場：Chromium CPU | 135% | 66% |
+| 　fps（p95 一格）／long task | 13（117 ms）／13 個共 758 ms | 55（33 ms）／0 個 |
+| 從一條光展開（0.9 秒裡畫出幾格） | 43 | 59 |
+| Python 每一格（`tools/area_perf_compare.py`） | 0.10 ms | 0.10 ms（本來就不是它） |
+| server → 網頁：鏡頭開著、沒有手 | detector 10 筆／秒 | 0 筆（不變就不推） |
+| server → 網頁：手在動 | 19 筆／秒、16 KB／秒 | 19 筆／秒、16 KB／秒（本來就不多） |
+
+原因照大小排：
+
+1. **一直在動的背景**：一片 7106×1956 的格子地板（遮罩＋透視）一直往前走、三團 700 px 的光一直飄、標題的 `drop-shadow` 一直閃——
+   收著不動也每一格重畫、每秒重算 32 次樣式。現在預設是靜止的，會動的只在 `[app] effects = "full"`。
+2. **18 個 `backdrop-filter`**（每一列選項、那一排球的底、每一個疊層）＋兩個 `filter: blur`：底下一有東西動就整塊重新模糊。全部拿掉，底色不透明一點。
+3. **不管有沒有事都一秒 60 格的 render 迴圈**：每一格重畫兩個 canvas（帶 `shadowBlur`）、重寫狀態、問版面（`getBoundingClientRect`、
+   `getComputedStyle`）——骨架一秒最多才來 15 次。現在最多 20 fps、沒事時睡覺（半秒看一次）、骨架沒換不重畫。
+4. **每一格沒比較就寫 DOM**：練習場光是手指長條的 `data-tone` 每秒寫 195 次，長條與偵測範圍的點還掛著 `height`／`left` 的 transition
+   （兩次更新之間每一格重排版面）。現在先比較再寫，transition 拿掉。
+5. **鏡頭開著、沒有手**時 server 照樣每秒推 10 筆一模一樣的 detector（只有時鐘在走），網頁每一筆都醒來。現在不變就不推。
+
+沒量到的：真的 WebView2、真的顯示卡（有 GPU 時模糊便宜很多，所以上面的倍數在擁有者的機器上會小一點；方向一樣）。
+守門：`tests/test_web_lean.py`（CSS 與節拍的規則）、`tests/test_perf_budget.py::test_detector_events_are_only_sent_when_something_changed`。
+
 ## 本機 server 的安全
 
 - DNS rebinding 的說明與防法：[GitHub Blog](https://github.blog/security/application-security/dns-rebinding-attacks-explained-the-lookup-is-coming-from-inside-the-house/)、

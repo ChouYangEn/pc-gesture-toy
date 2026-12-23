@@ -38,7 +38,7 @@ from __future__ import annotations
 import math
 from collections import deque
 from dataclasses import dataclass
-from typing import Iterable, Mapping
+from typing import Mapping
 
 from .landmarks import INDEX_MCP, INDEX_TIP, MIDDLE_TIP, RING_TIP, THUMB_TIP, HandFrame
 from .library.tracking import OneEuro
@@ -503,6 +503,3 @@ class Navigator:
         self.point_sent = None
         self.point_hist.clear()
 
-
-def events_public(events: Iterable[NavEvent]) -> list[dict]:
-    return [e.public() for e in events]

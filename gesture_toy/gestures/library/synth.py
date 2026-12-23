@@ -412,8 +412,6 @@ def glitch(frames: Sequence[Frame], prob: float, amount: float = 0.6, seed: int 
     return out
 
 
-def shift_time(frames: Iterable[Frame], dt: float) -> list[Frame]:
-    return [replace(f, t=f.t + dt) for f in frames]
 
 
 def drop_every(frames: Sequence[Frame], every: int = 3, offset: int = 0) -> list[Frame]:
@@ -449,25 +447,6 @@ def drop_bursts(frames: Sequence[Frame], per_second: float = 0.5, length: tuple[
     return out
 
 
-def pan(frames: Sequence[Frame], t0: float, t1: float, dx: float, dy: float) -> list[Frame]:
-    """鏡頭（或筆電螢幕）在動：``t0``～``t1`` 之間所有的點一起平移到 (``dx``, ``dy``)（正規化座標；之後保持）。"""
-    def k_at(t: float) -> float:
-        if t <= t0:
-            return 0.0
-        if t >= t1:
-            return 1.0
-        return smoothstep((t - t0) / (t1 - t0))
-
-    out = []
-    for f in frames:
-        k = k_at(f.t)
-        if not k or not f.hands:
-            out.append(f)
-            continue
-        hands = tuple(Hand(tuple((x + dx * k, y + dy * k, z) for x, y, z in h.landmarks), h.handedness, h.score)
-                      for h in f.hands)
-        out.append(replace(f, hands=hands))
-    return out
 
 
 def mirror(frames: Iterable[Frame]) -> list[Frame]:
