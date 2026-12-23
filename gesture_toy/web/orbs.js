@@ -344,6 +344,7 @@
       const cat = menu.category && menu.category !== menu.label ? menu.category : '';
       sub.textContent = [cat, menu.hint, (menu.items || []).length + ' 項'].filter(Boolean).join(' · ');
       head.append(title, sub);
+      if (window.GTMedia) window.GTMedia.mount(core, menu, head); // 媒體球：最上面一張「正在播放」（media.js）
 
       let n = 0;
       (menu.items || []).forEach((id) => {

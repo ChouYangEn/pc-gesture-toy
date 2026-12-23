@@ -357,6 +357,54 @@ def check_optional(r: Report) -> None:
             check_webview_runtime(r, mod)
 
 
+def check_media(r: Report, *, system: str = os.name) -> None:
+    """媒體控制（PyWinRT，Windows 才有）：只 import（載入 projection 的表格），不連系統的媒體服務。
+    exe 裡載不起來＝打包漏了表格（packaging/gesture_toy.spec、docs/media.md「打包」）。"""
+    from .platform.media_smtc import PACKAGE, import_problem
+
+    if system != "nt":
+        r.add(INFO, f"Media control ({PACKAGE}) is Windows-only; here the media keys are the only way.")
+        return
+    check_uia(r)
+    problem = import_problem()
+    if not problem:
+        try:
+            version = metadata.version(PACKAGE)
+        except metadata.PackageNotFoundError:
+            version = "?"
+        r.add(OK, f"Media control: {PACKAGE} {version} loads its projection tables")
+    elif paths.frozen():
+        r.add(FAIL, f"Media control does not load in the app: {problem}",
+              "The build must install requirements.txt (winrt-Windows.Media.Control) before running PyInstaller.")
+    else:
+        r.add(WARN, f"Media control is not available: {problem}", "The media keys still work.")
+
+
+def check_uia(r: Report) -> None:
+    """UI Automation（按 YouTube 自己的「略過」）：comtypes 在一條丟掉的執行緒裡 import（它一 import 就初始化那條執行緒的 COM），
+    不建任何 COM 物件。"""
+    box: dict = {}
+
+    def load() -> None:
+        try:
+            import comtypes
+
+            box["version"] = getattr(comtypes, "__version__", "?")
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = exc
+
+    t = threading.Thread(target=load, name="selftest-uia", daemon=True)
+    t.start()
+    t.join(10)
+    if "version" in box:
+        r.add(OK, f"UI Automation: comtypes {box['version']} imports (pressing YouTube's own Skip button)")
+    elif paths.frozen():
+        r.add(FAIL, f"UI Automation does not load in the app: {box.get('error', 'timed out')!r}")
+    else:
+        r.add(WARN, f"UI Automation is not available: {box.get('error', 'timed out')!r}",
+              "Only pressing YouTube's Skip button needs it; run start.bat to install comtypes.")
+
+
 def check_webview_runtime(r: Report, webview) -> None:
     """pywebview 在 Windows 上靠 pythonnet（.NET）＋ WebView2 的組件開視窗：打包最容易漏的就是這兩樣。
 
@@ -450,6 +498,7 @@ def run(*, report: Path | None = None, say: Callable[[str], None] = print, home:
             guarded("server", check_server, cfg)
         guarded("camera", check_camera, home)
         guarded("optional", check_optional)
+        guarded("media", check_media)
         out("")
         took = time.monotonic() - t0
         if r.failed:

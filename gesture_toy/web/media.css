@@ -1,0 +1,137 @@
+/* 媒體控制（media.js）：媒體球的「正在播放」、選單最上面的「正在播放」卡片、收起時的小點。 */
+
+/* ---------------------------------------------------------------- 媒體球：在播＝等化器＋一圈淡光；暫停＝暫停記號 */
+.m-eq {
+  position: absolute; z-index: 3; pointer-events: none;
+  /* 球的右下角（左下角是數字鍵） */
+  left: calc(50% + var(--orb) * .28); top: calc(50% + var(--orb) * .2);
+  height: 16px; min-width: 18px; padding: 3px 4px; border-radius: 999px;
+  display: flex; align-items: flex-end; justify-content: center; gap: 2px;
+  background: #0b0d1c; border: 1px solid color-mix(in srgb, var(--pink) 55%, rgba(255, 255, 255, .16));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pink) 45%, transparent);
+}
+.m-eq i {
+  display: block; width: 2px; height: 100%; border-radius: 1px; background: var(--pink);
+  transform-origin: 50% 100%; transform: scaleY(.45);
+}
+.m-playing .m-eq i { animation: m-eq 1.05s ease-in-out infinite; }
+.m-playing .m-eq i:nth-child(2) { animation-duration: .8s; animation-delay: -.3s; }
+.m-playing .m-eq i:nth-child(3) { animation-duration: 1.25s; animation-delay: -.6s; }
+@keyframes m-eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+
+/* 暫停：中間那條收起來，剩兩條＝「❚❚」，顏色淡一點 */
+.m-paused .m-eq { border-color: rgba(255, 255, 255, .16); box-shadow: none; gap: 3px; }
+.m-paused .m-eq i { background: var(--muted); transform: scaleY(.85); }
+.m-paused .m-eq i:nth-child(2) { display: none; }
+
+/* 在播：球外面一圈很淡、慢慢呼吸的光（跟打開時那圈會轉的光分開，不搶） */
+.m-ring {
+  position: absolute; left: 50%; top: 50%; pointer-events: none; border-radius: 50%;
+  width: calc(var(--orb) + 12px); height: calc(var(--orb) + 12px); margin: calc((var(--orb) + 12px) / -2);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pink) 40%, transparent), 0 0 18px 2px color-mix(in srgb, var(--pink) 28%, transparent);
+  opacity: 0; transform: scale(var(--mag));
+}
+.m-playing .m-ring { opacity: .75; animation: m-breathe 2.6s ease-in-out infinite; }
+@keyframes m-breathe { 50% { opacity: .3; } }
+
+/* 少一點動畫（prefers-reduced-motion，或 media.js 加的 m-static）：記號一樣，但都不動 */
+.m-static .m-eq i, .m-static .m-ring { animation: none !important; }
+.m-static .m-eq i:nth-child(1) { transform: scaleY(.55); }
+.m-static .m-eq i:nth-child(2) { transform: scaleY(1); }
+.m-static .m-eq i:nth-child(3) { transform: scaleY(.75); }
+@media (prefers-reduced-motion: reduce) {
+  .m-eq i, .m-ring, .edge-strip::before { animation: none !important; }
+  .m-playing .m-eq i:nth-child(1) { transform: scaleY(.55); }
+  .m-playing .m-eq i:nth-child(2) { transform: scaleY(1); }
+  .m-playing .m-eq i:nth-child(3) { transform: scaleY(.75); }
+}
+
+/* 收成右邊一條：在播的話，下面一個粉紅的小點（上面的紅點是鏡頭） */
+.edge-strip::before {
+  content: ""; position: absolute; bottom: 2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%;
+  background: var(--pink); box-shadow: 0 0 6px var(--pink); opacity: 0; z-index: 1;
+}
+body[data-media="playing"] .edge-strip::before { opacity: 1; animation: m-breathe 2.6s ease-in-out infinite; }
+
+/* ---------------------------------------------------------------- 「正在播放」卡片（媒體球的選項最上面） */
+.m-card {
+  margin: 12px 0 4px -6px; padding: 10px 12px 9px; border-radius: 16px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 16%, rgba(20, 22, 44, .92)), rgba(12, 13, 28, .92));
+  border: 1px solid color-mix(in srgb, var(--c) 30%, rgba(255, 255, 255, .08));
+  box-shadow: 0 14px 30px -18px color-mix(in srgb, var(--c) 70%, transparent);
+  display: grid; gap: 8px;
+}
+.o-stack.pop .m-card { animation: o-head-in var(--spring-soft-ms) var(--spring-soft) backwards; animation-delay: 40ms; }
+.m-top { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; align-items: center; }
+.m-art {
+  width: 48px; height: 48px; border-radius: 10px; overflow: hidden;
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--c) 40%, #12142a), #080914);
+  border: 1px solid rgba(255, 255, 255, .1);
+}
+.m-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.m-words { display: grid; gap: 2px; min-width: 0; }
+.m-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-card.is-empty .m-title { font-weight: 600; color: var(--muted); }
+
+.m-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.m-track {
+  position: relative; height: 14px; padding: 0; border: 0; background: none; cursor: pointer; outline: none;
+}
+.m-track::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .1); }
+.m-fill {
+  position: absolute; left: 0; right: 0; top: 6px; height: 3px; border-radius: 2px; transform-origin: 0 50%; transform: scaleX(0);
+  background: linear-gradient(90deg, var(--c), color-mix(in srgb, var(--c) 50%, white)); transition: transform 1s linear;
+}
+.m-track:disabled { cursor: default; }
+.m-track:focus-visible::before { box-shadow: 0 0 0 2px rgba(255, 255, 255, .5); }
+.m-time { font: 600 10px/1 var(--mono); color: var(--muted); white-space: nowrap; text-align: right; }
+
+.m-keys { display: flex; align-items: center; gap: 3px; }
+.m-btn {
+  position: relative; flex: none; width: 30px; height: 30px; padding: 0; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .05); color: var(--text); cursor: pointer;
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.m-btn .ico { width: 16px; height: 16px; }
+.m-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 30%, transparent); border-color: color-mix(in srgb, var(--c) 60%, transparent); }
+.m-btn:active:not(:disabled) { transform: scale(.92); }
+.m-btn:focus-visible { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: 1px; }
+.m-btn:disabled { opacity: .32; cursor: default; }
+.m-btn.is-main { width: 36px; height: 36px; background: color-mix(in srgb, var(--c) 34%, rgba(20, 22, 44, .9)); border-color: color-mix(in srgb, var(--c) 60%, transparent); }
+.m-btn.is-main .ico { width: 18px; height: 18px; }
+/* 只有快捷鍵做得到（會短暫切到那個視窗）：右上角一個小點 */
+.m-btn.is-keys::after {
+  content: ""; position: absolute; right: 1px; top: 1px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--amber); box-shadow: 0 0 4px var(--amber);
+}
+.m-speed { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.m-small { width: 24px; height: 24px; }
+.m-small .ico { width: 13px; height: 13px; }
+.m-rate { width: auto; min-width: 32px; padding: 0 5px; border-radius: 999px; font: 700 11px/1 var(--mono); }
+
+.m-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.m-target { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); min-width: 0; flex: none; }
+.m-target > span { white-space: nowrap; }
+.m-select {
+  max-width: 150px; min-width: 0; padding: 3px 6px; border-radius: 8px; font: inherit; font-size: 11.5px; color: var(--text);
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12);
+}
+.m-select option { background: #12142a; color: var(--text); }
+/* 「略過」：YouTube 自己的「略過」出現了才亮（琥珀色），平常是暗的 */
+.m-skipbtn {
+  flex: none; height: 24px; padding: 0 10px; border-radius: 999px; font: 700 11px/1 var(--font); cursor: pointer;
+  color: var(--muted); background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1);
+}
+.m-skipbtn:disabled { cursor: default; opacity: .5; }
+.m-skipbtn.is-ready {
+  opacity: 1; color: #1a1200; background: var(--amber); border-color: var(--amber);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--amber) 60%, transparent);
+}
+.m-skipbtn:focus-visible { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: 1px; }
+.m-note { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.m-note.is-bad { color: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+  .m-fill, .m-btn { transition: none; }
+  .o-stack.pop .m-card { animation: none; }
+}

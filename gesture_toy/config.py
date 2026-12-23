@@ -24,6 +24,10 @@ from .gestures import registry
 from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
 from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
 from .lab.air_mouse import MAPPINGS, AirMouseConfig
+from .media.common import KEY_OPS as MEDIA_KEY_OPS
+from .media.common import SEEK_LIMITS, SPEED_LIMITS, TARGET_RE, MediaConfig
+from .media.skip import MAX_NAME_LEN as SKIP_NAME_LEN
+from .media.skip import MAX_NAMES as SKIP_MAX_NAMES
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
@@ -52,7 +56,7 @@ LAYOUTS = ("orbs", "grid")                       # orbs＝右邊一排球；grid
 SHELLS = ("auto", "webview", "browser")          # 畫面住在哪種視窗（→ gesture_toy/shell）
 DOCKS = ("edge", "tray", "minimize")             # 收起時：縮成右邊一條｜藏到系統匣｜縮到工作列
 START_VIEWS = ("status", "rail")                 # 啟動時：狀態那一疊打開（鏡頭狀態、手勢）｜只有一排球
-TOP_LEVEL = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse", "launcher", "actions")
+TOP_LEVEL = ("app", "camera", "gestures", "gesture_box", "navigation", "air_mouse", "launcher", "actions", "media")
 
 COMMON_FIELDS = ("id", "type", "label", "icon", "color", "category", "hint")
 TYPE_FIELDS = {
@@ -94,11 +98,11 @@ class Action:
     private: bool = False     # 無痕／InPrivate／私密視窗
     path: str = ""
     items: tuple[str, ...] = ()
-    op: str = ""  # 只有內建的 ui.* 用
+    op: str = ""  # 只有內建的 ui.*、media.* 用（type = "ui"｜"media"）
 
     @property
     def builtin(self) -> bool:
-        return self.type == "ui"
+        return self.type in ("ui", "media")
 
     def detail(self) -> str:
         """給 UI 顯示的一行說明（不是拿來執行的）。"""
@@ -148,6 +152,27 @@ BUILTIN_ACTIONS: dict[str, Action] = {
     "ui.practice": Action("ui.practice", "ui", "練習場", icon="target", op="practice", category="GestureToy",
                           hint="練習手勢：看得到偵測到什麼，不會真的執行"),
 }
+
+# ---- 媒體控制（gesture_toy/media；[media] 決定控制哪一個、倒退／快轉幾秒、加速一次多少）----
+# 先用 Windows 的媒體控制（Chrome 在背景也行）；做不到的動作可以退回那個程式自己的快捷鍵（[media] fallback_keys）。
+_MEDIA = (
+    ("play_pause", "播放／暫停", "play-pause", "控制正在播的那一個（YouTube、Spotify…），不必切過去"),
+    ("next", "下一首", "next", ""),
+    ("prev", "上一首", "prev", ""),
+    ("seek_back", "倒退", "arrow-left", "倒退幾秒（[media] seek_seconds）"),
+    ("seek_forward", "快轉", "arrow-right", "快轉幾秒（[media] seek_seconds）"),
+    ("faster", "加速", "chevron-up", "播放速度快一點（[media] speed_step）"),
+    ("slower", "減速", "chevron-down", "播放速度慢一點"),
+    ("speed_reset", "正常速度", "refresh", "播放速度回到 1×"),
+    ("target_next", "換控制的播放器", "headphones", "自動 → Chrome → Spotify → …（這次啟動有效）"),
+    ("press_skip", "按「略過」", "next", "YouTube 自己出現「略過」按鈕時幫你按一下（廣告照樣先播到可以略過）"),
+)
+MEDIA_ACTIONS: dict[str, Action] = {
+    f"media.{op}": Action(f"media.{op}", "media", label, icon=icon, color="#f472b6", category="媒體", hint=hint, op=op)
+    for op, label, icon, hint in _MEDIA
+}
+BUILTIN_ACTIONS.update(MEDIA_ACTIONS)
+RESERVED_PREFIXES = ("ui.", "media.")  # 內建動作的 id；自己的動作不能用
 
 
 @dataclass(frozen=True)
@@ -199,6 +224,7 @@ class Config:
     gesture_params: dict[str, dict[str, float]] = field(default_factory=dict)  # [gestures.params]：逐個手勢的參數
     navigation: NavConfig = NavConfig()              # [navigation]：捏住上下選、快速捏一下進入（gestures/navigator.py）
     air_mouse: AirMouseConfig = AirMouseConfig()     # [air_mouse]：實驗室的空中滑鼠（lab/air_mouse.py），預設關
+    media: MediaConfig = MediaConfig()               # [media]：媒體控制（gesture_toy/media）
 
     def bound_gestures(self) -> set[str]:
         """有綁動作的手勢（正式名稱、不含手）：手勢庫只評估這些。"""
@@ -268,6 +294,7 @@ class Config:
                           "margin_x": self.air_mouse.margin_x, "margin_y": self.air_mouse.margin_y,
                           "right_click": self.air_mouse.right_click, "scroll": self.air_mouse.scroll,
                           "hotkey": [keymod.display(k) for k in self.air_mouse.hotkey]},
+            "media": self.media.public(),
             "source": self.source.name if self.source else "",
         }
 
@@ -500,6 +527,47 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     )
 
 
+MEDIA_FIELDS = ("target", "seek_seconds", "speed_step", "fallback_keys", "auto_press_skip", "skip_names")
+
+
+def _media(tbl: dict, p: _P) -> MediaConfig:
+    """[media]：控制哪一個播放器（auto｜app id｜apps.py 的名字）、倒退／快轉幾秒、加速一次多少、哪些動作可以退回快捷鍵。"""
+    w = "[media]"
+    _unknown(tbl, MEDIA_FIELDS, w, p)
+    d = MediaConfig()
+    target = _get(tbl, "target", str, d.target, w, p).strip() or d.target
+    if not TARGET_RE.match(target):
+        p.add(f"{w}.target", f"要是 \"auto\" 或播放器的 app id（最多 256 字、不能有控制字元），現在是 {target!r}")
+        target = d.target
+    fallback: tuple[str, ...] = d.fallback_keys
+    raw = tbl.get("fallback_keys", False)
+    if isinstance(raw, bool):
+        fallback = MEDIA_KEY_OPS if raw else ()
+    elif isinstance(raw, list) and all(isinstance(x, str) for x in raw):
+        bad = [x for x in raw if x not in MEDIA_KEY_OPS]
+        for x in bad:
+            hint = difflib.get_close_matches(x, list(MEDIA_KEY_OPS), n=1)
+            p.add(f"{w}.fallback_keys", f"不認得的動作 {x!r}（可以寫 {' | '.join(MEDIA_KEY_OPS)}）"
+                  + (f"（是不是 {hint[0]!r}？）" if hint else ""))
+        fallback = tuple(x for x in MEDIA_KEY_OPS if x in raw) if not bad else ()
+    else:
+        p.add(f"{w}.fallback_keys", f"要是 true／false，或動作名稱的 list（例如 [\"faster\", \"slower\"]），現在是 {raw!r}")
+    names = _str_list(tbl, "skip_names", w, p)
+    names = tuple(" ".join(n.split()) for n in names)
+    if len(names) > SKIP_MAX_NAMES or any(not n or len(n) > SKIP_NAME_LEN or not TARGET_RE.match(n) for n in names):
+        p.add(f"{w}.skip_names", f"最多 {SKIP_MAX_NAMES} 個名字、每個 1～{SKIP_NAME_LEN} 字（YouTube「略過」按鈕上的字，"
+              "例如 [\"略過\", \"Skip\"]；不寫＝內建的那一組）")
+        names = ()
+    return MediaConfig(
+        target=target,
+        seek_seconds=_get(tbl, "seek_seconds", float, d.seek_seconds, w, p, lo=SEEK_LIMITS[0], hi=SEEK_LIMITS[1]),
+        speed_step=_get(tbl, "speed_step", float, d.speed_step, w, p, lo=SPEED_LIMITS[0], hi=SPEED_LIMITS[1]),
+        fallback_keys=fallback,
+        auto_press_skip=_get(tbl, "auto_press_skip", bool, d.auto_press_skip, w, p),
+        skip_names=names,
+    )
+
+
 GESTURE_SUBTABLES = ("bindings", "params")  # [gestures] 底下的兩張表：綁定、逐個手勢的參數
 
 
@@ -530,8 +598,8 @@ def _action(i: int, tbl: Any, p: _P) -> Action | None:
         p.add(where, f"id 要是小寫英數字與 - _ .（最多 64 字），現在是 {aid!r}")
         return None
     where = f"[[actions]] id={aid!r}"
-    if aid.startswith("ui."):
-        p.add(where, "ui. 開頭是保留給內建動作的（ui.show／ui.hide／ui.toggle）")
+    if aid.startswith(RESERVED_PREFIXES):
+        p.add(where, "ui.、media. 開頭是保留給內建動作的（ui.show、media.play_pause…）")
         return None
     atype = tbl.get("type")
     if atype not in USER_TYPES:
@@ -649,6 +717,7 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     detector = _detector(gest, p)
     navigation = _navigation(section("navigation"), p)
     air_mouse = _air_mouse(section("air_mouse"), p)
+    media = _media(section("media"), p)
     if air_mouse.hotkey and app.summon_hotkey and set(air_mouse.hotkey) == set(app.summon_hotkey):
         p.add("[air_mouse].hotkey", "跟 [app].summon_hotkey 一樣了，換一組")
 
@@ -700,7 +769,7 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
         raise ConfigError(list(p), source)
     return Config(app=app, camera=camera, detector=detector, bindings=bindings,
                   actions=all_actions, launcher=launcher, source=source, gesture_box=box,
-                  gesture_params=gesture_params, navigation=navigation, air_mouse=air_mouse)
+                  gesture_params=gesture_params, navigation=navigation, air_mouse=air_mouse, media=media)
 
 
 def _bindings(raw: Any, all_actions: dict[str, Action], p: _P) -> dict[str, str]:

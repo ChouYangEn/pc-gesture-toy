@@ -166,6 +166,13 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/settings/import/apply"),
         (("POST",), "/api/settings/backups/restore"),
         (("POST",), "/api/settings/browse"),
+        # 媒體控制：只收固定的 op／數字、清單上的播放器；縮圖只從記憶體送（→ docs/security.md「媒體控制」）
+        (("GET",), "/api/media"),
+        (("POST",), "/api/media/command"),
+        (("POST",), "/api/media/target"),
+        (("GET",), "/api/media/thumbnail"),
+        # YouTube 的「略過」：只看有沒有（按是 /api/media/command 的 press_skip，或內建動作 media.press_skip）
+        (("GET",), "/api/media/skip"),
         ((), "/static"),
     }
     for path in ("/docs", "/redoc", "/openapi.json", "/api/run", "/api/exec", "/api/open"):

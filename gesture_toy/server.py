@@ -14,6 +14,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,10 @@ from .actions import UnknownAction
 from .events import CLOSE
 from .gestures import registry
 from .icons import MEDIA_TYPES, IconError
+from .media import OPS as MEDIA_OPS
+from .media import SKIP_OP as MEDIA_SKIP_OP
+from .media import VALUE_OPS as MEDIA_VALUE_OPS
+from .media import MediaError
 from .platform import dialogs
 from .runtime import GestureError, Runtime
 from .settings import SettingsError
@@ -389,6 +394,61 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         except GestureError as exc:
             return _gesture_error(exc)
         return JSONResponse({"air_mouse": state})
+
+    # ------------------------------------------------------------ 媒體控制（gesture_toy/media；→ docs/security.md「媒體控制」）
+    # 只收固定的 op 與數字、或清單上的播放器；要按什麼鍵、切到哪個視窗全是程式裡寫死的（media/apps.py）
+
+    @app.get("/api/media", dependencies=guarded)
+    async def media_state() -> dict:
+        """控制誰、現在播什麼（標題、時間、速度）、每個動作做不做得到、有哪些播放器、球上顯示什麼。"""
+        return await run_in_threadpool(rt.media.snapshot)
+
+    @app.post("/api/media/command", dependencies=guarded)
+    async def media_command(request: Request) -> JSONResponse:
+        """``{"op": "<media.OPS 之一>"}``，或 ``{"op": "seek_to"|"rate", "value": 數字}``（範圍在 media.VALUE_OPS）。"""
+        body = await _json(request)
+        op, value = body.get("op"), body.get("value")
+        ops = (*MEDIA_OPS, MEDIA_SKIP_OP, *MEDIA_VALUE_OPS)
+        if set(body) - {"op", "value"} or not isinstance(op, str) or op not in ops:
+            raise HTTPException(status_code=422, detail=f"op must be one of {ops}")
+        if op in MEDIA_VALUE_OPS:
+            lo, hi = MEDIA_VALUE_OPS[op]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                    or not lo <= value <= hi:
+                raise HTTPException(status_code=422, detail=f"value must be a number from {lo} to {hi}")
+            value = float(value)
+        elif value is not None:
+            raise HTTPException(status_code=422, detail=f"op {op!r} takes no value")
+        result = await run_in_threadpool(rt.media.run, op, value, "ui")
+        return JSONResponse({**result.public(), "media": await run_in_threadpool(rt.media.snapshot)})
+
+    @app.get("/api/media/skip", dependencies=guarded)
+    async def media_skip() -> dict:
+        """現在 YouTube 有沒有出現「略過」按鈕（只看、不按；卡片開著時用來把「略過」點亮）。沒有參數。"""
+        return await run_in_threadpool(rt.media.skip.probe)
+
+    @app.post("/api/media/target", dependencies=guarded)
+    async def media_target(request: Request) -> JSONResponse:
+        """``{"target": "auto" | 清單上的播放器 id | media/apps.py 的名字}``：換控制的播放器（這次啟動有效）。"""
+        body = await _json(request)
+        target = body.get("target")
+        if set(body) - {"target"} or not isinstance(target, str) or not 0 < len(target) <= 256:
+            raise HTTPException(status_code=422, detail='body must be {"target": "auto" | <player id>}')
+        try:
+            snap = await run_in_threadpool(rt.media.set_target, target)
+        except MediaError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        return JSONResponse(snap)
+
+    @app.get("/api/media/thumbnail", dependencies=guarded)
+    async def media_thumbnail() -> Response:
+        """現在控制的那個播放器的縮圖：只從記憶體送（不寫檔），種類看檔頭決定，跟自己的圖示一樣用 sandbox 的 CSP。"""
+        got = await run_in_threadpool(rt.media.thumbnail)
+        if got is None:
+            raise HTTPException(status_code=404, detail="no thumbnail")
+        data, kind = got
+        return Response(data, media_type=kind, headers={"content-security-policy": ICON_CSP.decode("ascii"),
+                                                        "content-disposition": "inline; filename=thumbnail"})
 
     @app.post("/api/ui/hide", dependencies=guarded)
     async def ui_hide() -> dict:

@@ -60,6 +60,7 @@ class Dispatcher:
         self.hide_delay = hide_delay
         self._lock = threading.Lock()
         self._running: set[str] = set()
+        self.media = None  # 媒體控制（gesture_toy/media.MediaController）；runtime 接上，type = "media" 的內建動作用它
 
     def run(self, action_id: str, source: str = "ui") -> ActionResult:
         action = self.get_config().action(action_id)
@@ -117,6 +118,13 @@ class Dispatcher:
             if source != "ui":
                 self.ui.ui_show(menu=a.id, source=source)
             return self._result(a, source, True, "", ui={"open_menu": a.id})
+
+        if a.type == "media":
+            # 內建的 media.*：控制正在播的 YouTube／Spotify…（先用 Windows 的媒體控制，做不到才退；→ media/controller.py）
+            if self.media is None:
+                return self._result(a, source, False, "媒體控制沒有接上")
+            r = self.media.run(a.op, source=source)
+            return self._result(a, source, r.ok, r.message)
 
         if a.type == "ui":
             if a.op == "show":

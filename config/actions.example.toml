@@ -108,6 +108,24 @@ scroll = false              # 食指＋中指上下移動＝捲動（還不穩�
 idle_off = 0                # 手不見幾「分鐘」就自動關掉；0＝不關（手不見只是暫停）
 hotkey = ["ctrl", "alt", "m"]   # 開始／停止
 
+[media]
+# 媒體控制：控制正在播的 YouTube（Chrome／Edge）、Spotify、媒體播放器……不必切過去，視窗在背景也行（docs/media.md）。
+# 用的是 Windows 的媒體控制（工作列音量旁邊那張「正在播放」）。內建動作可以放進選單、綁到手勢：
+#   media.play_pause  media.next  media.prev  media.seek_back  media.seek_forward
+#   media.faster  media.slower  media.speed_reset  media.target_next（換控制的播放器：自動 → Chrome → Spotify → …）
+# 媒體球（選項裡有這些動作或媒體鍵的選單）在播的時候會有一個跳動的小等化器。**不做跳過或擋廣告。**
+target = "auto"             # auto＝正在播的那一個 | 播放器的 app id（例如 "Spotify.exe"）| chrome | msedge | spotify | vlc | wmp
+seek_seconds = 10           # 倒退／快轉一次幾秒（1～300）
+speed_step = 0.25           # 加速／減速一次多少倍（0.05～1）
+fallback_keys = false       # Windows 做不到的（YouTube 改速度、沒有註冊的 VLC 3）改按那個程式自己的快捷鍵：
+                            # 會短暫切到那個視窗、按完再切回來。true＝全部 | false | 只開某幾個，例如
+                            # ["faster", "slower", "speed_reset"]
+# YouTube 的「略過」：內建動作 media.press_skip（綁手勢、放進選單）＝YouTube 自己出現「略過」按鈕時替你按一下。
+# 廣告照樣先播；不擋、不提早跳過、不靜音、不改速度——只透過 Windows 的無障礙功能（UI Automation）按那一顆按鈕。
+auto_press_skip = false     # 只會按 YouTube 自己出現的『略過』按鈕；廣告一定先播到 YouTube 允許略過為止。
+                            # 自動按可能不符合 YouTube 的使用條款，預設關閉。
+# skip_names = ["略過", "Skip"]   # 「略過」按鈕上的字（不寫＝內建的中英日韓等常見語言）
+
 [gesture_box]
 menu = "media"              # 手勢盒裡放哪一顆球的項目（要是 type = "menu" 的 id）
 
@@ -210,6 +228,23 @@ icon = "music"
 color = "#f472b6"
 category = "媒體"
 items = ["play-pause", "next-track", "vol-up", "vol-down", "mute"]
+
+# ---- 提案（v0.4.0 再決定要不要換成預設）：新的「媒體」球 ----
+# 把上面的 media 選單換成下面這樣：前面是新的媒體動作（控制正在播的那一個、可以倒退快轉、改速度、換播放器），
+# 音量照樣用媒體鍵；舊的 play-pause、next-track（媒體鍵）留在下面，萬一 Windows 的媒體控制用不了還有它們。
+# [[actions]]
+# id = "media"
+# type = "menu"
+# label = "媒體"
+# icon = "music"
+# color = "#f472b6"
+# category = "媒體"
+# items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "media.seek_forward",
+#          "media.faster", "media.slower", "media.target_next", "vol-up", "vol-down", "mute"]
+# 手勢（可以加在 [gestures.bindings]）：
+# "right.fingers.1000.swipe_right" = "media.seek_forward"   # 右手食指往右滑：快轉
+# "right.fingers.1000.swipe_left" = "media.seek_back"       # 右手食指往左滑：倒退
+# "pose.thumbs_up" = "media.play_pause"                     # 比讚停住：播放／暫停
 
 [[actions]]
 id = "play-pause"

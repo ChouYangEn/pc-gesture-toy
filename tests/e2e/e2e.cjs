@@ -178,6 +178,17 @@ const onTop = (page, sel) => page.evaluate((sel) => {
 const feedTexts = (page) => page.evaluate(() => [...document.querySelectorAll('#o-feed .o-feed-text')].map((t) => t.textContent).join(' | '));
 const clearToasts = (page) => page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
 const settled = (page, ms) => page.waitForTimeout(ms || 250);
+// 遮罩上一個真的點得到遮罩的點（那一疊、上面的提示、媒體卡片都可能蓋住某些地方；那一疊多高看選單有幾項）
+const veilSpot = (page) => page.evaluate(() => {
+  const veil = document.querySelector('#o-veil');
+  const r = veil.getBoundingClientRect();
+  for (let y = r.bottom - 12; y > r.top; y -= 16) {
+    for (const x of [r.left + 10, r.left + 40]) {
+      if (document.elementFromPoint(x, y) === veil) return { x: Math.round(x - r.left), y: Math.round(y - r.top) };
+    }
+  }
+  return { x: 10, y: 10 };
+});
 
 async function openSettings(page) {
   await page.keyboard.press(',');
@@ -278,13 +289,42 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await page.waitForSelector('.o-row[data-id="next-track"]');
       await page.click('.o-row[data-id="next-track"]');
       await waitToast(page, /下一首/);
-      // 點那一疊旁邊的空白（上面那一條是提示，會蓋住遮罩的左上角）
-      await page.click('#o-veil', { position: { x: 20, y: 600 }, force: true });
+      // 點那一疊旁邊的空白（上面那一條是提示，會蓋住遮罩的左上角；媒體球多一張卡片，那一疊更長）
+      await page.click('#o-veil', { position: await veilSpot(page), force: true });
       const closed = await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'),
         null, { timeout: 5000 }).then(() => true, () => false);
       ok(closed, 'veil click closes the stack');
       const feed = await page.textContent('#o-feed');
       ok(/下一首/.test(feed), 'the action shows up in 最近');
+    });
+
+    await step('media: the orb shows playing, the now-playing card controls the demo player, the target switches', async () => {
+      await clearToasts(page);
+      // dry-run 的示範播放器：Chrome（YouTube）在播、Spotify 暫停（gesture_toy/media/fake.py）
+      await page.waitForSelector('.o-slot[data-id="media"].m-playing .m-eq', { timeout: 5000 });
+      ok(await page.evaluate(() => document.body.dataset.media === 'playing'), 'body knows something plays (edge strip dot)');
+      await page.click('.o-slot[data-id="media"] .o-orb');
+      await page.waitForSelector('.m-card');
+      ok(/示範/.test(await page.textContent('.m-card .m-title')), 'the card shows the demo title');
+      await page.waitForSelector('.m-card .m-img:not([hidden])', { timeout: 5000 });
+      ok(await page.isDisabled('.m-card .m-speed .m-btn >> nth=2'), 'faster is greyed out: the demo Chrome takes no rate changes');
+      // 示範的 YouTube 視窗裡有一顆 YouTube 自己的「略過」：卡片上的「略過」亮起來，按了就暗掉（按鈕不見了）
+      await page.waitForSelector('.m-card .m-skipbtn.is-ready', { timeout: 5000 });
+      await page.click('.m-card .m-skipbtn');
+      await page.waitForFunction(() => /按了 YouTube 的「略過」/.test(document.querySelector('.m-card .m-note').textContent));
+      await page.waitForSelector('.m-card .m-skipbtn:not(.is-ready)', { timeout: 5000 });
+      await page.click('.m-card .m-btn.is-main');
+      await page.waitForSelector('.o-slot[data-id="media"].m-paused', { timeout: 5000 });
+      ok(await page.evaluate(() => document.querySelector('.m-card').dataset.state === 'paused'), 'the card shows paused');
+      ok(await page.evaluate(() => document.body.dataset.media === 'paused'), 'body knows nothing plays');
+      await page.selectOption('.m-card .m-select', 'Spotify.exe');
+      await page.waitForFunction(() => /Spotify/.test(document.querySelector('.m-card .m-sub').textContent));
+      await page.click('.m-card .m-btn[aria-label="快轉"]');
+      await page.waitForFunction(() => /Spotify：快轉/.test(document.querySelector('.m-card .m-note').textContent));
+      await page.selectOption('.m-card .m-select', 'auto');
+      await page.click('#o-veil', { position: await veilSpot(page), force: true });
+      await settled(page, 400);
+      ok(!(await page.isVisible('.m-card')), 'the card goes away with the stack');
     });
 
     await step('orbs: arrow keys move focus between orbs and the status orb', async () => {
