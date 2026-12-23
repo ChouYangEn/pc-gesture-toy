@@ -704,6 +704,14 @@ window.GTNum = function (v) {
       layout.hide();
     }
   }
+  // 收成一條的時候手勢觸發了：那一條馬上亮一下（看得到「認到了」，不用等視窗展開或動作做完）
+  function flashStrip() {
+    if (!document.body.classList.contains('is-strip')) return;
+    const st = $('#edge-strip');
+    st.classList.remove('is-fired');
+    void st.offsetWidth;
+    st.classList.add('is-fired');
+  }
   // 原生視窗收成右邊的一條光（[app] dock = "edge"）：整頁只剩那一條，點它就展開
   function setStrip(on) {
     document.body.classList.toggle('is-strip', !!on);
@@ -748,6 +756,7 @@ window.GTNum = function (v) {
       return;
     }
     S.flashUntil = performance.now() + 1200;
+    flashStrip();
     const src = ev.source === 'simulate' ? '（模擬）' : ev.blur ? '（模糊補判）' : '';
     pushFeed('gesture', meta.icon, meta.text + ' → ' + (ev.label || '沒有綁定'), src,
       { pendingAction: ev.action || null });
@@ -893,7 +902,13 @@ window.GTNum = function (v) {
   function connect() {
     const es = new EventSource('/api/events?token=' + encodeURIComponent(token));
     es.onopen = () => setConn(true);
-    es.onmessage = (m) => { try { handle(JSON.parse(m.data)); } catch (e) { console.error(e); } };
+    es.onmessage = (m) => {
+      try {
+        const ev = JSON.parse(m.data);
+        if (window.GTPerf) window.GTPerf.event(ev); // 效能頁：事件延遲、叫出來到畫好（perf.js）
+        handle(ev);
+      } catch (e) { console.error(e); }
+    };
     es.onerror = () => {
       setConn(false);
       if (es.readyState === EventSource.CLOSED) {

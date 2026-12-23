@@ -43,6 +43,9 @@ class Frame:
     def __init__(self, h: int, w: int) -> None:
         self.shape = (h, w, 3)
 
+    def copy(self) -> "Frame":  # 推論執行緒拿它配重複使用的緩衝區（numpy 的 ndarray.copy）
+        return Frame(self.shape[0], self.shape[1])
+
 
 class Bench:
     """假的鏡頭裝置：記下打開、放開的順序與同時開著幾個，照設定故障。"""
@@ -74,7 +77,7 @@ class Bench:
             error=FakeCV2Error, CAP_ANY=0, CAP_DSHOW=700, CAP_MSMF=1400,
             CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5, CAP_PROP_FOURCC=6, COLOR_BGR2RGB=4,
             VideoCapture=lambda device, api=0: FakeCap(bench, device, api),
-            flip=lambda frame, code: frame, cvtColor=lambda frame, code: frame,
+            flip=lambda frame, code, dst=None: frame, cvtColor=lambda frame, code, dst=None: frame,
         )
 
 

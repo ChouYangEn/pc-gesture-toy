@@ -48,7 +48,7 @@ def capture(r: Runtime) -> list[dict]:
 def ran(r: Runtime) -> list[str]:
     """攔下真的要執行的動作（不真的跑）；背景工作改成當場做（不用等執行緒）。"""
     out: list[str] = []
-    r.run_action = lambda aid, source="ui": out.append(aid)
+    r.run_action = lambda aid, source="ui", fire_id=None: out.append(aid)
     r.executor.submit = lambda fn, *a, **k: fn(*a, **k)
     return out
 
@@ -350,9 +350,12 @@ class FakeShell:
     def is_visible(self):
         return self.mode == "expanded"
 
-    def expand(self, source="ui"):
+    def expand(self, source="ui", focus=True):
         self.calls.append(("expand", source))
         self.mode = "expanded"
+
+    def focus(self, source="ui"):  # 擺好、網頁開始升起來之後才拿前景（shell/webview.py）
+        self.calls.append(("focus", source))
 
     def collapse(self, source="ui"):
         self.calls.append(("collapse", source))
@@ -369,11 +372,12 @@ def test_summoning_an_open_launcher_says_so(tmp_path, platform, caplog):
     caplog.set_level(logging.INFO, logger="gesture_toy.runtime")
     r.ui_show(source="gesture")
     first = [e for e in got if e["type"] == "ui"][-1]
-    assert first["op"] == "show" and "already" not in first and r.shell.calls == [("expand", "gesture")]
+    assert first["op"] == "show" and "already" not in first
+    assert r.shell.calls == [("expand", "gesture"), ("focus", "gesture")]
     r.ui_show(source="gesture")
     again = [e for e in got if e["type"] == "ui"][-1]
     assert again["already"] is True and "選單已經開著" in caplog.text
-    assert r.shell.calls[-1] == ("expand", "gesture")  # 還是再擺一次、拿前景（可能被別的最上層視窗蓋住）
+    assert r.shell.calls[-2:] == [("expand", "gesture"), ("focus", "gesture")]  # 還是再擺一次、拿前景（可能被別的最上層視窗蓋住）
     r.ui_show(menu="play", source="gesture")  # 打開一顆球：本來就看得到變化
     assert "already" not in [e for e in got if e["type"] == "ui"][-1]
 

@@ -16,7 +16,7 @@ import math
 import statistics
 from collections import deque
 
-from ..strokes import SwipeJudge, SwipeParams, Verdict, margins_of
+from ..strokes import SwipeJudge, SwipeParams, Verdict, ema_weight, margins_of
 from .tracking import OneEuro, Slot, dist2
 
 SWIPES = ("motion.swipe_up", "motion.swipe_down", "motion.swipe_left", "motion.swipe_right")
@@ -169,7 +169,7 @@ class ClutchMotions:
         if self.smooth is None or slot.gap_before > cfg.lost_grace or slot.teleport:
             self.smooth = raw
         else:
-            a = cfg.smoothing
+            a = ema_weight(cfg.smoothing, slot.gap_before)  # 照時間（不是照格數）：鏡頭掉到 15 fps 也一樣
             self.smooth = (a * raw[0] + (1 - a) * self.smooth[0], a * raw[1] + (1 - a) * self.smooth[1])
         if t < self.blocked_until:
             return

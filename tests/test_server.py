@@ -144,6 +144,9 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/ui/panel"),
         (("POST",), "/api/ui/show"),
         (("GET",), "/api/events"),
+        # 效能的數字：唯讀＋清數字，沒有參數（→ docs/security.md）
+        (("GET",), "/api/perf"),
+        (("POST",), "/api/perf/reset"),
         (("GET",), "/api/gestures"),
         # 錄自訂手勢：只寫 gestures 資料夾裡的數字檔（<id>.json）、不執行任何東西（→ docs/security.md「自訂手勢」）
         (("POST",), "/api/gestures/record/start"),
