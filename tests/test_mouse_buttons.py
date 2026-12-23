@@ -92,12 +92,19 @@ def test_a_quick_pinch_is_a_left_click_at_the_point_before_the_pinch(released):
 
 
 def test_nothing_is_pressed_while_the_pinch_is_held_still(released):
-    """延後按下（9.10 第 5 條）：捏住不動的 0.6 秒內什麼鍵都還沒按；滿 more_hold 秒＝「按住」（S-B 的環），原地放開＝0 個事件。"""
+    """延後按下（9.10 第 5 條）：捏住不動的 0.6 秒內什麼鍵都還沒按；滿 more_hold 秒＝「按住」：S-B 的「更多」環長出來，
+    原地放開＝0 個事件。沒有環（more_hold = 0）：滿 0.6 秒照樣是「按住」，原地放開＝0 個事件。"""
     air, m, c = released()
     c.run(0.5, x=0.5)
     c.run(0.59, x=0.5, pinch=True)
     assert m.down == set() and not downs(m) and not ops(c, "hold")
     c.run(0.1, x=0.5, pinch=True)
+    assert ops(c, "hold") == [{"op": "hold", "button": "left"}] and air.halo_state()[0] == "ring"
+    c.run(0.3, x=0.5)
+    assert not clicks(m) and {"op": "click_cancelled", "reason": "ring"} in c.out
+    air, m, c = released(AirMouseConfig(enabled=True, more_hold=0))
+    c.run(0.5, x=0.5)
+    c.run(0.69, x=0.5, pinch=True)
     assert ops(c, "hold") == [{"op": "hold", "button": "left"}] and air.halo_state() == ("pressed", "放開＝不點")
     c.run(0.3, x=0.5)
     assert not clicks(m) and {"op": "click_cancelled", "reason": "held"} in c.out

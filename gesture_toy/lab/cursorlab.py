@@ -232,8 +232,8 @@ class Rig:
         m.button, m.move, m.wheel = button, moved, wheeled
         update = self.rt.air.update
 
-        def upd(t, samples):
-            out = update(t, samples)
+        def upd(t, samples, *a, **k):
+            out = update(t, samples, *a, **k)
             self.air_events.extend((t, e) for e in out)
             return out
         self.rt.air.update = upd

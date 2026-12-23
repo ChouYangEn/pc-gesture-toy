@@ -35,6 +35,7 @@ from .gestures.library.custom import ID_RE as CUSTOM_ID_RE
 from .gestures.navgate import PinchGate
 from .gestures.navigator import Navigator, is_snap, samples_from
 from .lab import air_mouse as airmod
+from .lab import more as airmore
 from .lab.air_mouse import AirMouse
 from .perf import PerfMonitor
 from .platform import Platform, PlatformError
@@ -144,6 +145,7 @@ class Runtime:
         self._nav_took: dict[str, float] = {}  # 導覽真的拿走這隻手到什麼時候（inf＝還在這一次捏裡）
         # 實驗室：空中滑鼠（預設關；lab/air_mouse.py）。真的動游標的只有 platform/mouse.py
         self.air = AirMouse(cfg.air_mouse, mousemod.for_platform(platform))
+        self.air.set_pinch(cfg.detector.pinch_on, cfg.detector.pinch_off)  # 校正寫的 [gestures] pinch_on／pinch_off 也管空中滑鼠
         # S-A：這隻手現在在選球還是當游標（啟動器展開＝選、收起＝游標）；每一格算一次，用手選、空中滑鼠、presence 都讀它
         self.handoff = handoffmod.Handoff()
         self._quiet_shown = False  # 瀏覽器視窗：手勢、滑鼠碰邊叫出的（顯示但不拿焦點）——不在前景也算看得到
@@ -151,6 +153,7 @@ class Runtime:
         self._air_esc_stop = None
         self.air_hotkey_error = ""
         self._air_both_until = -1.0  # 這之前看到的「雙手張開」是用來停空中滑鼠的：不要同時把手勢鎖上
+        self.ring_keys = airmore.RingKeys(self)  # S-B：「更多」環開著的那幾秒，方向鍵與 Enter 是全域的（選格、送出）
         self.camera_forced = False   # --camera on：就算模型還沒下載也開（會下載一次）
         # --camera on｜off（這次開／關、不改設定檔）：(要的, 設定檔當時寫的)。設定重新載入（任何一次存檔、檔案監看）照樣算數，
         # 直到設定檔的 [camera] enabled 自己變了（人明確改了鏡頭的設定）——override_camera、_keep_camera_override
@@ -305,6 +308,7 @@ class Runtime:
     def shutdown(self) -> None:
         self.ext.call("shutdown")  # 先讓每一包收尾（放開按著的鍵、停掉自己的執行緒），再關空中滑鼠、鏡頭
         self.air_mouse_stop("shutdown")
+        self.ring_keys.close()
         self.media.close()
         self.camera_off()
         if self._hotkey_stop:
@@ -699,10 +703,11 @@ class Runtime:
         # v0.4.0：每一包看這一格（手的狀態 P1…），再決定哪些手給用手選與空中滑鼠（手在忙、暫停的手拿掉）
         if seen is not None:
             self.ext.call("on_frame", t, seen, self._ui_visible())
+        raw = samples  # S-B：兩手縮放的另一隻手從這裡拿（presence 給空中滑鼠的只有擁有者那一隻）
         if samples or self.air.active:  # 空中滑鼠開著時沒有手也問（P1：跟丟的那幾格補上凍住的手＝拖曳寬限）
             samples = self.ext.pipe("filter_samples", samples, t)
         both = any(e.kind == "gesture" and e.gesture == "both_palms" for e in events)
-        fired, skipped = self._hands_ui(t, samples, both, fired, recording, palms, tried)
+        fired, skipped = self._hands_ui(t, samples, both, fired, recording, palms, tried, raw)
         for ev in fired:
             hand = ev.hand if ev.hand in HANDS else None
             fid = self.perf.fired(ev.name, hand, self.config.resolve_binding(registry.canonical(ev.name), hand), t,
@@ -779,7 +784,7 @@ class Runtime:
         return role
 
     def _hands_ui(self, t: float, samples: dict, both: bool, fired: list, recording: bool,
-                  palms: dict | None = None, tried: set | None = None) -> tuple[list, list]:
+                  palms: dict | None = None, tried: set | None = None, raw: dict | None = None) -> tuple[list, list]:
         """鏡頭執行緒每一格：空中滑鼠、工具列導覽。回傳 (還要執行的手勢, [(不執行的手勢, 原因)])：
         正在操作的那隻手的手勢不執行（原因記下來，網頁的紀錄看得到）。"""
         skipped: list = []
@@ -792,7 +797,9 @@ class Runtime:
             elif recording or self.locked:
                 self.air_mouse_stop("recording" if recording else "lock")
             elif role == "mouse":
-                for ev in self.air.update(t, samples):
+                # S-B：兩手縮放的另一隻手（過了 presence 的規則才有：不在忙、不在講話、不是遠的手）
+                other = airmore.zoom_partner(self, raw) if samples and raw else None
+                for ev in self.air.update(t, samples, other=other):
                     self._air_event(ev)
             else:
                 # 啟動器展開（手在選球）、剛收起的 0.4 秒：讓位＝暫停，不是停止。不給它手：按著的鍵放開、待送的點取消、
@@ -834,8 +841,11 @@ class Runtime:
         # 控制游標的那隻手（手控電腦開著、啟動器收起；S-A）：捏＝點、張開＝移動，它的手勢本來就不是手勢（不進紀錄）——
         # 只有叫出啟動器的（比 V 向上滑、準備後向上滑；3.5）照樣算，剛收起的 0.4 秒（guard）連它也不算
         cursor = self.air.owner if self.air.active and role in ("mouse", "guard") else None
+        zooming = self.air.active and self.air.zoom.engaged  # S-B：兩手縮放中，兩隻手（與雙手）的手勢都不是手勢
         kept = []
         for e in fired:
+            if zooming:
+                continue
             if cursor and e.hand == cursor:
                 if role == "mouse" and self._summons(e):
                     kept.append(e)
@@ -936,9 +946,16 @@ class Runtime:
         if ev.get("op") == "stop":
             self._air_stopped(ev.get("reason", ""))
             return
-        # pause／resume／hint 也走這裡：橫幅照 paused、hint 換字
+        # pause／resume／hint 也走這裡：橫幅照 paused、hint 換字；S-B：每一個都帶著環、黏鍵、縮放（橫幅照它畫）
         self.hub.publish({"type": "air_mouse", **ev, "active": self.air.active, "paused": self.air.active and self.air.paused,
-                          "hint": self.air.hint, "yielded": bool(self.air.active and self.handoff.yielded)})
+                          "hint": self.air.hint, "yielded": bool(self.air.active and self.handoff.yielded),
+                          **self.air.more_public()})
+        self.ring_keys.want(self.air.ring is not None)
+
+    def air_ring_key(self, key: str) -> None:
+        """「更多」環開著時按了 ↑ ↓ ← → Enter（全域快捷鍵，:class:`lab.more.RingKeys`）。"""
+        for ev in self.air.ring_key(key):
+            self._air_event(ev)
 
     def air_mouse_set(self, on: bool, source: str = "ui") -> dict[str, Any]:
         """實驗室的空中滑鼠：開始／停止。要先在設定裡打開（``[air_mouse] enabled``）；開始時沒開鏡頭就開。"""
@@ -976,6 +993,7 @@ class Runtime:
             self._air_stopped(reason)
 
     def _air_stopped(self, reason: str) -> None:
+        self.ring_keys.want(False)
         if self._air_esc_stop:
             try:
                 self._air_esc_stop()
@@ -1059,6 +1077,7 @@ class Runtime:
         with self._det_lock:
             self.navigator.set_config(new.navigation)
         self.air.set_config(new.air_mouse)
+        self.air.set_pinch(new.detector.pinch_on, new.detector.pinch_off)
         self.media.set_config(new.media)
         if new.air_mouse != old.air_mouse:
             if not new.air_mouse.enabled:

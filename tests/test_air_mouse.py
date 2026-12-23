@@ -604,8 +604,9 @@ def test_windows_mouse_reads_metrics_per_monitor_and_sends_inputs():
     m.wheel(-36)
     assert ctx and ctx[0] == win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2  # 用實體像素讀螢幕大小
     assert calls[0][0][:2] == mousemod.absolute(0, 0, (-1920, 0, 4480, 1440))
-    assert [c[0][2] for c in calls[1:3]] == [mousemod.MOUSEEVENTF_LEFTDOWN, mousemod.MOUSEEVENTF_LEFTUP]
-    assert calls[3][0][2:] == (mousemod.MOUSEEVENTF_WHEEL, (-36) & 0xFFFFFFFF)
+    # 點一下＝一次 SendInput（按下、放開中間不會插進別的輸入，也不會只送出一半停在「按著」；S-B）
+    assert [e[2] for e in calls[1]] == [mousemod.MOUSEEVENTF_LEFTDOWN, mousemod.MOUSEEVENTF_LEFTUP]
+    assert calls[2][0][2:] == (mousemod.MOUSEEVENTF_WHEEL, (-36) & 0xFFFFFFFF)
     assert m.screen_size() == (2560, 1440) and m.double_click_range() == (8, 6)
 
 

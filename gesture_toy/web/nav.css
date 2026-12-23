@@ -125,9 +125,20 @@ body.is-airmouse .set, body.is-airmouse .pr { bottom: 64px; }
 .air-banner.is-paused { animation: none; }
 .air-banner.is-hint .air-banner-how { color: #fff; font-weight: 650; } /* 快出畫面了／到邊了 */
 
+/* S-B：「更多」環的格子（選到的亮）、黏鍵、兩手縮放：橫幅第三行的小籤 */
+.air-banner-more { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.air-banner-more[hidden] { display: none; }
+.air-chip { padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 650; line-height: 1.5; white-space: nowrap;
+  color: color-mix(in srgb, var(--ind) 25%, white); border: 1px solid color-mix(in srgb, var(--ind) 45%, transparent); background: rgba(255, 255, 255, .04); }
+.air-chip.is-on { color: #06121a; background: var(--ind); border-color: var(--ind); }
+.air-chip-label { border-style: dashed; font-weight: 500; }
+.air-chip-sticky.is-on { color: #1a1205; background: var(--amber); border-color: var(--amber); } /* 黏鍵：琥珀＝有一個鍵等著跟下一下一起送 */
+.air-banner.is-ring { animation: none; }
+
 /* ---------------------------------------------------------------- 設定：用手操作工具列、實驗室 */
 
 .lab-map { display: grid; gap: 6px; margin: 10px 0 4px; }
+.lab-more-label { display: block; margin: 12px 0 6px; } /* S-B：「更多」環那一段的兩組選擇 */
 .lab-map-row {
   display: grid; grid-template-columns: minmax(0, 9.5em) auto minmax(0, 1fr); align-items: center; gap: 8px;
   padding: 7px 10px; border-radius: 12px; background: rgba(255, 255, 255, .03); border: 1px solid var(--line);
