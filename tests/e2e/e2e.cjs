@@ -1304,7 +1304,63 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P3 光圈與系統檢查（那一包的；P0 先留位置，只改這一段）
+  // server 那一半（鎖定、全螢幕、安全桌面、系統管理員的視窗、光圈）在 tests/test_system.py 用假平台驗；dry-run 的 app 沒辦法
+  // 從外面讓它「鎖定」，所以這裡驗網頁那一半：/api/state 的 system、system 事件的每一種、因鎖定而停的空中滑鼠、
+  // 遊戲中略過的手勢、沒送出的快捷鍵——收得到、說得出原因、主控台零錯誤。
   if (want('p3')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, null, SIDEBAR);
+    await page.addInitScript(() => {
+      window.__p3 = { system: [], core: null };
+      (window.GTParts = window.GTParts || []).push({
+        name: 'p3probe',
+        make(core) {
+          window.__p3.core = core;
+          return { onEvent(ev) { if (ev.type === 'system') window.__p3.system.push(ev); } };
+        },
+      });
+    });
+    await page.goto(app.url);
+    await step('p3: the page gets the system state and every kind of system event, and says why things were not done', async () => {
+      await page.waitForSelector('.o-slot');
+      const st = await api(page, '/api/state');
+      ok(JSON.stringify(st.system) === JSON.stringify({ session: 'active', fullscreen: 'none' }),
+        'state.system is active/none (' + JSON.stringify(st.system) + ')');
+      ok(!JSON.stringify(st).includes('未命名'), 'the foreground window title (dry-run: 未命名 - 記事本) is never in the state');
+      ok(await page.evaluate(() => (window.__p3.core.S.system || {}).session === 'active'), 'the core keeps S.system from the state');
+      const sys = (o) => Object.assign({ type: 'system', session: 'active', fullscreen: 'none', reason: '', secure: false,
+        paused: false, code: '' }, o);
+      const events = [
+        sys({ session: 'locked', reason: '電腦鎖定中', paused: true, code: 'session' }),
+        { type: 'air_mouse', op: 'stop', active: false, reason: 'session',
+          state: { active: false, paused: false, status: 'off', hint: '', reason: 'session', enabled: true } },
+        sys({ session: 'asleep', reason: '電腦鎖定中', paused: true, code: 'session' }),
+        sys({ reason: '歡迎回來：鏡頭開了，手控電腦要再按一次' }),
+        sys({ fullscreen: 'game', reason: '全螢幕遊戲中：手勢先暫停', paused: true, code: 'game' }),
+        { type: 'gesture', gesture: 'pose.thumbs_up', name: '讚', hand: 'right', action: 'next-track', label: '下一首',
+          source: 'gesture', blur: false, practice: false, locked: false, suppressed: 'game', why: '全螢幕遊戲中：手勢先暫停' },
+        sys({ fullscreen: 'video' }),
+        sys({ secure: true, reason: 'Windows 的安全畫面（UAC 的確認、Ctrl+Alt+Del）：手勢先暫停', paused: true, code: 'secure' }),
+        { type: 'action', ok: false, skipped: true, action_id: 'next-track', label: '下一首', action_type: 'hotkey', source: 'ui',
+          message: '沒送出：最前面的視窗是系統管理員權限，Windows 不讓 GestureToy 送鍵給它', output: null, exit_code: null,
+          ui: null, dry_run: true },
+        sys({}),
+      ];
+      await settled(page, 700);  // 連上之後的 0.6 秒是「重播」：那時候的事件只補紀錄、不說原因
+      for (const ev of events) { await inject(page, ev); await settled(page, 60); }
+      await settled(page, 300);
+      const p = await page.evaluate(() => ({
+        n: window.__p3.system.length, last: window.__p3.core.S.system,
+        feed: window.__p3.core.S.feed.map((f) => f.text + ' ' + f.sub).join(' | '),
+      }));
+      ok(p.n === 7, 'a part gets every system event (' + p.n + ')');
+      ok(p.last.session === 'active' && p.last.paused === false && p.last.fullscreen === 'none', 'S.system follows the last event');
+      ok(/全螢幕遊戲中/.test(p.feed), 'a gesture skipped in a game says why in 最近 (' + p.feed + ')');
+      ok(/系統管理員/.test(p.feed), 'a hotkey not sent to an admin window says why (' + p.feed + ')');
+      ok(await page.isVisible('.o-slot'), 'the launcher still works after all of it');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P4 指示、暫停、那條光（那一包的；P0 先留位置，只改這一段）
@@ -1422,6 +1478,174 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 P10 操作與按鍵、小抄（那一包的；P0 先留位置，只改這一段）
   if (want('p10')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await settled(page, 600);
+    await clearToasts(page);
+    const ctlState = () => api(page, '/api/controls/state');
+    const hotkeysOf = async () => ((await settingsOf(page)).sections || {}).hotkeys || {};
+    const record = async (focus, keys) => {
+      await clearToasts(page);
+      await page.click('[data-focus="' + focus + '"]');
+      await page.click('.ctl-card.is-open .ctl-rec-btn');
+      await page.keyboard.press(keys);
+    };
+
+    await step('p10 controls: one table of every basic operation, fixed keys listed, 440 px, every control has a name', async () => {
+      await page.keyboard.press('Escape');
+      await openSettings(page);
+      await link(page, '操作與按鍵');
+      await page.waitForSelector('.ctl-card[data-card="op|summon"]');
+      const cards = await page.$$eval('.ctl-card', (cs) => cs.map((c) => c.dataset.card));
+      for (const id of ['summon', 'select', 'number', 'search', 'help', 'settings', 'camera', 'leave', 'pause', 'air', 'stop']) {
+        ok(cards.includes('op|' + id), 'basic operation ' + id + ' is listed');
+      }
+      ok(cards.includes('mine|desktop-prev'), 'my shortcuts list an action with a gesture');
+      // 啟動器裡的方向鍵、Enter、Esc：列出來、不給改（不是按鈕）
+      ok(await page.$$eval('.ctl-card[data-card="op|select"] .ctl-chip.is-fixed', (n) => n.length >= 4 && n.every((x) => x.tagName === 'SPAN')),
+        'in-launcher keys are listed and not buttons');
+      ok(await page.evaluate(() => { const b = document.querySelector('#set-body'); return b.scrollWidth <= b.clientWidth + 1; }), 'no sideways scroll at 440 px');
+      const unnamed = await page.evaluate(() => [...document.querySelectorAll('#set-body button, #set-body input, #set-body select, #set-body [role="switch"]')]
+        .filter((n) => !(n.getAttribute('aria-label') || n.textContent.trim() || n.placeholder)).map((n) => n.outerHTML.slice(0, 80)));
+      ok(!unnamed.length, 'every control has a name (' + unnamed.join(' | ') + ')');
+      ok(await page.isVisible('.ctl-card[data-card="op|stop"] .ctl-switch[disabled]'), 'stopping everything cannot be turned off');
+      // 鍵盤就能用：Tab 到一顆籤、Enter 打開、Esc 不會把整頁關掉以外的事做壞
+      await page.focus('[data-focus="op|summon|g:motion.swipe_up"]');
+      await page.keyboard.press('Enter');
+      ok(await page.getAttribute('[data-focus="op|summon|g:motion.swipe_up"]', 'aria-expanded') === 'true', 'Enter on a chip opens it');
+      ok(await page.isVisible('.ctl-card.is-open .set-seg[aria-label$="哪隻手"]'), 'the chip shows which hand');
+      await page.keyboard.press('Enter');
+      ok(await page.getAttribute('[data-focus="op|summon|g:motion.swipe_up"]', 'aria-expanded') === 'false', 'Enter again closes it');
+      // 進階：看得到設定檔的寫法
+      await page.click('.ctl-modes >> text=進階');
+      ok(await page.isVisible('.ctl-card[data-card="op|summon"] .ctl-adv'), 'advanced shows the ids');
+      await page.click('.ctl-modes >> text=簡單');
+    });
+
+    await step('p10 hotkeys: recording re-registers live, the old [app] line moves to [hotkeys], a duplicate asks to swap', async () => {
+      await record('op|summon|h:ui.toggle', 'Control+Alt+KeyK');
+      await waitToast(page, /Ctrl\+Alt\+K/);
+      let s = await settingsOf(page);
+      ok(JSON.stringify(s.sections.hotkeys['ui.toggle']) === '["ctrl","alt","k"]', 'written to [hotkeys] (' + JSON.stringify(s.sections.hotkeys) + ')');
+      ok(!('summon_hotkey' in (s.sections.app || {})), 'the old [app] summon_hotkey line is gone');
+      ok(JSON.stringify((await api(page, '/api/state')).config.summon_hotkey) === '["Ctrl","Alt","K"]', 'the runtime uses the new keys');
+      ok(/Ctrl\+Alt\+K/.test(await page.textContent('[data-focus="op|summon|h:ui.toggle"]')), 'the chip shows the new keys');
+      // 同一組鍵給「暫停全部手勢」：先問，按「換過去」才存（叫出那一格變成沒有快捷鍵）
+      await page.click('[data-focus="op|summon|h:ui.toggle"]');  // 關起來
+      await record('op|pause|h:ui.lock', 'Control+Alt+KeyK');
+      await page.waitForSelector('.modal');
+      ok(/已經是「叫出／收起啟動器」/.test(await page.textContent('.modal')), 'the duplicate is named before saving');
+      await page.click('.modal .btn >> text=換過去');
+      await waitToast(page, /Ctrl\+Alt\+K/);
+      const hk = await hotkeysOf();
+      ok(JSON.stringify(hk['ui.lock']) === '["ctrl","alt","k"]' && JSON.stringify(hk['ui.toggle']) === '[]', 'swapped (' + JSON.stringify(hk) + ')');
+      // 不合格的（沒有 Ctrl／Alt／Win 的打字鍵）：不存，說為什麼
+      await page.fill('.ctl-card.is-open .ctl-typed', 'k');
+      await page.press('.ctl-card.is-open .ctl-typed', 'Enter');
+      await waitToast(page, /沒有存檔/);
+      ok(JSON.stringify((await hotkeysOf())['ui.lock']) === '["ctrl","alt","k"]', 'a single typing key is refused');
+      // 叫出那一格回到預設
+      await clearToasts(page);
+      await page.click('[data-focus="op|summon|h:ui.toggle"]');
+      await page.click('.ctl-card.is-open .btn >> text=回到預設');
+      await waitToast(page, /回到預設/);
+      s = await settingsOf(page);
+      ok(!('ui.toggle' in (s.sections.hotkeys || {})), 'back to the default (the cell is gone)');
+      const st = await ctlState();
+      ok(st.ops[0].triggers.find((t) => t.kind === 'hotkey').shown === 'Ctrl+Alt+Space', 'the default is Ctrl+Alt+Space again');
+    });
+
+    await step('p10 gestures: add, hand, sensitivity, a warning before saving, remove and undo', async () => {
+      await clearToasts(page);
+      await page.click('[data-focus="op|pause|add"]');
+      await page.click('.ctl-card.is-open .ctl-pick[aria-label^="讚"]');
+      await waitToast(page, /讚/);
+      ok((await settingsOf(page)).bindings['pose.thumbs_up'] === 'ui.lock', 'thumbs up pauses everything');
+      await page.click('[data-focus="op|pause|g:pose.thumbs_up"]');
+      await page.click('.ctl-card.is-open .set-seg[aria-label$="哪隻手"] >> text=左手');
+      await waitToast(page, /只認左手/);
+      let b = (await settingsOf(page)).bindings;
+      ok(b['left.pose.thumbs_up'] === 'ui.lock' && !b['pose.thumbs_up'], 'only the left hand now (' + JSON.stringify(b) + ')');
+      await page.waitForSelector('.ctl-card.is-open .set-seg[aria-label$="多靈敏"]');
+      await page.click('.ctl-card.is-open .set-seg[aria-label$="多靈敏"] >> text=鈍');
+      await waitToast(page, /鈍/);
+      ok(((await settingsOf(page)).params['pose.thumbs_up'] || {}).hold === 1, 'dull = hold 1.0 in [gestures.params]');
+      // 捏是用手選：存之前先說，取消就不存
+      await clearToasts(page);
+      await page.click('[data-focus="op|pause|add"]');
+      await page.click('.ctl-card.is-open .ctl-pick-all summary');
+      await page.click('.ctl-card.is-open .ctl-pick[aria-label^="捏"]');
+      await page.waitForSelector('.modal');
+      ok(/用手選/.test(await page.textContent('.modal')), 'pinch warns that it is used to select');
+      await page.click('.modal .btn >> text=取消');
+      ok(!(await settingsOf(page)).bindings['pose.pinch'], 'cancel saves nothing');
+      // 拿掉、復原
+      await page.click('[data-focus="op|pause|g:left.pose.thumbs_up"]');
+      await page.click('.ctl-card.is-open .btn >> text=拿掉');
+      await waitToast(page, /拿掉了/);
+      ok(!(await settingsOf(page)).bindings['left.pose.thumbs_up'], 'removed');
+      await page.click('.ctl-undo .btn >> text=復原');
+      await waitToast(page, /復原了/);
+      ok((await settingsOf(page)).bindings['left.pose.thumbs_up'] === 'ui.lock', 'undo puts it back');
+      // 整列的開關、哪隻手（用手選）
+      await page.click('.ctl-card[data-card="op|select"] .ctl-switch');
+      await waitToast(page, /關掉了/);
+      ok(((await settingsOf(page)).sections.navigation || {}).enabled === false, 'the row switch turns 用手選 off');
+      // 打字過濾
+      await page.fill('.ctl-filter', '空中');
+      ok(await page.isVisible('.ctl-card[data-card="op|air"]') && !(await page.isVisible('.ctl-card[data-card="op|summon"]')), 'typing filters the table');
+      await page.fill('.ctl-filter', '');
+    });
+
+    await step('p10 cheat sheet: ? lists only what is on, Esc closes and gives the focus back', async () => {
+      await page.click('#set-close');
+      await settled(page, 400);
+      // --camera off 只管啟動那一刻：存過設定之後設定檔的 [camera] enabled 又回來了（核心的行為，不是這一包的）；這裡明確關掉
+      await api(page, '/api/camera', { on: false });
+      await page.keyboard.press('?');
+      await page.waitForSelector('.ctl-sheet-sec');
+      const text = await page.textContent('.ctl-sheet');
+      ok(/暫停全部手勢/.test(text) && /CtrlAltK/.test(text.replace(/[+\s]/g, '')), 'the pause hotkey is listed');
+      ok(/開鏡頭就能用手/.test(text) && !/捏住 → 上下拖/.test(text), 'camera off: the hands section is one line');
+      ok(!/空中滑鼠/.test(text), 'the air mouse is off, so it is not listed');
+      ok(await page.evaluate(() => document.activeElement && !!document.activeElement.closest('.ctl-sheet')), 'focus moves into the sheet');
+      await page.keyboard.press('Escape');
+      ok(!(await page.$('.ctl-sheet')), 'Esc closes the sheet');
+    });
+
+    await step('p10 search: typing 麥 finds 麥克風, Enter runs it; digits, C and , keep their jobs', async () => {
+      const s = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: s.rev, ops: [{ op: 'put_action', action: {
+        id: 'mic-mute', type: 'hotkey', label: '麥克風靜音', keys: ['ctrl', 'shift', 'm'],
+        after_run: 'stay' } }] });  // P5：送給別的視窗的快捷鍵預設做完會收起；這一步之後要接著在啟動器裡打字
+      ok(r.status === 200, 'added a demo action');
+      await settled(page, 400);
+      await clearToasts(page);
+      await page.keyboard.press('/');
+      await page.waitForSelector('.ctl-search-input');
+      await page.keyboard.insertText('麥');
+      await page.waitForSelector('.ctl-hit[aria-selected="true"]');
+      ok(/麥克風靜音/.test(await page.textContent('.ctl-hit[aria-selected="true"]')), 'the first hit is 麥克風靜音');
+      await page.keyboard.press('Enter');
+      await waitToast(page, /麥克風靜音/);
+      ok(!(await page.$('.ctl-search')), 'Enter runs it and closes the search');
+      // 直接打字：字母打開搜尋；Esc 清掉
+      await page.keyboard.press('w');
+      await page.waitForSelector('.ctl-search-input');
+      ok(await page.inputValue('.ctl-search-input') === 'w', 'a letter starts the search with that letter');
+      await page.keyboard.press('c');  // 搜尋開著：C 是字，不是鏡頭
+      ok(await page.inputValue('.ctl-search-input') === 'wc', 'C is a letter while searching');
+      await page.keyboard.press('Escape');
+      ok(!(await page.$('.ctl-search')), 'Esc clears it');
+      await page.keyboard.press('1');  // 數字：照舊是第幾個
+      await settled(page, 300);
+      ok(!(await page.$('.ctl-search')) && await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack')),
+        'a digit still opens the Nth orb');
+      await page.keyboard.press('Escape');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P2 空中滑鼠的按鍵（那一包的；P0 先留位置，只改這一段）

@@ -595,3 +595,11 @@ def test_no_private_product_names_in_the_repo():
         low = text.lower()
         hits += [f"{f.relative_to(ROOT)}：第 {i + 1} 個" for i, n in enumerate(needles) if n in low]
     assert hits == []
+
+
+def test_a_hotkey_that_collides_with_any_global_hotkey_in_the_one_table_is_reported(demo):
+    """全域快捷鍵只有一張表（[hotkeys]，P10 的 controls.effective）：撞到其中任何一格都說，不只叫出與空中滑鼠那兩格。"""
+    cfg = configmod.parse('[hotkeys]\n"ui.lock" = ["ctrl", "alt", "p"]\n')
+    found = packmod.conflicts(demo, cfg)
+    assert any("Ctrl+Alt+P" in c and "暫停" in c and "[hotkeys]" in c for c in found), found
+    assert not any("Ctrl+Alt+P" in c for c in packmod.conflicts(demo, configmod.parse("")))

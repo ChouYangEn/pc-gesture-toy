@@ -442,13 +442,20 @@ def read_keys(pack: Pack, text: str) -> KeysResult:
 
 
 def own_hotkeys(cfg: Config) -> dict[str, tuple[str, ...]]:
-    """GestureToy 自己註冊成全域快捷鍵的組合（另一個程式用同一組會撞到：誰先註冊誰拿到）。"""
+    """GestureToy 自己註冊成全域快捷鍵的組合（另一個程式用同一組會撞到：誰先註冊誰拿到）。
+
+    全域快捷鍵只有一張表：``[hotkeys]``（``controls.effective``；舊的 ``[app] summon_hotkey``、``[air_mouse] hotkey``
+    是它的兩格）。回傳「給人看的名字 → 按鍵」，沒設的格不算。"""
+    from . import controls  # config import controls：用到才拿
+
     out = {}
-    if cfg.app.summon_hotkey:
-        out["叫出／收起 GestureToy（[app] summon_hotkey）"] = cfg.app.summon_hotkey
-    if cfg.air_mouse.hotkey:
-        when = "" if cfg.air_mouse.enabled else "；空中滑鼠現在關著，打開時才會撞到"
-        out[f"空中滑鼠的開關（[air_mouse] hotkey{when}）"] = cfg.air_mouse.hotkey
+    for target, keys in controls.effective(cfg).items():
+        if not keys:
+            continue
+        what = f"「{controls.target_label(cfg, target)}」（{controls.source_of(cfg, target)}）"
+        if target == "lab.air_mouse" and not cfg.air_mouse.enabled:
+            what += "；空中滑鼠現在關著，打開時才會撞到"
+        out[what] = tuple(keys)
     return out
 
 
@@ -467,7 +474,7 @@ def conflicts(pack: Pack, cfg: Config) -> list[str]:
         for what, own_keys in own.items():
             if set(keys) == set(own_keys):
                 shown = "+".join(keymod.display(k) for k in keys)
-                out.append(f"「{label}」的 {shown} 跟 GestureToy 的{what}一樣：兩個程式只有一個拿得到，"
+                out.append(f"「{label}」的 {shown} 跟 GestureToy 的全域快捷鍵{what}一樣：兩個程式只有一個拿得到，"
                            "送出去也可能按到 GestureToy 自己。改掉其中一邊（那個程式的設定改了，再讀一次它的按鍵檔）")
     return out
 
