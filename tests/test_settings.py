@@ -15,7 +15,7 @@ from gesture_toy import paths
 from gesture_toy.icons import IconError, IconStore, sanitize_svg, sniff
 from gesture_toy.settings import MAX_BACKUPS, SettingsError, Store, clean_action, parse_pack
 
-from conftest import BASE, TOKEN, auth, wait_for
+from conftest import BASE, TOKEN, V030, auth, wait_for
 
 SEED = configmod.CONFIG_DIR / "actions.example.toml"
 PNG = base64.b64decode(
@@ -25,7 +25,7 @@ PNG = base64.b64decode(
 @pytest.fixture
 def store(tmp_path):
     path = tmp_path / "actions.toml"
-    path.write_bytes(SEED.read_bytes())
+    path.write_bytes(V030.read_bytes())  # 一份平常的設定（0.3.0 的種子：有選單、子選單、各種動作）
     return Store(path)
 
 
@@ -345,6 +345,8 @@ def user_client(isolated_home, platform):
     from gesture_toy.runtime import Runtime
     from gesture_toy.server import create_app
 
+    paths.user_config().parent.mkdir(parents=True, exist_ok=True)
+    paths.user_config().write_bytes(V030.read_bytes())  # 0.3.0 的使用者：已經有自己的設定檔（0.4.0 的種子在 test_kits）
     cfg = configmod.load(paths.ensure_user_config().path)
     rt = Runtime(cfg, platform, token=TOKEN, port=8765, home=isolated_home)
     with TestClient(create_app(rt, reload_interval=0), base_url=BASE) as c:

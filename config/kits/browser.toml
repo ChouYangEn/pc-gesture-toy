@@ -1,0 +1,89 @@
+# GestureToy 內建工具組：瀏覽器（kit.browser）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.5）。
+#
+# P6 要做的：上一頁／下一頁（滑鼠側鍵 mouse.*：送到游標底下的視窗，寫進 [kit.foreground] skip）、縮放、網址列、
+# 捲頁、預設收起的那幾項（關掉分頁 Ctrl+W 是 danger）、建議手勢；換分頁、捲頁改 after_run = "stay"
+# （要等 S-A 的「顯示但不拿焦點」：現在從啟動器按，留著不收的話鍵會送到啟動器自己）。寫法與規矩：docs/kits.md。
+#
+# 這一組的鍵在別的程式裡是別的意思：**只送給瀏覽器**（[kit.foreground]）。最前面不是瀏覽器、或讀不到 → 不送，
+# 結果是「沒送出」＋原因（黃色，不是錯誤）。用瀏覽器核心的 app 的人可以關掉這個檢查：[kits.browser] any_app = true。
+
+[pack]
+id = "browser"
+name = "瀏覽器"
+summary = "重新整理、分頁（只送給瀏覽器）"
+menu = "kit.browser"
+
+[kit]
+order = 20
+home = true
+default = true
+version = "0.4.0"
+
+[kit.foreground]
+apps = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"]
+name = "瀏覽器"
+option = "any_app"
+
+[launcher]
+items = ["kit.browser"]
+
+[[actions]]
+id = "kit.browser"
+type = "menu"
+label = "瀏覽器"
+icon = "globe"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "只送給最前面的瀏覽器"
+items = ["kit.browser.refresh", "kit.browser.new_tab", "kit.browser.next_tab", "kit.browser.prev_tab",
+         "kit.browser.reopen_tab"]
+
+[[actions]]
+id = "kit.browser.refresh"
+type = "hotkey"
+label = "重新整理"
+icon = "refresh"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "F5"
+keys = ["f5"]
+
+[[actions]]
+id = "kit.browser.new_tab"
+type = "hotkey"
+label = "新分頁"
+icon = "plus"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "Ctrl+T"
+keys = ["ctrl", "t"]
+
+[[actions]]
+id = "kit.browser.next_tab"
+type = "hotkey"
+label = "下一個分頁"
+icon = "arrow-right"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "Ctrl+Tab"
+keys = ["ctrl", "tab"]
+
+[[actions]]
+id = "kit.browser.prev_tab"
+type = "hotkey"
+label = "上一個分頁"
+icon = "arrow-left"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "Ctrl+Shift+Tab"
+keys = ["ctrl", "shift", "tab"]
+
+[[actions]]
+id = "kit.browser.reopen_tab"
+type = "hotkey"
+label = "重開剛關的分頁"
+icon = "back"
+color = "#60a5fa"
+category = "瀏覽器"
+hint = "Ctrl+Shift+T"
+keys = ["ctrl", "shift", "t"]

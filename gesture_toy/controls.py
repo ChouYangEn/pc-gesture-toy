@@ -432,7 +432,8 @@ def _hotkey_senders(cfg: Any, packs: dict | None = None, kits: Iterable[dict] = 
     for a in cfg.actions.values():
         if a.type == "hotkey" and a.keys:
             seen.add(a.id)
-            src = f"擴充組「{owner[a.id]}」的" if a.id in owner else ""
+            kit = _kit_name(cfg, a.id)  # 內建工具組的項目也在 cfg.actions 裡（P5：跟 media.* 一樣是內建動作）
+            src = f"擴充組「{owner[a.id]}」的" if a.id in owner else (f"內建工具組「{kit}」的" if kit else "")
             out.append((a.id, tuple(a.keys), f"{src}「{a.label}」"))
     for pack in (packs or {}).values():
         for a in pack.actions:
@@ -449,6 +450,14 @@ def _hotkey_senders(cfg: Any, packs: dict | None = None, kits: Iterable[dict] = 
         seen.add(a["id"])
         out.append((a["id"], tuple(a["keys"]), f"內建工具組「{a.get('kit', '')}」的「{a.get('label', a['id'])}」"))
     return out
+
+
+def _kit_name(cfg: Any, aid: str) -> str:
+    """這個動作是哪一組內建工具組的（P5 的 ``KitsConfig.kit_of``）：那一組的名字；不是＝空字串。"""
+    kits = getattr(cfg, "kits", None)
+    kid = kits.kit_of(aid) if kits is not None and hasattr(kits, "kit_of") else None
+    kit = kits.view.catalog.kits.get(kid) if kid and kits.view is not None else None
+    return kit.name if kit is not None else ""
 
 
 def kit_hotkeys(cfg: Any) -> list[dict]:

@@ -12,6 +12,7 @@
   使用者自己錄的手勢在 %APPDATA%\\GestureToy\\gestures\\（paths.gestures_dir），不在 exe 裡。
 - config/actions.example.toml：第一次啟動時複製成 %APPDATA%\\GestureToy\\actions.toml（paths.ensure_user_config）。
 - config/packs/*.toml：擴充組（設定 → 擴充組 →「加入這組」才合進你的設定；paths.packs_dir）。
+- config/kits/*.toml：內建工具組（v0.4.0；開著就每次啟動從這裡讀、不複製進你的設定；paths.kits_dir）。
 - 手部模型 models/hand_landmarker.task（paths.bundle_root()/models，程式驗過 SHA-256 才用）：建置時用跟程式一樣的
   固定網址＋SHA-256 下載（gestures/model.py），exe 開鏡頭完全不連網。快取在 build/model/（或 GESTURE_TOY_MODEL_CACHE）。
 - MediaPipe 的資料檔與原生程式庫（libmediapipe.dll 是用 ctypes 載入的，PyInstaller 自己看不到）、OpenCV、numpy、
@@ -64,6 +65,7 @@ datas = [
     (str(model), "models"),
     (str(ROOT / "config" / "actions.example.toml"), "config"),
     (str(ROOT / "config" / "packs"), "config/packs"),  # 擴充組（設定畫面「加入這組」；paths.packs_dir）
+    (str(ROOT / "config" / "kits"), "config/kits"),    # 內建工具組（v0.4.0，P5；paths.kits_dir）：種子的首頁就是它們
 ]
 datas += collect_data_files("gesture_toy")  # web/ 以及以後加進套件的任何資料檔
 binaries = []

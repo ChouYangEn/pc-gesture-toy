@@ -36,11 +36,11 @@ from gesture_toy.gestures.synthetic import demo_loop, frames2, hand as synth_han
 from gesture_toy.perf import PerfMonitor, summarize
 from gesture_toy.runtime import Runtime
 
-from conftest import PORT, TOKEN, auth, wait_for
+from conftest import PORT, TOKEN, V030, auth, wait_for
 
 
 def make_rt(tmp_path, platform, cfg=None) -> Runtime:
-    cfg = cfg or configmod.load(configmod.CONFIG_DIR / "actions.example.toml")
+    cfg = cfg or configmod.load(V030)  # 0.3.0 的種子：左右滑也綁著（v0.4.0 的種子只綁三個手勢）
     return Runtime(cfg, platform, token=TOKEN, port=PORT, home=tmp_path, gestures_dir=tmp_path / "g")
 
 

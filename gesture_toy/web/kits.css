@@ -1,1 +1,38 @@
-/* 內建工具組（**P5** 負責；P0 只放了空殼）。只寫自己的 class（前綴 .kit-），不改別的檔的樣式。 */
+/* 內建工具組（**P5**）：設定的「內建工具組」兩頁、首頁的提示、第一次的選擇、編輯動作的「執行之後」。
+   只寫自己的 class（前綴 .kit-），不改別的檔的樣式；顏色、圓角跟設定畫面同一套變數。 */
+
+.kit-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.kit-tag { font-size: 11px; }
+
+.kit-upgrade, .kit-notes { display: flex; flex-direction: column; gap: 6px; }
+.kit-upgrade .set-row, .kit-notes .set-row { margin-top: 4px; }
+.kit-note-list { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.kit-note-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.kit-note-list li span { overflow-wrap: anywhere; }
+
+.kit-actions { flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+
+.kit-item { gap: 10px; }
+.kit-item.is-hidden .set-item-text,
+.kit-item.is-hidden .set-orb { opacity: 0.5; }
+.kit-check { width: 18px; height: 18px; flex: none; accent-color: var(--accent, #7c5cff); cursor: pointer; }
+.kit-check:disabled { cursor: default; }
+
+.kit-after-box { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 4px; }
+.kit-after-help { min-height: 1.2em; }
+
+.kit-chooser { display: flex; flex-direction: column; gap: 8px; }
+.kit-chooser-q { margin: 0 0 4px; }
+.kit-pick {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.04);
+}
+.kit-pick:hover { background: rgba(255, 255, 255, 0.08); }
+.kit-pick input { width: 18px; height: 18px; flex: none; accent-color: var(--accent, #7c5cff); }
+.kit-pick-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.kit-pick-text small { opacity: 0.7; }
+.kit-chooser-go { align-self: flex-end; margin-top: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kit-pick { transition: none; }
+}

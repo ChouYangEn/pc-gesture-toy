@@ -20,6 +20,11 @@
 - **偵測**（:func:`status_of`）：只問平台層有沒有某個標題的視窗（``Platform.has_window``）；不讀那個程式的任何東西。
   結果只用在畫面上（:func:`decorate`：球的說明寫「執行中」、沒在跑時「開它」那一項標亮），不影響執行。
 - 這裡不執行任何東西、不碰網路。
+- **內建工具組（kit，v0.4.0）用同一個讀法**：:func:`parse` 的 ``kit=True``（``config/kits/<組>.toml``，``kits.py`` 讀）。
+  差別只在 id 與用法：一組的 id 是「``kit.<組>``」或「``kit.<組>.``」開頭（``kit.`` 是保留給內建的，所以那一段逐項過
+  ``config`` 的同一個動作驗證器，不經過 ``from_dict`` 的保留字檢查），多一個 ``[kit]`` 表（預設收起、有後果、改名表、
+  只送給哪些程式…，``kits.check_meta`` 驗）；選單裡可以直接放內建的動作（``media.*``）。擴充組＝**複製**進你的設定，
+  工具組＝開著就每次從出貨的檔讀（docs/kits.md）。
 """
 
 from __future__ import annotations
@@ -49,6 +54,7 @@ ENV_MAX_LINES = 500
 MAX_ENV_KEYS = 32
 MAX_TITLES = 8
 FRAGMENT_SECTIONS = ("launcher", "actions")  # 一組只准帶這兩塊：不准改你的 [app]、[camera]、手勢綁定…
+KIT_SECTION = "kit"                          # 內建工具組（kit=True）多一個 [kit]：給 kits.py 看的（docs/kits.md）
 PACK_FIELDS = ("id", "name", "summary", "docs", "menu", "launch", "keys_file", "env_map", "detect",
                "suggested_bindings")
 DETECT_FIELDS = ("window_titles", "running", "stopped")
@@ -80,6 +86,8 @@ class Pack:
     fragment: dict[str, Any] = field(default_factory=dict)   # {"launcher": …, "actions": […]}：設定檔的一小段
     source: Path | None = None
     builtin: bool = False                   # config/packs 的（唯讀）；False＝你匯入的
+    kit: dict[str, Any] | None = None       # 內建工具組（parse 的 kit=True）：驗過的 [kit]（kits.check_meta）；擴充組是 None
+    parsed: dict[str, Any] = field(default_factory=dict)  # 驗過的動作（id → config.Action）；工具組用，擴充組也有
 
     @property
     def actions(self) -> list[dict]:
@@ -88,8 +96,13 @@ class Pack:
     def action_ids(self) -> list[str]:
         return [a["id"] for a in self.actions]
 
+    @property
+    def prefix(self) -> str:
+        """這一組自己的 id 用什麼開頭：擴充組＝``<id>``，工具組＝``kit.<id>``。"""
+        return ("kit." + self.id) if self.kit is not None else self.id
+
     def owns(self, action_id: str) -> bool:
-        return action_id == self.id or action_id.startswith(self.id + ".")
+        return action_id == self.prefix or action_id.startswith(self.prefix + ".")
 
     def installed(self, cfg: Config) -> bool:
         a = cfg.actions.get(self.menu)
@@ -98,8 +111,12 @@ class Pack:
 
 # ---------------------------------------------------------------- 讀
 
-def parse(text: str, source: Path | None = None, expect_id: str | None = None, builtin: bool = False) -> Pack:
-    """一個擴充組的 TOML → :class:`Pack`；有問題一次列完（:class:`PackError`）。"""
+def parse(text: str, source: Path | None = None, expect_id: str | None = None, builtin: bool = False,
+          kit: bool = False) -> Pack:
+    """一個擴充組的 TOML → :class:`Pack`；有問題一次列完（:class:`PackError`）。
+
+    ``kit=True``：內建工具組（``config/kits/<組>.toml``）——同一個檔案格式、同一個讀法，id 用 ``kit.<組>`` 開頭、
+    多一個 ``[kit]`` 表（``kits.check_meta``），選單裡可以直接放內建的動作（``media.*``）。"""
     if not isinstance(text, str) or not text.strip():
         raise PackError(["是空的"], source)
     if len(text.encode("utf-8")) > PACK_MAX:
@@ -121,22 +138,28 @@ def parse(text: str, source: Path | None = None, expect_id: str | None = None, b
                          f"現在是 {pid!r}"], source)
     if expect_id is not None and pid != expect_id:
         problems.append(f"[pack].id 要跟檔名一樣（{expect_id!r}），現在是 {pid!r}")
-    extra = sorted(set(data) - {"pack", *FRAGMENT_SECTIONS})
+    allowed = {"pack", *FRAGMENT_SECTIONS} | ({KIT_SECTION} if kit else set())
+    extra = sorted(set(data) - allowed)
     if extra:
-        problems.append("一組只能帶 [launcher] 與 [[actions]]，不能有：" + "、".join(extra))
+        problems.append(f"一組只能帶 [launcher]{'、[kit]' if kit else ''} 與 [[actions]]，不能有：" + "、".join(extra))
     fragment = {k: data[k] for k in FRAGMENT_SECTIONS if k in data}
+    prefix = ("kit." + pid) if kit else pid
 
-    # 設定檔那一段：跟你的 actions.toml 過同一個驗證器
-    try:
-        cfg = configmod.from_dict(fragment, source=source)
-    except ConfigError as exc:
-        problems += exc.problems
-        cfg = None
+    # 設定檔那一段：跟你的 actions.toml 過同一個驗證器（工具組：逐項過同一個動作驗證器，見 _kit_fragment）
+    if kit:
+        cfg, frag_problems = _kit_fragment(fragment, prefix)
+        problems += frag_problems
+    else:
+        try:
+            cfg = configmod.from_dict(fragment, source=source)
+        except ConfigError as exc:
+            problems += exc.problems
+            cfg = None
     raw_actions = fragment.get("actions", [])
-    ids = [a.get("id") for a in raw_actions if isinstance(a, dict)]
+    ids = [a.get("id") for a in raw_actions if isinstance(a, dict)] if isinstance(raw_actions, list) else []
     for aid in ids:
-        if isinstance(aid, str) and not (aid == pid or aid.startswith(pid + ".")):
-            problems.append(f"[[actions]] id={aid!r}：一組裡的 id 要是 {pid!r} 或 {pid + '.'!r} 開頭（再加一次靠它認）")
+        if isinstance(aid, str) and not (aid == prefix or aid.startswith(prefix + ".")):
+            problems.append(f"[[actions]] id={aid!r}：一組裡的 id 要是 {prefix!r} 或 {prefix + '.'!r} 開頭（再加一次靠它認）")
 
     def text_field(tbl: dict, key: str, where: str, required: bool = False, limit: int = 200) -> str:
         v = tbl.get(key, "")
@@ -192,23 +215,105 @@ def parse(text: str, source: Path | None = None, expect_id: str | None = None, b
     if not isinstance(sb, dict):
         problems.append("[pack.suggested_bindings] 要是一個表格")
         sb = {}
+    # 工具組：選單裡放的內建動作（media.*）也算這一組的（建議的手勢可以指到它）
+    members = _members(cfg, prefix) if (kit and cfg is not None) else set()
     for g, aid in configmod.flatten_bindings(sb).items():
         why = registry.why_not(g)
         if why:
             problems.append(f"[pack.suggested_bindings].{g}：{why}")
-        elif cfg is not None and (not isinstance(aid, str) or aid not in cfg.actions or cfg.actions[aid].builtin):
+        elif cfg is not None and not (isinstance(aid, str) and (
+                (aid in cfg.actions and (kit or not cfg.actions[aid].builtin) and (not kit or aid in members)))):
             problems.append(f"[pack.suggested_bindings].{g} 要指到這一組裡的一項，現在是 {aid!r}")
         else:
             suggested[registry.canonical_key(g)] = aid
 
+    kit_meta: dict[str, Any] | None = None
+    if kit:
+        from . import kits as kitmod  # 不在模組最上面：kits.py 只 import hooks，這裡才要它的規則
+
+        raw_kit = data.get(KIT_SECTION, {})
+        if not isinstance(raw_kit, dict):
+            problems.append("[kit] 要是一個表格")
+            raw_kit = {}
+        if cfg is not None:
+            kit_meta, meta_problems = kitmod.check_meta(pid, raw_kit, cfg.actions, members)
+            problems += meta_problems
+
     if problems:
         raise PackError(problems, source)
+    own = {aid: a for aid, a in cfg.actions.items() if aid == prefix or aid.startswith(prefix + ".")} if cfg else {}
     return Pack(
         id=pid, name=name, summary=summary, menu=menu, launch=launch, docs=docs, keys_file=keys_file,
         window_titles=tuple(titles), running_text=running or f"{name} 執行中",
         stopped_text=stopped or f"沒看到 {name} 的視窗",
         env_map=dict(env_map), suggested=suggested, fragment=fragment, source=source, builtin=builtin,
+        kit=kit_meta, parsed=own,
     )
+
+
+def _members(cfg: Any, prefix: str) -> set[str]:
+    """工具組裡算「這一組的」：自己的 id，加上它的選單裡放的內建動作（``media.*``；別組的 ``kit.*`` 不算）。"""
+    own = {aid for aid in cfg.actions if aid == prefix or aid.startswith(prefix + ".")}
+    out = set(own)
+    for aid in own:
+        a = cfg.actions[aid]
+        if a.type == "menu":
+            out.update(i for i in a.items if not i.startswith("kit."))
+    return out
+
+
+def _kit_fragment(fragment: dict, prefix: str) -> tuple[Any, list[str]]:
+    """工具組的 ``[launcher]``／``[[actions]]``：每一項過 ``config`` 的同一個動作驗證器（``_action``）。
+
+    ``kit.`` 是保留給內建的前綴（你的設定檔不能用），所以這裡先把自己的 id 換成一個不保留的別名再驗、驗完換回來
+    （錯誤訊息也換回來）。選單裡可以放：這一組自己的、內建的動作（``ui.*``、``media.*``…）、別組的 ``kit.*``
+    （整份目錄讀完才知道有沒有：``kits.load_catalog`` 檢查）。回傳一個有 ``actions``（自己的＋內建的）、``launcher`` 的東西。"""
+    from dataclasses import replace as _replace
+    from types import SimpleNamespace
+
+    p = configmod._P()
+    alias = "kit-" + prefix[len("kit."):]  # kit.media → kit-media：ID_RE 認得、不是保留的前綴
+
+    def unalias(text: str) -> str:
+        return text.replace(f"'{alias}", f"'{prefix}")
+
+    raw = fragment.get("actions", [])
+    if not isinstance(raw, list):
+        return None, ["要用 [[actions]] 寫成一串"]
+    if len(raw) > configmod.MAX_ITEMS * 4:
+        return None, [f"一組最多 {configmod.MAX_ITEMS * 4} 項"]
+    own: dict[str, Any] = {}
+    for i, tbl in enumerate(raw):
+        aid = tbl.get("id") if isinstance(tbl, dict) else None
+        if not isinstance(aid, str) or not (aid == prefix or aid.startswith(prefix + ".")):
+            continue  # parse() 另外說「id 要是 … 開頭」
+        a = configmod._action(i, {**tbl, "id": alias + aid[len(prefix):]}, p)
+        if a is None:
+            continue
+        if aid in own:
+            p.add(f"[[actions]] id={aid!r}", "id 重複了")
+            continue
+        own[aid] = _replace(a, id=aid)
+    builtin = {k: v for k, v in configmod.BUILTIN_ACTIONS.items() if not k.startswith("kit.")}
+    for a in own.values():
+        if a.type != "menu":
+            continue
+        for item in a.items:
+            if item.startswith("kit.") and not (item == prefix or item.startswith(prefix + ".")):
+                continue  # 別組的：整份目錄讀完再查
+            if item not in own and item not in builtin:
+                p.add(f"[[actions]] id={a.id!r}.items", f"沒有 id 是 {item!r} 的動作")
+    launcher_tbl = fragment.get("launcher", {})
+    launcher: tuple[str, ...] = ()
+    if not isinstance(launcher_tbl, dict):
+        p.add("[launcher]", "要是一個表格")
+    else:
+        configmod._unknown(launcher_tbl, ("items",), "[launcher]", p)
+        launcher = configmod._str_list(launcher_tbl, "items", "[launcher]", p)
+        for item in launcher:
+            if item not in own:
+                p.add("[launcher].items", f"只能放這一組自己的球，現在有 {item!r}")
+    return SimpleNamespace(actions={**own, **builtin}, launcher=launcher), [unalias(x) for x in p]
 
 
 def _load_folder(folder: Path, builtin: bool) -> dict[str, Pack]:
@@ -337,13 +442,20 @@ def read_keys(pack: Pack, text: str) -> KeysResult:
 
 
 def own_hotkeys(cfg: Config) -> dict[str, tuple[str, ...]]:
-    """GestureToy 自己註冊成全域快捷鍵的組合（另一個程式用同一組會撞到：誰先註冊誰拿到）。"""
+    """GestureToy 自己註冊成全域快捷鍵的組合（另一個程式用同一組會撞到：誰先註冊誰拿到）。
+
+    全域快捷鍵只有一張表：``[hotkeys]``（``controls.effective``；舊的 ``[app] summon_hotkey``、``[air_mouse] hotkey``
+    是它的兩格）。回傳「給人看的名字 → 按鍵」，沒設的格不算。"""
+    from . import controls  # config import controls：用到才拿
+
     out = {}
-    if cfg.app.summon_hotkey:
-        out["叫出／收起 GestureToy（[app] summon_hotkey）"] = cfg.app.summon_hotkey
-    if cfg.air_mouse.hotkey:
-        when = "" if cfg.air_mouse.enabled else "；空中滑鼠現在關著，打開時才會撞到"
-        out[f"空中滑鼠的開關（[air_mouse] hotkey{when}）"] = cfg.air_mouse.hotkey
+    for target, keys in controls.effective(cfg).items():
+        if not keys:
+            continue
+        what = f"「{controls.target_label(cfg, target)}」（{controls.source_of(cfg, target)}）"
+        if target == "lab.air_mouse" and not cfg.air_mouse.enabled:
+            what += "；空中滑鼠現在關著，打開時才會撞到"
+        out[what] = tuple(keys)
     return out
 
 
@@ -362,7 +474,7 @@ def conflicts(pack: Pack, cfg: Config) -> list[str]:
         for what, own_keys in own.items():
             if set(keys) == set(own_keys):
                 shown = "+".join(keymod.display(k) for k in keys)
-                out.append(f"「{label}」的 {shown} 跟 GestureToy 的{what}一樣：兩個程式只有一個拿得到，"
+                out.append(f"「{label}」的 {shown} 跟 GestureToy 的全域快捷鍵{what}一樣：兩個程式只有一個拿得到，"
                            "送出去也可能按到 GestureToy 自己。改掉其中一邊（那個程式的設定改了，再讀一次它的按鍵檔）")
     return out
 

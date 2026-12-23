@@ -99,3 +99,4 @@ keys = ["ctrl", "alt", "right"]
 - **repo 是公開的**：`config/packs/` 只放通用的、或明顯虛構的例子，**不放私人產品**（名字、執行檔、視窗標題、設定的 key）；
   那種留在自己手上、用匯入的（`tests/test_packs.py::test_no_private_product_names_in_the_repo` 守著）。
 - 以後要讓你的設定記住每一組的狀態，表名預留 `[packs.<id>]`（現在沒有：加過沒有，看那顆球在不在就知道）。
+- **內建工具組**（v0.4.0，`config/kits/`）用同一種檔案、同一個讀法（`packs.parse(kit=True)`），差別是**不複製**進你的設定、跟著新版本更新：[kits.md](kits.md)。
