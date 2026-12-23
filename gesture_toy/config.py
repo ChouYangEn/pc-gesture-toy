@@ -195,11 +195,13 @@ MEDIA_ACTIONS: dict[str, Action] = {
 BUILTIN_ACTIONS.update(MEDIA_ACTIONS)
 # ---- 滑鼠側鍵（P6：瀏覽器那一組的上一頁／下一頁；gesture_toy/kitsend.py 送）：送到**游標底下**的視窗——
 # 不用切過去、檔案總管也認、在別的程式裡也不會變成別的意思（研究 #8）。type = "mouse" 只有內建的有，你的設定檔不能寫。
+# 從啟動器按一定先收起（游標可能就在啟動器上，kitsend.click）：執行之後寫明「收起」，設定畫面才不會說「留著」。
 MOUSE_ACTIONS: dict[str, Action] = {
     "mouse.back": Action("mouse.back", "mouse", "上一頁", icon="arrow-left", color="#60a5fa", category="瀏覽器",
-                         hint="滑鼠側鍵：送到游標底下的視窗（瀏覽器、檔案總管都認）", op="x1"),
+                         hint="滑鼠側鍵：送到游標底下的視窗（瀏覽器、檔案總管都認）", op="x1",
+                         after_run="collapse"),
     "mouse.forward": Action("mouse.forward", "mouse", "下一頁", icon="arrow-right", color="#60a5fa", category="瀏覽器",
-                            hint="滑鼠側鍵：送到游標底下的視窗", op="x2"),
+                            hint="滑鼠側鍵：送到游標底下的視窗", op="x2", after_run="collapse"),
 }
 BUILTIN_ACTIONS.update(MOUSE_ACTIONS)
 # 內建動作的 id；自己的動作不能用。v0.4.0 先保留：kit.（內建工具組，P5）、sound.（音量、麥克風，P7）、mouse.（側鍵，P6）

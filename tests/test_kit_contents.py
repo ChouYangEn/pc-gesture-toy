@@ -359,6 +359,7 @@ def test_side_buttons_are_builtin_and_reserved():
     for aid, op in (("mouse.back", "x1"), ("mouse.forward", "x2")):
         a = BUILTIN_ACTIONS[aid]
         assert a.type == "mouse" and a.op == op and a.builtin
+        assert kitmod.after_run(a, configmod.parse("")) == "collapse"  # 從啟動器按一定先收起：設定畫面照實寫
     assert cat().owner["mouse.back"] == "browser"
     with pytest.raises(ConfigError) as exc:
         configmod.parse('[[actions]]\nid = "mouse.mine"\ntype = "url"\nlabel = "x"\nurl = "https://example.com"\n')
