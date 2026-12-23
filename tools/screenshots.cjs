@@ -30,10 +30,15 @@ process.on('exit', () => {
   temps.forEach((d) => fs.rmSync(d, { recursive: true, force: true }));
 });
 
-// 一個乾淨的家：設定、備份、圖示都在這裡；加一個假的瀏覽器帳號清單（虛構的名字）
-function freshHome() {
+// 一個乾淨的家：設定、備份、圖示都在這裡；加一個假的瀏覽器帳號清單（虛構的名字）。
+// 設定＝種子，但拿掉「第一次啟動」那一行（[kits] choose）：別的截圖不要被第一次的導覽（P11）蓋住；opts.firstRun＝照原樣（拍導覽）
+function freshHome(opts) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-shots-'));
   temps.push(home);
+  if (!(opts && opts.firstRun)) {
+    const seed = fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8');
+    fs.writeFileSync(path.join(home, 'actions.toml'), seed.replace(/^choose = true.*$/m, ''), 'utf8');
+  }
   const local = path.join(home, 'local');
   for (const sub of [['Microsoft', 'Edge'], ['Google', 'Chrome']]) {
     const dir = path.join(local, ...sub, 'User Data');
@@ -56,8 +61,8 @@ function freePort(want) {
   return listen(want).catch(() => listen(0));
 }
 
-async function startApp(want, extra) {
-  const { home, local } = freshHome();
+async function startApp(want, extra, opts) {
+  const { home, local } = freshHome(opts);
   const port = await freePort(want);
   return new Promise((resolve, reject) => {
     const child = spawn(PY, ['-m', 'gesture_toy', '--dry-run', '--no-browser', '--port', String(port), ...extra], {
@@ -788,6 +793,65 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await page.waitForSelector('.wiz-result.is-ok');
   await page.waitForTimeout(300);
   await shot(page, 'wizard-4.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
+
+  // 13) 第一次啟動的導覽（四張卡裡的三張）、狀態那一疊的「最近」（每一列的 ✕）、剛剛發生什麼（不是我要的）、紀錄與隱私、
+  //     說明與導覽（P11）：全新的設定資料夾、鏡頭關著
+  if (anyOf('onboarding.jpg', 'onboarding-kits.jpg', 'onboarding-camera.jpg', 'recent-delete.jpg', 'event-log.jpg',
+    'settings-privacy.jpg', 'settings-help.jpg')) {
+  app = await startApp(8853, ['--camera', 'off'], { firstRun: true });
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.gd-ob-card');
+  await page.waitForTimeout(600);
+  await shot(page, 'onboarding.jpg');
+  await page.click('.gd-ob-next');
+  await page.waitForTimeout(300);
+  await page.click('.gd-ob-next');
+  await page.waitForSelector('.gd-ob-kits .kit-pick');
+  await page.waitForTimeout(500);
+  await shot(page, 'onboarding-kits.jpg');
+  await page.click('.gd-ob-next');
+  await page.waitForSelector('.gd-ob-card[data-step="3"]');
+  await page.click('.gd-ob-cam-off');
+  await page.waitForTimeout(600);
+  await shot(page, 'onboarding-camera.jpg');
+  await page.click('.gd-ob-skip');
+  await page.waitForTimeout(400);
+  for (const id of ['media.play_pause', 'media.next', 'kit.sound.volume_up']) await post(page, '/api/actions/' + id);
+  await post(page, '/api/actions/ui.lock');                       // 暫停手勢：比了也不執行（紀錄寫原因）
+  await post(page, '/api/gestures/right.motion.swipe_up/simulate');
+  await post(page, '/api/actions/ui.lock');
+  await page.waitForTimeout(500);
+  if (!await page.$('#o-panel-feed')) await page.click('#o-status-more');
+  await page.waitForSelector('#o-panel-feed .gd-feed-x');
+  await page.hover('#o-panel-feed .gd-feed-item:first-child .gd-feed-x');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { const r = document.querySelector('#o-rows'); r.scrollTop = r.scrollHeight; });
+  await page.waitForTimeout(400);
+  await shot(page, 'recent-delete.jpg');
+  await page.keyboard.press(',');
+  await page.waitForSelector('.set-link');
+  await page.click('.set-link >> text=剛剛發生什麼');
+  await page.waitForSelector('.gd-log-item[data-result="suppressed"] .gd-log-fix');
+  await page.click('.gd-log-item[data-result="suppressed"] .gd-log-fix');
+  await page.waitForSelector('.gd-fix');
+  await page.mouse.move(10, 10);
+  await page.waitForTimeout(400);
+  await shot(page, 'event-log.jpg');
+  await page.click('#set-back');
+  await page.waitForTimeout(300);
+  await page.click('.set-link >> text=紀錄與隱私');
+  await page.waitForSelector('.gd-modes');
+  await page.waitForTimeout(400);
+  await shot(page, 'settings-privacy.jpg');
+  await page.click('#set-back');
+  await page.waitForTimeout(300);
+  await page.click('.set-link >> text=說明與導覽');
+  await page.waitForSelector('.gd-symptoms');
+  await page.waitForTimeout(400);
+  await shot(page, 'settings-help.jpg');
   await page.context().close();
   app.child.kill();
   }

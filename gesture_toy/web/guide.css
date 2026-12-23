@@ -1,1 +1,165 @@
-/* 導覽、紀錄、說明（**P11** 負責；P0 只放了空殼）。只寫自己的 class（前綴 .gd-），不改別的檔的樣式。 */
+/* 導覽、紀錄、說明（**P11**）：onboarding.js、log.js、help.js 的樣子。只寫自己的 class（前綴 .gd-），不改別的檔的樣式。
+   疊層：導覽放在 #parts-layer（z 44：設定、練習場之上，toast、對話框之下）。prefers-reduced-motion 時不播動畫。 */
+
+/* ---------------------------------------------------------------- 狀態球旁邊的「?」（右邊那一排；跟左邊的小箭頭對稱） */
+.gd-help-btn {
+  position: absolute; z-index: 2; top: 31px; left: calc(50% + 28px); width: 22px; height: 22px; padding: 0;
+  display: grid; place-items: center; border-radius: 50%; cursor: pointer; outline: none;
+  font: 700 12px/1 var(--font); color: var(--muted);
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .12);
+  transition: color .2s, border-color .2s, background .2s, opacity .2s;
+}
+.gd-help-btn:hover, .gd-help-btn:focus-visible { color: var(--text); border-color: rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .08); }
+.gd-help-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+body.is-hidden .gd-help-btn { opacity: 0; pointer-events: none; }
+
+/* ---------------------------------------------------------------- 「最近」：不顯示（[privacy] show_recent = false、history = "off"） */
+body.gd-no-recent #o-feed, body.gd-no-recent .o-hero-title,
+body.gd-no-recent .o-li:has(> #o-panel-feed), body.gd-no-recent .o-section:has(+ .o-li > #o-panel-feed) { display: none; }
+
+/* 狀態那一疊的「最近」：每一列一個 ✕、最下面一排工具 */
+.o-feed-item.gd-feed-item { grid-template-columns: 24px 1fr auto 24px; padding-right: 4px; }
+.o-feed-item[data-kind="skipped"] .o-feed-icon { color: var(--amber); background: rgba(251, 191, 36, .12); }   /* 這一包自己的 kind：沒送出 */
+.gd-feed-x {
+  width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+  color: var(--faint); background: transparent; border: 1px solid transparent; transition: color .2s, background .2s, border-color .2s;
+}
+.gd-feed-x .ico { width: 12px; height: 12px; }
+.gd-feed-x:hover, .gd-feed-x:focus-visible { color: var(--red); background: rgba(251, 113, 133, .1); border-color: rgba(251, 113, 133, .35); outline: none; }
+.gd-feed-tools { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 4px; justify-content: flex-end; padding-top: 2px; }
+.gd-feed-tools .btn { min-height: 24px; padding: 0 8px; font-size: 11.5px; }
+.gd-feed-tools .btn .ico { width: 13px; height: 13px; }
+
+/* ---------------------------------------------------------------- 剛剛發生什麼（設定的一頁） */
+.gd-log { margin-top: 8px; }
+.gd-log-item { flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; padding: 6px 6px 6px 8px; }
+.gd-log-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.gd-log-icon { width: 32px; height: 32px; }
+.gd-log-icon .ico { width: 16px; height: 16px; }
+.gd-log-item[data-tone="held"] .gd-log-icon { color: var(--amber); }
+.gd-log-item[data-tone="miss"] .gd-log-icon, .gd-log-item[data-tone="err"] .gd-log-icon { color: var(--red); }
+.gd-log-item[data-tone="ran"] .gd-log-icon { color: var(--green); }
+.gd-log-item .set-item-text small { white-space: normal; line-height: 1.45; }
+.gd-log-time { flex: none; color: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.gd-log-fix { white-space: nowrap; }
+.gd-log-fix[aria-expanded="true"] { color: var(--text); border-color: rgba(251, 191, 36, .5); background: rgba(251, 191, 36, .1); }
+.gd-log-clear { margin-top: 2px; }
+.gd-fix {
+  display: grid; gap: 6px; margin: 0 0 2px 42px; padding: 8px 10px; border-radius: 12px;
+  background: rgba(251, 191, 36, .05); border: 1px solid rgba(251, 191, 36, .22);
+}
+.gd-fix-row { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---------------------------------------------------------------- 紀錄與隱私（設定的一頁） */
+.gd-modes { display: grid; gap: 8px; margin-top: 4px; }
+.gd-mode {
+  display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 14px; cursor: pointer; text-align: left;
+  color: inherit; font: inherit; background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .1);
+  transition: border-color .2s, background .25s;
+}
+.gd-mode:hover { border-color: rgba(255, 255, 255, .25); }
+.gd-mode:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.gd-mode[aria-checked="true"] { border-color: rgba(34, 211, 238, .55); background: rgba(34, 211, 238, .07); }
+.gd-mode-dot {
+  flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--muted);
+  box-shadow: inset 0 0 0 3px #0b0c18;
+}
+.gd-mode[aria-checked="true"] .gd-mode-dot { border-color: var(--cyan); background: var(--cyan); }
+.gd-mode-text { display: grid; gap: 2px; min-width: 0; }
+.gd-mode-text b { font-size: 14px; }
+.gd-mode-text small { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.gd-clear-row { margin-top: 4px; }
+.gd-quiet { margin-top: 6px; }
+
+/* ---------------------------------------------------------------- 說明與導覽（設定的一頁） */
+.gd-help-row { margin-top: 10px; }
+.gd-symptom { gap: 10px; min-height: 52px; padding-right: 8px; }
+.gd-symptom .set-item-text small { white-space: normal; line-height: 1.45; }
+.gd-symptom > .btn { flex: none; }
+
+/* ---------------------------------------------------------------- 第一次啟動的導覽（四張卡） */
+.gd-ob {
+  position: fixed; inset: 0; display: grid; place-items: center; padding: 12px;
+  background: radial-gradient(120% 80% at 50% 20%, rgba(34, 18, 70, .62), rgba(4, 5, 12, .86));
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  animation: gd-fade .25s ease both;
+}
+.gd-ob-card {
+  width: min(400px, 100%); max-height: calc(100vh - 24px); overflow: auto; display: grid; gap: 12px;
+  padding: 16px 18px 16px; border-radius: 22px; color: var(--text);
+  background: linear-gradient(160deg, rgba(30, 32, 62, .97), rgba(12, 14, 30, .97));
+  border: 1px solid var(--line-strong); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .06);
+  animation: gd-rise .35s var(--ease-out) both;
+}
+.gd-ob-head { display: flex; align-items: center; gap: 10px; }
+.gd-ob-dots { display: flex; gap: 6px; }
+.gd-ob-dot { width: 22px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .14); transition: background .3s; }
+.gd-ob-dot.is-on { background: linear-gradient(90deg, var(--cyan), var(--violet)); }
+.gd-ob-count { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.gd-ob-skip { margin-left: auto; }
+.gd-ob-title { margin: 0; font-size: 20px; font-weight: 750; letter-spacing: .02em; }
+.gd-ob-body { display: grid; gap: 10px; font-size: 14px; line-height: 1.6; }
+.gd-ob-body p { margin: 0; }
+.gd-ob-lead { color: var(--text); }
+.gd-ob-note { color: var(--muted); font-size: 12.5px; }
+.gd-ob-q { font-weight: 650; margin-top: 4px !important; }
+.gd-ob-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gd-ob-line { display: flex; align-items: flex-start; gap: 10px; }
+.gd-ob-line-icon {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--cyan); background: rgba(34, 211, 238, .1);
+}
+.gd-ob-line-icon .ico { width: 15px; height: 15px; }
+.gd-ob-line-text { padding-top: 3px; min-width: 0; overflow-wrap: anywhere; }
+.gd-ob-keys { display: inline-flex; align-items: center; gap: 2px; vertical-align: 1px; }
+.gd-ob-keys kbd { font-size: 11px; }
+.gd-ob-rail { display: flex; gap: 8px; flex-wrap: wrap; }
+.gd-ob-orb { --c: var(--violet); display: grid; justify-items: center; gap: 4px; width: 62px; font-size: 11px; color: var(--muted); text-align: center; }
+.gd-ob-orb small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-ob-orb-icon {
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: radial-gradient(70% 55% at 50% 22%, rgba(255, 255, 255, .4), transparent 70%),
+    radial-gradient(circle at 50% 60%, var(--c), color-mix(in srgb, var(--c) 45%, #07080f) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2);
+}
+.gd-ob-orb-icon .ico { width: 18px; height: 18px; }
+.gd-ob-orb-icon.is-emoji { font-size: 18px; }
+.gd-ob-orb-icon img { width: 26px; height: 26px; border-radius: 6px; }
+.gd-ob-try {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 14px; font-size: 13px;
+  background: rgba(255, 255, 255, .04); border: 1px dashed rgba(255, 255, 255, .16); color: var(--muted);
+}
+.gd-ob-try[data-ok="true"] { color: #d9fbe9; border-style: solid; border-color: rgba(52, 211, 153, .55); background: rgba(52, 211, 153, .1); }
+.gd-ob-try-icon { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--cyan); }
+.gd-ob-try[data-ok="true"] .gd-ob-try-icon { color: var(--green); }
+.gd-ob-try-icon .ico { width: 18px; height: 18px; }
+.gd-ob-kits .kit-chooser-go { display: none; }   /* 導覽自己的「下一步」就是 P5 的「開始用」（commitKits 按它） */
+.gd-ob-kits .kit-chooser-q { margin: 0 0 4px; font-weight: 650; }
+.gd-ob-private {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 14px; font-size: 13px;
+  background: rgba(34, 211, 238, .06); border: 1px solid rgba(34, 211, 238, .25);
+}
+.gd-ob-cam { display: grid; gap: 6px; }
+.gd-ob-cam-word { font-size: 13px; }
+.gd-ob-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.gd-ob-row .btn[aria-pressed="true"] { border-color: rgba(34, 211, 238, .6); color: var(--text); background: rgba(34, 211, 238, .1); }
+.gd-ob-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.gd-ob-seg-btn {
+  flex: 1 1 auto; min-height: 34px; padding: 0 12px; border-radius: 999px; cursor: pointer; font: 600 13px/1 var(--font);
+  color: var(--muted); background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1);
+}
+.gd-ob-seg-btn:hover { color: var(--text); border-color: rgba(255, 255, 255, .25); }
+.gd-ob-seg-btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.gd-ob-seg-btn[aria-checked="true"] {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--cyan) 55%, transparent), color-mix(in srgb, var(--violet) 80%, transparent));
+}
+.gd-ob-foot { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+.gd-ob-gap { flex: 1; }
+
+@keyframes gd-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes gd-rise { from { opacity: 0; transform: translateY(14px) scale(.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .gd-ob, .gd-ob-card { animation: none; }
+  .gd-ob-dot, .gd-help-btn, .gd-mode, .gd-feed-x { transition: none; }
+}

@@ -484,7 +484,7 @@ E2E = ROOT / "tests" / "e2e" / "e2e.cjs"
 
 @pytest.mark.parametrize("item", [
     "A8",  # P8：e2e 的 p8 那一段（兩個入口，數點擊、步數、時間）
-    pytest.param("A10", marks=pending("P11", "P4", why="440 px 每一頁的檢查（主控台、toast 蓋住、名字）還沒有標「A10」的那一步")),
+    "A10",   # P11 併回了（導覽、紀錄、說明那幾頁；P4、P10 的頁面在它們自己那一段）
     pytest.param("A14", marks=pending("P4", why="那條光／球對手勢的反應時間（performance.now）還沒有標「A14」的那一步")),
     pytest.param("A15", marks=pending("P4", why="叫出 → 可以操作的時間還沒有標「A15」的那一步")),
     pytest.param("A16", marks=pending("P10", "S-快選環", why="打字搜尋、快選環還沒有；數字鍵 1～9 已經有，量時間的那一步要標「A16」")),
@@ -856,7 +856,6 @@ def test_a18_history_off_leaves_nothing_on_disk(tmp_path, record_property):
     assert _history_lines() == []
 
 
-@pending("P11", why="紀錄還沒有寫檔（history.py 是空殼）")
 def test_a18_history_keep_writes_ids_not_contents(tmp_path, record_property):
     """A18 的另一半（不讓上面那條變成「什麼都沒寫所以過」）：``history = "keep"`` 會寫，而且只有 id，沒有網址、路徑、指令。"""
     text = SEED_CONFIG.read_text(encoding="utf-8") + '\n[privacy]\nhistory = "keep"\n'
@@ -876,7 +875,7 @@ OWNER_SUITES = [
     ("A17", "tests/test_mouse_buttons.py", "P2"),
     ("A17", "tests/test_cursor_realism.py", "P2"),
     ("A18", "tests/test_myfiles.py", "P9"),
-    ("A18", "tests/test_history.py", "P11"),
+    ("A18", "tests/test_history.py", ""),   # P11 併回了
 ]
 
 
