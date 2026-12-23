@@ -134,8 +134,11 @@
         (k) => put({ acceleration: k }, '已儲存'), '加速'));
       body.append(el('small', 'set-help', '像滑鼠的指標加速：慢慢動很準、動得快走得遠。只在「接著移」有用（「指哪到哪」不加速）。'));
       body.append(section('點擊'));
+      // 不亂點的數字寫死在 lab/air_mouse.py（不給調）：server 在狀態裡帶過來（limits），沒有就不講數字
+      const lim = (S.air || {}).limits || {};
       body.append(el('small', 'set-help', '捏一下（大拇指碰食指）＝左鍵、很快捏兩下＝連按兩下（同一個點）、捏住＝按住拖曳。手剛伸進來、手在畫面邊上時不會點；'
-        + '每一組點擊至少隔 0.35 秒，3 秒內點太多下會先暫停一下。'));
+        + (lim.click_gap ? '每一組點擊至少隔 ' + window.GTNum(lim.click_gap) + ' 秒，' + window.GTNum(lim.burst_window) + ' 秒內按下超過 ' + lim.burst_downs + ' 次會先暫停一下。'
+          : '每一組點擊之間有最短間隔，短時間內點太多下會先暫停一下。')));
       body.append(toggle('大拇指碰中指＝右鍵', air.right_click !== false, (on) => put({ right_click: on }, '已儲存')));
       body.append(toggle('食指＋中指上下＝捲動', !!air.scroll, (on) => put({ scroll: on }, '已儲存'), '還不穩，預設關'));
       body.append(section('哪隻手'));

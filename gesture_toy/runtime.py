@@ -30,6 +30,7 @@ from .gestures.library import CustomError, GestureEngine, RecordingError
 from .gestures.library.custom import ID_RE as CUSTOM_ID_RE
 from .gestures.navgate import PinchGate
 from .gestures.navigator import Navigator, is_snap, samples_from
+from .lab import air_mouse as airmod
 from .lab.air_mouse import AirMouse
 from .platform import Platform, PlatformError
 from .platform import mouse as mousemod
@@ -695,7 +696,10 @@ class Runtime:
         cfg = self.config.air_mouse
         return {**self.air.public(), "enabled": cfg.enabled, "mapping": cfg.mapping,
                 "hotkey": " + ".join(cfg.hotkey), "hotkey_error": self.air_hotkey_error,
-                "dry_run": bool(getattr(self.air.mouse, "dry_run", False))}
+                "dry_run": bool(getattr(self.air.mouse, "dry_run", False)),
+                # 不亂點的數字是寫死的（不給調；docs/security.md）：網頁的說明照這裡講，不自己抄一份
+                "limits": {"click_gap": airmod.CLICK_GAP, "burst_downs": airmod.BURST_DOWNS,
+                           "burst_window": airmod.BURST_WINDOW}}
 
     def _air_event(self, ev: dict) -> None:
         if ev.get("op") == "stop":

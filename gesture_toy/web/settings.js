@@ -226,9 +226,18 @@
           return load().then(() => { render(); return false; });
         }
         if (errBox) showProblems(errBox, problems, d.error);
-        else toast('err', (d.error || '沒有存檔') + '：' + problems.join('；'));
+        else toast('err', (d.error || '沒有存檔') + '：' + problems.map(plainProblem).join('；'));
         return false;
       }).catch((e) => { toast('err', '存不了：' + e.message); return false; });
+    }
+    // server 的驗證錯誤寫的是設定檔的鍵（「[gestures].arm_window：…」「[gestures.params]：motion.swipe_left.distance = 99：…」）：
+    // 畫面上換成跟參數頁一樣的中文名字（PARAMS），手勢用它的名字；認不得的照原樣
+    function plainProblem(p) {
+      return String(p)
+        .replace(/^\[gestures\.params\]：([\w.-]+)\.(\w+) = ([^：]*)：/, (m, gid, k, v) =>
+          '「' + core.gestureMeta(gid).text + '」的「' + paramName(k) + '」＝' + v + '：')
+        .replace(/^\[gestures\.params\]：([\w.-]+)：/, (m, gid) => '「' + core.gestureMeta(gid).text + '」：')
+        .replace(/^\[gestures\]\.(\w+)：/, (m, k) => '手勢的「' + paramName(k) + '」：');
     }
     function showProblems(box, problems, head) {
       box.textContent = '';
@@ -236,7 +245,7 @@
       if (!problems.length) return;
       box.append(el('b', '', head || '沒有存檔，因為：'));
       const ul = el('ul');
-      problems.forEach((p) => ul.append(el('li', '', p)));
+      problems.forEach((p) => ul.append(el('li', '', plainProblem(p))));
       box.append(ul);
       box.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion.matches ? 'auto' : 'smooth' });
     }
@@ -1009,6 +1018,18 @@
       swipe_distance: ['快的一下至少滑多遠（手掌）', '個手掌', '很快的一下，走這麼遠就觸發'],
       swipe_time: ['快的一下要在幾秒內', '秒', '超過就改看整段滑動'],
       arm_window: ['解鎖後幾秒內要滑', '秒', '超過就要重新解鎖'],
+      // [gestures] 其他的數字（設定檔才調得到；存檔被擋時錯誤訊息用這些名字）
+      sensitivity: ['滑動靈敏度', '', 'easy｜normal｜strict'],
+      arm_hold: ['張開手掌停幾秒解鎖', '秒', '停這麼久才算解鎖（武裝）'],
+      both_hold: ['雙手張開停幾秒', '秒', '手勢鎖的開關'],
+      still_tolerance: ['停住時最多晃多少（手掌）', '個手掌', '晃超過就重新算'],
+      min_swipe_distance: ['滑動最短距離（畫面高）', '倍畫面高', '手離鏡頭遠時，至少也要走這麼多'],
+      lost_grace: ['手不見多久還算同一筆（秒）', '秒', '掉幾格不中斷'],
+      smoothing: ['手的位置平滑', '', '越大越穩、越慢'],
+      require_thumb: ['解鎖要大拇指也張開', '', ''],
+      pinch_on: ['捏住的門檻', '', '拇指到食指的距離小於這個（手掌）算捏住'],
+      pinch_off: ['放開的門檻', '', '大於這個（手掌）算放開'],
+      pointer_smoothing: ['食指指標平滑', '', '越大越穩、越慢'],
     };
     const paramName = (k) => (PARAMS[k] ? PARAMS[k][0] : k);
     const MAIN_PARAMS = ['hold', 'cooldown', 'distance', 'time', 'amplitude', 'reversals', 'min_turn', 'ratio', 'window'];

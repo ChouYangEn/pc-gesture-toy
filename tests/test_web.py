@@ -220,3 +220,43 @@ def test_the_hide_orb_is_the_last_stop_of_the_orb_column():
     nav_js = (WEB / "nav.js").read_text(encoding="utf-8")
     assert "info.kind === 'hide'" in nav_js
     assert 'id="o-hide"' not in HTML  # 底下那顆小的收起鍵換成了這顆球（不要兩個）
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="沒有 node")
+def test_rejected_gesture_settings_are_explained_with_the_chinese_names():
+    """參數頁存檔被 server 擋下來時，錯誤寫的是設定檔的鍵：換成畫面上的中文名字（PARAMS）與手勢的名字。"""
+    from dataclasses import fields
+
+    from gesture_toy import config as configmod
+    from gesture_toy.gestures.detector import DetectorConfig
+
+    src = (WEB / "settings.js").read_text(encoding="utf-8")
+    table = re.search(r"const PARAMS = \{(.*?)\n    \};", src, re.S).group(1)
+    named = set(re.findall(r"^\s+(\w+): \['[^']*[一-鿿]", table, re.M))
+    assert {f.name for f in fields(DetectorConfig)} - named == set()  # [gestures] 的每一個數字都有名字
+    show = src[src.index("function showProblems"):src.index("function showProblems") + 400]
+    assert "plainProblem(p)" in show and "problems.map(plainProblem)" in src
+    # 真的拿 server 的訊息跑一次
+    mini = ('[[actions]]\nid = "a"\ntype = "url"\nlabel = "A"\nurl = "https://example.com"\n[launcher]\nitems = ["a"]\n'
+            '[gestures]\narm_window = 99\n[gestures.params]\n"motion.swipe_left" = { distance = 99 }\n')
+    with pytest.raises(configmod.ConfigError) as exc:
+        configmod.parse(mini)
+    fn = re.search(r"    function plainProblem\(p\) \{.*?\n    \}\n", src, re.S).group(0)
+    script = ("const PARAMS = {" + table + "\n};\nconst paramName = (k) => (PARAMS[k] ? PARAMS[k][0] : k);\n"
+              "const core = { gestureMeta: (id) => ({ text: id === 'motion.swipe_left' ? '左揮' : id }) };\n" + fn
+              + "console.log(JSON.stringify(" + json.dumps(exc.value.problems) + ".map(plainProblem)))")
+    out = json.loads(subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout)
+    assert any(o.startswith("手勢的「解鎖後幾秒內要滑」：") for o in out), out
+    assert any(o.startswith("「左揮」的「快的一下至少滑多遠（手掌）」＝99：") for o in out), out
+    assert not any("arm_window" in o or ".distance" in o for o in out), out
+
+
+def test_the_air_mouse_click_limits_come_from_the_server():
+    """實驗室那一頁的「每一組點擊至少隔幾秒」照 lab/air_mouse.py 寫死的數字講（server 在狀態裡帶 limits），不自己抄一份。"""
+    from gesture_toy.lab import air_mouse
+
+    js = (WEB / "lab.js").read_text(encoding="utf-8")
+    assert "lim.click_gap" in js and "lim.burst_window" in js and "lim.burst_downs" in js
+    assert not re.search(r"至少隔 0\.\d+ 秒|3 秒內點太多", js)
+    rt = (Path(__file__).resolve().parent.parent / "gesture_toy" / "runtime.py").read_text(encoding="utf-8")
+    assert '"click_gap": airmod.CLICK_GAP' in rt and air_mouse.CLICK_GAP > 0

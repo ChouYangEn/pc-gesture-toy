@@ -467,12 +467,15 @@ mirror = true
 preview = true       # 狀態球裡畫手的骨架（只有 21 個點，沒有影像）
 
 [gestures]
+sensitivity = "easy" # 滑動的靈敏度：easy（預設）| normal | strict，決定下面這幾個滑動數字的起點
 arm_hold = 0.5       # 停幾秒武裝
-arm_window = 2.0     # 武裝後幾秒內有效
+arm_window = 2.5     # 武裝後幾秒內有效（easy 是 2.5；normal、strict 是 2）
 cooldown = 0.8
-swipe_distance = 1.6 # 滑動至少幾個「手掌」遠（人離鏡頭遠近都一樣）
+swipe_distance = 1.4 # 快的一下至少幾個「手掌」遠（人離鏡頭遠近都一樣；easy 1.4、normal／strict 1.6）
 swipe_time = 0.45    # 而且要在幾秒內滑完
 ```
+
+上面都是不寫時的預設（`sensitivity = "easy"`）：只寫你要改的那一行，其他照靈敏度。設定畫面的「手勢」頁顯示的是實際生效的數字。
 
 ---
 
