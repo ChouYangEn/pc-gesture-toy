@@ -389,7 +389,8 @@ def test_the_cheat_sheet_lists_only_what_is_on():
     t = text(on)
     assert "CtrlAltSpace" in t and "CtrlAltP" in t and "空中滑鼠" in t and "捏住 → 上下拖" in t
     assert "準備後向上滑" in t and "播放" in t  # 叫出的手勢、你的最愛（讚 → 播放）
-    assert "捲動" not in t  # [air_mouse] scroll 預設關：不列
+    assert "食指＋中指上下" not in t and "拇指碰中指捏住" in t  # [air_mouse] scroll 預設是中指捏住拖（P2）：舊的兩指捲動不列
+    assert "三擊" in t and "右鍵" in t
     off = controls.cheatsheet(load('[navigation]\nenabled = false\n[hotkeys]\n"ui.toggle" = []\n"lab.air_mouse" = []\n'
                                    '[gestures]\nsensitivity = "easy"'), cat, True, edge=False)
     t = text(off)
