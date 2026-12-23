@@ -3,7 +3,7 @@
 //
 // 寫入一律是 settings.js 的 save（set_section → server 用讀檔同一個驗證器，不合格整批不寫）；
 // 空中滑鼠的開始／停止是 POST /api/lab/air-mouse {"on": bool}，而且要先在這裡打開。
-// 預覽只畫 21 個點（跟練習場一樣），沒有影像：鏡頭畫面中間那一塊（扣掉邊）＝整個主螢幕那麼大。
+// 預覽只畫 21 個點（跟練習場一樣），沒有影像：鏡頭畫面中間那一塊（扣掉邊）＝整個主螢幕那麼大；白點是游標跟的錨點（食指根＋手掌中心）。
 // 手離開鏡頭＝暫停（不會關掉）；「接著移」（relative，預設）手回來從游標現在的位置走，「指哪到哪」（absolute）跳到指的地方。
 'use strict';
 (function () {
@@ -86,7 +86,7 @@
       const enabled = air.enabled === true;
       const errs = errBox();
       const put = (values, msg) => save([{ op: 'set_section', section: 'air_mouse', values }], msg, errs).then(() => h.render());
-      const warn = note('測試中。開著的時候你的食指就是滑鼠，它可以點到任何東西。停下來：Esc、' + hotkeyText(air)
+      const warn = note('測試中。開著的時候你的手就是滑鼠，它可以點到任何東西。停下來：Esc、' + hotkeyText(air)
         + '、雙手張開停住、按「停止」。手離開鏡頭只是暫停：按著的鍵馬上放開，手回來就接著用。', 'warn');
       warn.classList.add('lab-warn');
       body.append(warn);
@@ -101,14 +101,45 @@
       live.append(state, go);
       body.append(live);
 
+      // 按鍵（v040-experience.md 9.7 的小抄；寫死的規矩在 lab/air_mouse.py）
+      body.append(section('按鍵'));
+      const map = el('div', 'lab-map');
+      map.append(
+        mapRow('拇指碰食指一下', '左鍵', '兩下＝雙擊、三下＝選一整段（都在第一下的位置）'),
+        mapRow('拇指碰食指捏住＋移動', '拖', '移超過約 2 公分才開始拖；捏住先停一下再移比較準'),
+        mapRow('拇指碰中指一下', '右鍵', '很快放開、沒移動才算'),
+        mapRow('拇指碰中指捏住＋移動', '捲', '第一下往哪邊（上下或左右）就鎖住那一軸；甩一下放開會繼續滑'),
+        mapRow('兩根手指分不清楚', '—', '什麼都不送（光圈閃一下「沒認出是哪根手指」）：寧可漏一下，也不按錯鍵'),
+      );
+      body.append(map);
+      const lim = (S.air || {}).limits || {};
+      body.append(el('small', 'set-help', '捏的那一刻不按：放開時才點、移出去才拖，所以點的時候游標不會被帶走。手在動、手指一直在動（打字、講話）、'
+        + '拇指只是靠著（拿手機）的時候不點；手剛伸進來、在畫面邊上也不點。'
+        + (lim.click_gap ? window.GTNum(lim.burst_window) + ' 秒內按下超過 ' + lim.burst_downs + ' 次會先暫停一下。' : '')));
+      body.append(toggle('拇指碰中指一下＝右鍵', air.right_click !== false, (on) => put({ right_click: on }, '已儲存')));
+      body.append(toggle('很快三下＝三擊（選一整段）', air.triple_click !== false, (on) => put({ triple_click: on }, '已儲存')));
+
+      body.append(section('捲動'));
+      const scroll = air.scroll === true ? 'two_finger' : air.scroll === false ? 'off' : (air.scroll || 'middle_drag');
+      body.append(segmented([['middle_drag', '拇指碰中指捏住拖'], ['two_finger', '食指＋中指上下'], ['off', '不要']], scroll,
+        (k) => put({ scroll: k }, { middle_drag: '捲動：拇指碰中指捏住拖', two_finger: '捲動：比食指＋中指上下移動（舊的做法）', off: '不捲動' }[k]), '捲動'));
+      body.append(segmented([['natural', '內容跟著手走'], ['wheel', '像滾輪']], air.scroll_direction || 'natural',
+        (k) => put({ scroll_direction: k }, k === 'natural' ? '手往上＝內容往上（像觸控板）' : '手往上＝往上捲（像滾輪）'), '捲動的方向'));
+      body.append(toggle('甩一下放開會繼續滑', air.momentum !== false, (on) => put({ momentum: on }, '已儲存'), '再捏一下就停'));
+
       const absolute = air.mapping === 'absolute';
-      body.append(section('怎麼對到螢幕'));
+      body.append(section('移動'));
+      const legacy = { off: '', low: 'normal', high: 'fast' }[air.acceleration] || '';
+      body.append(segmented([['slow', '慢'], ['normal', '中'], ['fast', '快'], ['small', '小動作']], air.speed || legacy || 'normal',
+        (k) => put({ speed: k, acceleration: null }, '速度：' + { slow: '慢', normal: '中', fast: '快', small: '小動作（只轉手腕）' }[k]), '速度'));
+      body.append(el('small', 'set-help', '像滑鼠：慢慢動很準、動得快走得遠（照手實際移動幾公分算，離鏡頭遠近都一樣）。停住一下會自動變精準。'
+        + '「小動作」：只轉手腕、手指就能掃過整個螢幕。'));
       body.append(segmented([['relative', '接著移（像滑鼠）'], ['absolute', '指哪到哪']], absolute ? 'absolute' : 'relative',
-        (k) => put({ mapping: k, lost_stop: null }, k === 'absolute' ? '指哪到哪：手指在哪、游標就在哪' : '接著移：手回來從游標現在的位置走'), '怎麼對到螢幕'));
+        (k) => put({ mapping: k, lost_stop: null }, k === 'absolute' ? '指哪到哪：手在哪、游標就在哪' : '接著移：手回來從游標現在的位置走'), '怎麼對到螢幕'));
       body.append(el('small', 'set-help', absolute
-        ? '手指在哪、游標就在哪。手離開再回來，游標會跳到你指的地方。'
-        : '像滑鼠：看手移動了多少。手放下再回來，從游標現在的位置接著走（不會跳）。手到綠框的邊、游標還沒到螢幕邊，會提示「到邊了」：放下手、回到中間再來，像把滑鼠拿起來放回滑鼠墊中間。'));
-      body.append(section('移動的範圍', el('span', 'set-count', absolute ? '綠框＝整個主螢幕' : '綠框＝整個主螢幕那麼大')));
+        ? '手在哪、游標就在哪（綠框的邊＝螢幕的邊）。手離開再回來，游標會滑到你指的地方。'
+        : '看手移動了多少。手放下再回來，從游標現在的位置接著走（不會跳）。手到綠框的邊、游標還沒到螢幕邊，會提示「到邊了」：放下手、回到中間再來。'));
+      body.append(section('範圍', el('span', 'set-count', absolute ? '綠框＝整個主螢幕' : '綠框＝「到邊了」的範圍')));
       const cv = el('canvas', 'lab-preview');
       cv.id = 'lab-preview';
       cv.setAttribute('role', 'img');
@@ -120,8 +151,11 @@
       r1.append(field('左右各扣', mx, '0～0.4（畫面寬的比例）'), field('上下各扣', my, '0～0.4'));
       body.append(r1);
       body.append(section('平滑'));
-      const mc = numInput(num(air.min_cutoff, 1.0), 0.1, 0.05, 10);
-      const beta = numInput(num(air.beta, 2.0), 0.1, 0, 50);
+      // 新的單位（手掌）：存檔時一起寫 d_cutoff；只有 min_cutoff／beta 沒有 d_cutoff 的是舊的畫面單位（讀的時候換算過了）
+      const old = (air.beta !== undefined || air.min_cutoff !== undefined) && air.d_cutoff === undefined;
+      if (old) body.append(note('這裡的數字是舊版的單位（畫面座標），讀的時候已經換算成手掌單位；按「儲存」就改寫成新的。'));
+      const mc = numInput(old ? 0.8 : num(air.min_cutoff, 0.8), 0.1, 0.05, 10);
+      const beta = numInput(old ? 1.5 : num(air.beta, 1.5), 0.1, 0, 50);
       const r2 = el('div', 'set-row set-row-2');
       r2.append(field('穩定（min_cutoff）', mc, '越小越穩、但越黏'), field('跟手（beta）', beta, '越大，快的時候越跟手'));
       body.append(r2);
@@ -129,20 +163,14 @@
       body.append(field('很久沒看到手就關掉（分鐘）', idle, '0＝不關：手不見只是暫停，回來就接著用'));
       body.append(btn('儲存範圍與平滑', 'btn-small btn-primary lab-save', () => put({
         margin_x: Number(mx.value), margin_y: Number(my.value), min_cutoff: Number(mc.value), beta: Number(beta.value),
-        idle_off: Number(idle.value), lost_stop: null, // lost_stop：舊的欄位（手不見幾秒自動停），存檔時順手拿掉
+        d_cutoff: num(air.d_cutoff, 1.0), idle_off: Number(idle.value), lost_stop: null, // lost_stop：舊的欄位，存檔時順手拿掉
       }, '已儲存'), 'check'));
-      body.append(section('加速'));
-      body.append(segmented([['off', '不加速'], ['low', '一點'], ['high', '很多']], air.acceleration || 'off',
-        (k) => put({ acceleration: k }, '已儲存'), '加速'));
-      body.append(el('small', 'set-help', '像滑鼠的指標加速：慢慢動很準、動得快走得遠。只在「接著移」有用（「指哪到哪」不加速）。'));
-      body.append(section('點擊'));
-      // 不亂點的數字寫死在 lab/air_mouse.py（不給調）：server 在狀態裡帶過來（limits），沒有就不講數字
-      const lim = (S.air || {}).limits || {};
-      body.append(el('small', 'set-help', '捏一下（大拇指碰食指）＝左鍵、很快捏兩下＝連按兩下（同一個點）、捏住＝按住拖曳。手剛伸進來、手在畫面邊上時不會點；'
-        + (lim.click_gap ? '每一組點擊至少隔 ' + window.GTNum(lim.click_gap) + ' 秒，' + window.GTNum(lim.burst_window) + ' 秒內按下超過 ' + lim.burst_downs + ' 次會先暫停一下。'
-          : '每一組點擊之間有最短間隔，短時間內點太多下會先暫停一下。')));
-      body.append(toggle('大拇指碰中指＝右鍵', air.right_click !== false, (on) => put({ right_click: on }, '已儲存')));
-      body.append(toggle('食指＋中指上下＝捲動', !!air.scroll, (on) => put({ scroll: on }, '已儲存'), '還不穩，預設關'));
+      body.append(section('進階'));
+      body.append(segmented([['knuckle', '食指根（建議）'], ['palm', '手掌'], ['tip', '指尖']], air.anchor || 'knuckle',
+        (k) => put({ anchor: k }, '游標跟著' + { knuckle: '食指根與手掌中心', palm: '手掌中心', tip: '食指尖' }[k]), '游標跟著哪裡'));
+      body.append(el('small', 'set-help', '捏、點的時候動的是指尖：跟著食指根，點的時候游標才不會被拖走。'));
+      body.append(toggle('停住自動變精準', air.precision !== false, (on) => put({ precision: on }, '已儲存'), '慢慢移的時候走得更少、停住時游標完全不動'));
+      body.append(toggle('游標旁的光圈', air.overlay !== false, (on) => put({ overlay: on }, '已儲存'), '看得到接手中、暫停、拖曳、捲動（只有 Windows 畫得出來）'));
       body.append(section('哪隻手'));
       body.append(segmented([['any', '哪隻都可以'], ['left', '左手'], ['right', '右手']], air.hand || 'any',
         (k) => put({ hand: k }, '已儲存'), '哪隻手'));
@@ -205,13 +233,15 @@
       const hd = (S.hands || [])[0];
       let uv = null;
       if (hd && hd.points && hd.points[8]) {
-        const [x, y] = hd.points[8];
+        // 錨點＝0.6×食指根（第 5 點）＋0.4×手掌中心（第 0、5、9、13、17 點的平均）：游標跟的是它，不是指尖
+        const pc = [0, 5, 9, 13, 17].reduce((a, i) => [a[0] + hd.points[i][0] / 5, a[1] + hd.points[i][1] / 5], [0, 0]);
+        const x = 0.6 * hd.points[5][0] + 0.4 * pc[0], y = 0.6 * hd.points[5][1] + 0.4 * pc[1];
         const P = hd.points.map(([px, py]) => [ox + px * fw, oy + py * fh]);
         ctx.strokeStyle = 'rgba(244,114,182,.75)';
         ctx.lineWidth = 1.6;
         BONES.forEach(([a, b]) => { ctx.beginPath(); ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); ctx.stroke(); });
         ctx.fillStyle = '#fff';
-        ctx.beginPath(); ctx.arc(P[8][0], P[8][1], 5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(ox + x * fw, oy + y * fh, 5, 0, Math.PI * 2); ctx.fill();
         uv = [Math.min(1, Math.max(0, (x - mx) / (1 - 2 * mx))), Math.min(1, Math.max(0, (y - my) / (1 - 2 * my)))];
       }
       const sw = Math.max(60, w - fw - 20), sh = sw * 9 / 16;
@@ -239,7 +269,7 @@
       views: { navigation: viewNav, lab: viewLab },
       links: [
         { icon: 'pinch', label: '用手操作工具列', sub: '捏住上下選、快速捏一下進入、左右換頁；加速、食指模式', view: 'navigation' },
-        { icon: 'flask', label: '實驗室：空中滑鼠', sub: '測試中 · 食指移動電腦的游標、捏一下＝點', view: 'lab' },
+        { icon: 'flask', label: '實驗室：空中滑鼠', sub: '測試中 · 手移動電腦的游標；拇指碰食指＝左鍵、碰中指＝右鍵／捲', view: 'lab' },
       ],
       frame(v) {
         if (v.view !== 'lab') { lab = null; return; }

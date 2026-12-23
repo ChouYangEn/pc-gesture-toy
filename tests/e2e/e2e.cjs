@@ -2132,7 +2132,48 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P2 空中滑鼠的按鍵（那一包的；P0 先留位置，只改這一段）
+  // 實驗室那一頁寫得進新的 [air_mouse]（速度四組、捲動、方向、三擊、錨點、平滑的新單位）；按鍵本身是合成的手的測試
+  // （tests/test_mouse_buttons.py、test_cursor_realism.py），網頁這裡只驗設定與說明。
   if (want('p2')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await settled(page, 500);
+    await clearToasts(page);
+    await step('p2: the air-mouse lab page writes the new [air_mouse] settings (speed, scroll, triple click, anchor, palm-unit smoothing)', async () => {
+      await openSettings(page);
+      await link(page, '實驗室：空中滑鼠');
+      await page.waitForSelector('#lab-preview');
+      ok(/拇指碰中指一下/.test(await page.textContent('.lab-map')) && /沒認出是哪根手指/.test(await page.textContent('.lab-map')),
+        'the button map explains left, right, scroll and the "which finger" rule');
+      const air = async () => ((await settingsOf(page)).sections || {}).air_mouse || {};
+      const seg = async (group, label) => {
+        await page.click('[aria-label="' + group + '"] .set-seg-btn >> text=' + label);
+        await settled(page, 500);
+      };
+      await seg('速度', '快');
+      let a = await air();
+      ok(a.speed === 'fast' && a.acceleration === undefined, 'speed saved, the old acceleration dropped (' + JSON.stringify(a) + ')');
+      await seg('捲動', '食指＋中指上下');
+      ok((await air()).scroll === 'two_finger', 'scroll mode saved');
+      await seg('捲動的方向', '像滾輪');
+      ok((await air()).scroll_direction === 'wheel', 'scroll direction saved');
+      await seg('游標跟著哪裡', '手掌');
+      ok((await air()).anchor === 'palm', 'anchor saved');
+      await page.click('text=很快三下＝三擊（選一整段）');
+      await settled(page, 500);
+      ok((await air()).triple_click === false, 'triple click switched off');
+      await page.click('.lab-save');
+      await settled(page, 500);
+      a = await air();
+      ok(a.d_cutoff === 1 && a.min_cutoff === 0.8 && a.beta === 1.5, 'smoothing saved in palm units: d_cutoff marks the new units ('
+        + JSON.stringify(a) + ')');
+      const cfg = (await api(page, '/api/state')).config.air_mouse;
+      ok(cfg.scroll === 'two_finger', 'the running config follows (' + JSON.stringify(cfg) + ')');
+      await page.click('#set-close');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P6 四組用鍵的工具（那一包的；P0 先留位置，只改這一段）
