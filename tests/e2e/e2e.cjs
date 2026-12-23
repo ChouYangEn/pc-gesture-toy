@@ -85,8 +85,19 @@ function freshHome() {
   return { home, local };
 }
 
-function startApp(port, extra) {
+// 一個現在沒人用的 port（同一台機器上可能同時跑好幾份測試：寫死的 port 會撞在一起）
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = require('net').createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+  });
+}
+
+async function startApp(extra) {
   const { home, local } = freshHome();
+  const port = await freePort();
   return new Promise((resolve, reject) => {
     const child = spawn(PY, ['-m', 'gesture_toy', '--dry-run', '--no-browser', '--port', String(port), ...extra], {
       cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: 'utf-8', GESTURE_TOY_HOME: home, LOCALAPPDATA: local,
@@ -163,6 +174,8 @@ const onTop = (page, sel) => page.evaluate((sel) => {
   const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 20));
   return !!hit && (hit === n || n.contains(hit));
 }, sel);
+// 「最近」裡的項目（不含「剛剛」「5 秒前」這種會自己變的時間）
+const feedTexts = (page) => page.evaluate(() => [...document.querySelectorAll('#o-feed .o-feed-text')].map((t) => t.textContent).join(' | '));
 const clearToasts = (page) => page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
 const settled = (page, ms) => page.waitForTimeout(ms || 250);
 
@@ -199,7 +212,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ A. 預設的啟動狀態（不帶任何鏡頭參數）
   if (want('launch')) {
-    app = await startApp(8871, []);
+    app = await startApp([]);
     page = await open(browser, app.url, SIDEBAR);
     await step('default launch: expanded, status stack open, camera state honest', async () => {
       await page.waitForSelector('.o-slot');
@@ -218,7 +231,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ B. 鏡頭關著：球、鍵盤、設定的每一條路
   if (want('ui')) {
-    app = await startApp(8872, ['--camera', 'off']);
+    app = await startApp(['--camera', 'off']);
     page = await open(browser, app.url, SIDEBAR);
     await page.waitForSelector('.o-slot');
     await settled(page, 600);
@@ -772,7 +785,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       // 設定、練習場開著（蓋住工具列）：晚到的 nav 事件不做任何事——不移焦點、不執行看不到的東西
       for (const sheet of ['settings', 'practice']) {
         await clearToasts(page);
-        const feedBefore = await page.textContent('#o-feed');
+        await settled(page, 600);  // 上一步的動作（toast、紀錄）都到了再開始比
+        await clearToasts(page);
+        const feedBefore = await feedTexts(page);
         if (sheet === 'settings') await openSettings(page); else await api(page, '/api/actions/ui.practice', {});
         await settled(page, 300);
         const before = await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)));
@@ -783,7 +798,10 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
         ok(await page.isVisible(sheet === 'settings' ? '#settings' : '#practice'), sheet + ' stays open');
         ok((await page.evaluate(() => JSON.stringify(document.activeElement && document.activeElement.outerHTML.slice(0, 80)))) === before,
           'focus unchanged under ' + sheet);
-        ok((await page.textContent('#o-feed')) === feedBefore && !(await toastText(page)), 'nothing ran under ' + sheet);
+        const feedAfter = await feedTexts(page);
+        const toastsAfter = await toastText(page);
+        ok(feedAfter === feedBefore && !toastsAfter, 'nothing ran under ' + sheet + (feedAfter === feedBefore ? '' : ' (feed: ' + feedAfter + ')')
+          + (toastsAfter ? ' (toast: ' + toastsAfter + ')' : ''));
         await page.keyboard.press('Escape');
         await settled(page, 400);
       }
@@ -867,7 +885,7 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ C. 模擬鏡頭：練習場、手勢盒、小地圖、錄自訂手勢（含太像）
   if (want('camera')) {
-    app = await startApp(8873, ['--fake-camera']);
+    app = await startApp(['--fake-camera']);
     page = await open(browser, app.url, SIDEBAR);
     await page.waitForSelector('.o-slot');
     await settled(page, 800);
