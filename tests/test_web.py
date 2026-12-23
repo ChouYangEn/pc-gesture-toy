@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -136,3 +137,30 @@ def test_pinch_navigation_is_ignored_while_a_sheet_covers_the_toolbar():
     block = re.search(r"const BLOCKING = \[([^\]]*)\]", nav_js)
     assert block and {"'has-modal'", "'has-settings'", "'has-practice'"} <= {x.strip() for x in block.group(1).split(",")}
     assert "BLOCKING.some(" in nav_js[nav_js.index("const canNav"):nav_js.index("const canNav") + 400]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="沒有 node")
+def test_numbers_on_screen_are_rounded_and_trimmed():
+    src = (WEB / "app.js").read_text(encoding="utf-8")
+    fn = re.search(r"window\.GTNum = function.*?\n};\n", src, re.S).group(0)
+    script = "const window = {};\n" + fn + (
+        "console.log(JSON.stringify([0.9774999999999999, 1.0, 2.5, 0.1, 100, 1.005e0, undefined, ''].map(window.GTNum)))")
+    out = subprocess.run(["node", "-e", script], capture_output=True, encoding="utf-8", check=True).stdout
+    assert json.loads(out) == ["0.98", "1", "2.5", "0.1", "100", "1", "", ""]
+
+
+def test_every_gesture_parameter_has_a_chinese_name():
+    from gesture_toy.gestures.detector import PRESETS
+    from gesture_toy.gestures.library.catalog import PARAM_LIMITS
+
+    src = (WEB / "settings.js").read_text(encoding="utf-8")
+    table = re.search(r"const PARAMS = \{(.*?)\n    \};", src, re.S).group(1)
+    named = set(re.findall(r"^\s+(\w+): \['[^']*[一-鿿]", table, re.M))
+    keys = set(PARAM_LIMITS) | {k for p in PRESETS.values() for k in p}
+    assert keys - named == set()
+
+
+def test_help_texts_do_not_hard_code_the_arm_window():
+    for name in ("practice.js", "app.js", "settings.js"):
+        src = (WEB / name).read_text(encoding="utf-8")
+        assert not re.search(r"(?<![\d.])2 秒內|arm_window: 2 ", src), name

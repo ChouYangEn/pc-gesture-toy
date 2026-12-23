@@ -6,6 +6,12 @@
 // 由設定檔 [app] layout 決定。這支只管：token、API、事件、鏡頭狀態、動態紀錄、toast、輸出抽屜、
 // 顯示／收起、鍵盤的共用鍵，然後把畫面的事交給 layout。
 'use strict';
+// 畫面上顯示的數字：最多兩位小數、去掉尾巴的 0（0.9774999999999999 → 0.98）。只管顯示，不改存的值。
+window.GTNum = function (v) {
+  if (v === undefined || v === null || v === '') return '';
+  const n = Number(v);
+  return Number.isFinite(n) ? String(Math.round(n * 100) / 100) : String(v);
+};
 (function () {
   const $ = (sel, el) => (el || document).querySelector(sel);
   const ICON = (name, cls) => window.GTIcons.svg(name, cls) || '';
@@ -216,11 +222,11 @@
     else if (vs === 'watching') sub = S.points ? (poseNow() ? '看到：' + poseNow() : '張開手掌停住') : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
-    else if (vs === 'locked') sub = '雙手張開停住 1 秒解開';
+    else if (vs === 'locked') sub = '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
     else if (vs === 'starting') sub = S.camera.message || '';
     else if (vs === 'error') sub = S.camera.message || '看訊息';
     if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
-    const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
+    const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
     const dt = (performance.now() - S.detAt) / 1000;
     let p = 0;
     if (vs === 'arming') p = Math.min(1, (S.det.progress || 0) + dt / g.arm_hold);
@@ -384,7 +390,9 @@
 
   // ---------------------------------------------------------------- toast／抽屜
   // 字一定完整顯示（會換行，不截斷）：指令、路徑被切掉就沒用了。字越多停越久，點一下就收掉。
-  function toast(kind, text) {
+  // opts.ms＝停多久；opts.closable＝有 ✕、點擊穿過提示本身（只有 ✕ 吃點擊，不擋底下的按鈕）
+  function toast(kind, text, opts) {
+    const o = opts || {};
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
     el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
@@ -395,9 +403,20 @@
     $('#toasts').append(el);
     while ($('#toasts').children.length > 3) $('#toasts').firstElementChild.remove();
     const leave = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 400); };
-    el.addEventListener('click', leave);
+    if (o.closable) {
+      el.classList.add('is-pass');
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'toast-x';
+      x.setAttribute('aria-label', '關掉這個提示');
+      x.textContent = '✕';
+      x.addEventListener('click', leave);
+      el.append(x);
+    } else {
+      el.addEventListener('click', leave);
+    }
     const base = kind === 'err' ? 4200 : 2200;
-    setTimeout(leave, Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
+    setTimeout(leave, o.ms || Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
   }
 
   // ---------------------------------------------------------------- 對話框
@@ -590,7 +609,7 @@
       m.setIcon('check', 'ok');
       install.bar.className = 'bar is-full';
       install.log.hidden = true;
-      m.body.append(para('張開手掌、對著鏡頭停住 0.5 秒試試看：狀態球的圈會跑滿、變綠。', 'modal-note'));
+      m.body.append(para('張開手掌、對著鏡頭停住 ' + window.GTNum(((S.config || {}).gestures || {}).arm_hold || 0.5) + ' 秒試試看：狀態球的圈會跑滿、變綠。', 'modal-note'));
       m.setActions([{ label: '好', primary: true }]);
     } else if (ev.phase === 'failed') {
       const order = INSTALL_STEPS.map((x) => x[0]);
@@ -750,7 +769,7 @@
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
-      setTimeout(() => toast('info', st.notice), 900);
+      setTimeout(() => toast('info', st.notice, { closable: true, ms: 8000 }), 900);
     }
   }
 
@@ -902,6 +921,7 @@
   function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
 
   const core = {
+    num: window.GTNum,
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,

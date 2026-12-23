@@ -977,14 +977,40 @@
     const F = window.GTFingers;
     let fpick = { mask: '1100', dir: 'up' };   // 手指組合的選擇器現在選哪一個（換畫面回來還在）
     const RISK_TONE = { low: 'ok', medium: 'warn', high: 'err' };
-    const PARAM_NAME = {
-      hold: '停住幾秒', cooldown: '觸發後冷卻（秒）', distance: '至少滑多遠（手掌）', min_distance: '最短距離（畫面高）',
-      time: '要在幾秒內做完', axis_ratio: '方向要多直（倍）', blur_ratio: '模糊時走幾成就算', ratio: '變大／變小幾倍',
-      max_shift: '最多橫移（手掌）', min_turn: '至少轉幾度', min_radius: '圈最小（手掌）', roundness: '要多圓（0～1）',
-      min_time: '最快幾秒', max_time: '最慢幾秒', amplitude: '揮多大（手掌）', reversals: '來回幾次', window: '在幾秒內',
-      confirm: '確認（秒）', release: '放開多久算結束（秒）', min_cutoff: '平滑 min_cutoff', beta: '平滑 beta',
-      min_change: '至少多幾個手掌',
+    // 參數的白話：[名字, 單位, 一句說明]。手勢庫加新參數要在這裡補一行（tests/test_web.py 比對）
+    const PARAMS = {
+      hold: ['停住幾秒', '秒', '比好姿勢要停多久才算'],
+      cooldown: ['觸發後冷卻（秒）', '秒', '觸發一次後，多久內不再觸發'],
+      distance: ['快的一下至少滑多遠（手掌）', '個手掌', '很快的一下，走這麼遠就觸發'],
+      time: ['要在幾秒內做完', '秒', '超過就不算'],
+      min_distance: ['最短距離（畫面高）', '倍畫面高', '手離鏡頭遠時，至少也要走這麼多'],
+      stroke_distance: ['整段滑動至少多遠（手掌）', '個手掌', '從起步到慢下來，一共要走多遠'],
+      stroke_time: ['整段滑動最多幾秒', '秒', '慢慢飄過去的不算'],
+      stroke_speed: ['整段滑動至少多快（手掌／秒）', '個手掌／秒', '整段的平均速度'],
+      exit_ratio: ['滑出畫面走幾成就算（倍）', '倍', '手滑出畫面邊緣時，走了整段距離的幾倍就算'],
+      up_scale: ['往上滑的距離打折（倍）', '倍', '往上比較難滑遠，距離乘上這個數'],
+      axis_ratio: ['方向要多直（倍）', '倍', '主方向要比另一個方向大幾倍'],
+      blur_ratio: ['模糊時走幾成就算（倍）', '倍', '手太快看不清時，走了距離的幾倍就算'],
+      ratio: ['變大／變小幾倍', '倍', '手在畫面上的大小要變這麼多'],
+      max_shift: ['最多橫移（手掌）', '個手掌', '推拉時左右上下不能偏超過這麼多'],
+      min_turn: ['至少轉幾度', '度', '畫圈要轉過的角度'],
+      min_radius: ['圈最小（手掌）', '個手掌', '太小的圈不算'],
+      roundness: ['要多圓（0～1）', '', '越接近 1 越要求圓'],
+      min_time: ['最快幾秒', '秒', '比這更快的不算'],
+      max_time: ['最慢幾秒', '秒', '比這更慢的不算'],
+      amplitude: ['揮多大（手掌）', '個手掌', '每一下左右至少揮這麼遠'],
+      reversals: ['來回幾次', '次', '要換方向幾次'],
+      window: ['在幾秒內', '秒', '來回要在這段時間內做完'],
+      confirm: ['確認（秒）', '秒', '姿勢維持這麼久才開始'],
+      release: ['放開多久算結束（秒）', '秒', '短暫看不到不算放開'],
+      min_cutoff: ['指標防抖強度', '', '越小越穩、越慢'],
+      beta: ['指標跟手速度', '', '越大，快速移動時越跟手'],
+      min_change: ['至少多幾個手掌', '個手掌', '兩手距離至少要變這麼多'],
+      swipe_distance: ['快的一下至少滑多遠（手掌）', '個手掌', '很快的一下，走這麼遠就觸發'],
+      swipe_time: ['快的一下要在幾秒內', '秒', '超過就改看整段滑動'],
+      arm_window: ['解鎖後幾秒內要滑', '秒', '超過就要重新解鎖'],
     };
+    const paramName = (k) => (PARAMS[k] ? PARAMS[k][0] : k);
     const MAIN_PARAMS = ['hold', 'cooldown', 'distance', 'time', 'amplitude', 'reversals', 'min_turn', 'ratio', 'window'];
     let gfilter = 'all';
 
@@ -1103,7 +1129,7 @@
         return g && g.category === 'fingers' && F.bindingMark(b, g.id).mark;
       }).length, 0);
       card.append(el('b', 'fx-title', '食指、中指、無名指、小指任選＋往上／左／右滑'),
-        el('small', 'set-help', '伸出幾根手指、停住 0.2 秒、快速滑：每一種組合可以綁不同的事，也可以只綁左手或右手。'
+        el('small', 'set-help', '伸出幾根手指、停住一下、快速滑：每一種組合可以綁不同的事，也可以只綁左手或右手。'
           + (n ? '現在綁了 ' + n + ' 個。' : '還沒綁任何一個。')));
       card.append(F.matrix(el, idx, b, fpick, (p) => { fpick = p; open(); }));
       const r = el('div', 'set-row');
@@ -1127,9 +1153,9 @@
       const describe = (k) => {
         const p = presets[k] || {};
         const lv = LEVELS.find((x) => x[0] === k) || LEVELS[0];
-        desc.textContent = lv[2] + '。一筆滑 ' + p.stroke_distance + ' 個手掌（約 ' + Math.round(p.stroke_distance * 9) + ' 公分）、'
-          + p.stroke_time + ' 秒內滑完就算' + (p.up_scale < 1 ? '；往上的距離打 ' + Math.round(p.up_scale * 100) + ' 折' : '')
-          + (p.exit_ratio < 1 ? '；滑出畫面邊緣也算' : '') + '。解鎖後 ' + p.arm_window + ' 秒內滑。';
+        desc.textContent = lv[2] + '。一筆滑 ' + core.num(p.stroke_distance) + ' 個手掌（約 ' + Math.round(p.stroke_distance * 9) + ' 公分）、'
+          + core.num(p.stroke_time) + ' 秒內滑完就算' + (p.up_scale < 1 ? '；往上的距離打 ' + Math.round(p.up_scale * 100) + ' 折' : '')
+          + (p.exit_ratio < 1 ? '；滑出畫面邊緣也算' : '') + '。解鎖後 ' + core.num(p.arm_window) + ' 秒內滑。';
       };
       const seg = segmented(LEVELS.map(([k, label]) => [k, label]), cur, (k) => {
         const values = { sensitivity: k };
@@ -1144,7 +1170,7 @@
       card.append(seg, desc);
       const own = Object.keys(presets[cur] || {}).filter((key) => key in file);
       if (own.length) {
-        card.append(note('你的設定檔另外寫了 ' + own.join('、') + '（蓋過這一組）。重新選一次就會拿掉、改用這一組的數字。', 'warn'));
+        card.append(note('你的設定檔另外寫了 ' + own.map(paramName).join('、') + '（蓋過這一組）。重新選一次就會拿掉、改用這一組的數字。', 'warn'));
       }
       const r = el('div', 'set-row');
       r.append(btn('到練習場試滑', 'btn-small', () => practiceThis('motion.swipe_up'), 'target'));
@@ -1183,7 +1209,7 @@
         head.append(gestureOrb(g, true), t);
         card.append(head);
         if (g.category !== 'fingers') card.append(el('small', 'set-help set-fact', fpick.mask === '1111'
-          ? '四指全開＝張開手掌：要先張開手掌停住 ' + (((S().config || {}).gestures || {}).arm_hold || 0.5) + ' 秒武裝，再滑（大拇指也要張開）。'
+          ? '四指全開＝張開手掌：要先張開手掌停住 ' + core.num(((S().config || {}).gestures || {}).arm_hold || 0.5) + ' 秒武裝，再滑（大拇指也要張開）。'
           : '食指＋中指左右滑就是「V 手勢左右滑」：大拇指要收起來，比 V 停一下再滑。'));
         if (g.risk_note) card.append(note(g.risk_note, g.risk === 'low' ? '' : 'warn'));
         bindingControls(g, () => draw()).forEach((n) => card.append(n));
@@ -1261,12 +1287,12 @@
       body.append(head);
       body.append(el('p', 'set-how', g.how));
       const facts = [];
-      const arm = (S().config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
-      if (g.clutch) facts.push('為什麼要先武裝（張開手掌停住 ' + arm.arm_hold + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；武裝後 ' + arm.arm_window + ' 秒內做才算。');
+      const arm = (S().config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
+      if (g.clutch) facts.push('為什麼要先武裝（張開手掌停住 ' + core.num(arm.arm_hold) + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；武裝後 ' + core.num(arm.arm_window) + ' 秒內做才算。');
       if (g.gate && !g.clutch) facts.push('要先比「' + core.gestureMeta(g.gate).text + '」。');
       if (g.category === 'fingers') {
-        facts.push('停住就是開關：這幾根手指比好、停 ' + (g.effective.hold !== undefined ? g.effective.hold : g.params.hold) + ' 秒，再從那裡快速滑出去（不必先張開手掌）。大拇指不管。');
-        facts.push('滑多遠、多快跟「向上滑」用同一組數字（設定檔 [gestures] 的 swipe_distance、swipe_time）；這裡只調停多久、冷卻。');
+        facts.push('停住就是開關：這幾根手指比好、停 ' + core.num(g.effective.hold !== undefined ? g.effective.hold : g.params.hold) + ' 秒，再從那裡快速滑出去（不必先張開手掌）。大拇指不管。');
+        facts.push('滑多遠、多快跟「向上滑」用同一組數字（設定檔的 [gestures]）；這裡只調停多久、冷卻。');
       }
       if (g.uses) facts.push('建議用途：' + g.uses);
       facts.forEach((f) => body.append(el('small', 'set-help set-fact', f)));
@@ -1292,15 +1318,19 @@
         errBox.hidden = true;
         const mk = (k) => {
           const [lo, hi] = g.limits[k];
-          const i = input(mine[k] !== undefined ? mine[k] : '', String(g.effective[k] !== undefined ? g.effective[k] : g.params[k]), 'number');
+          const i = input(core.num(mine[k]), core.num(g.effective[k] !== undefined ? g.effective[k] : g.params[k]), 'number');
           i.min = String(lo);
           i.max = String(hi);
           i.step = hi - lo >= 20 ? '1' : '0.05';
           i.disabled = readonly();
           inputs[k] = i;
           const eff = g.effective[k];
-          const help = '預設 ' + g.params[k] + (eff !== undefined && eff !== g.params[k] && mine[k] === undefined ? '（設定檔的 [gestures] 改成 ' + eff + '）' : '') + ' · ' + lo + '～' + hi;
-          return field(PARAM_NAME[k] || k, i, help);
+          const [, unit, hint] = PARAMS[k] || [k, '', ''];
+          const u = unit ? ' ' + unit : '';
+          const help = (hint ? hint + '。' : '') + '預設 ' + core.num(g.params[k]) + u
+            + (eff !== undefined && core.num(eff) !== core.num(g.params[k]) && mine[k] === undefined ? '（設定檔的 [gestures] 改成 ' + core.num(eff) + u + '）' : '')
+            + ' · ' + core.num(lo) + '～' + core.num(hi);
+          return field(paramName(k), i, help);
         };
         const main = keys.filter((k) => MAIN_PARAMS.includes(k));
         const rest = keys.filter((k) => !MAIN_PARAMS.includes(k));
@@ -1320,6 +1350,7 @@
           keys.forEach((k) => {
             const raw = reset ? '' : String(inputs[k].value).trim();
             if (raw === '' && mine[k] === undefined) return;
+            if (!reset && raw !== '' && raw === core.num(mine[k])) return;   // 沒動過：框裡是四捨五入後的字，不寫回去
             values[k] = raw === '' ? null : Number(raw);
           });
           if (!Object.keys(values).length) { toast('info', reset ? '本來就是預設' : '沒有改什麼'); return; }

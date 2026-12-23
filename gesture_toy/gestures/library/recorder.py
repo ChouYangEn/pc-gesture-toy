@@ -273,7 +273,7 @@ class Recorder:
             return
         if self.start == "clutch" and not (seg.rest_label == "pose.open_palm" and seg.rest_label_dur >= 0.5):
             self.state = "waiting"
-            self._say("開始前要先張開手掌停住 0.5 秒")
+            self._say("開始前要先張開手掌停住")
             return
         self.segments.append(seg)
         self._accepted(t, "（手離開畫面就算結束）" if seg.reason == "lost" else "")
