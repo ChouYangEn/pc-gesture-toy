@@ -5,6 +5,10 @@
 > 設計：[plans/camera-controller.md](plans/camera-controller.md) 4.8、[plans/v040-experience.md](plans/v040-experience.md) 4.1／4.4／4.9／9.8。
 > 測試：`tests/test_calibrate.py`（合成的軌跡、寫設定、教學的安全）、`tests/e2e/e2e.cjs` 的「P12」那一段。路由：[security.md](security.md)「校正與教學」。
 
+截圖：[哪隻手](screenshots/calibrate-hand.jpg)、[量舒服的範圍](screenshots/calibrate-region.jpg)、[看一下、存起來](screenshots/calibrate-summary.jpg)（440 px）；
+教學的[點一下](screenshots/tutorial-click.jpg)、[拖曳](screenshots/tutorial-drag.jpg)（練習場的寬度）。重拍：
+`node tools/screenshots.cjs <python> calibrate-hand.jpg calibrate-region.jpg calibrate-summary.jpg tutorial-click.jpg tutorial-drag.jpg`。
+
 ## 給使用者：一句話
 
 設定 →「校正與空中滑鼠教學」→「開始校正」：約 40 秒，用鏡頭量你的手，寫成一般的設定值（可以手改、隨時重來、「回到預設」）。

@@ -741,9 +741,13 @@
       } else if (s && s.key === 'stop' && ev.op === 'stop') {
         hit(null, 'stop');
       }
-      if (['start', 'stop', 'pause', 'resume'].indexOf(ev.op) >= 0) {
-        const old = tut.card.querySelector('#cal-air');
-        if (old) old.replaceWith(airLine());
+      if ('active' in ev || ev.state) {   // 空中滑鼠開了、停了、暫停了：那一行跟著變（nav.js 先更新 S.air，這一格之後再畫）
+        setTimeout(() => {
+          const old = tut && tut.card.querySelector('#cal-air');
+          if (!old) return;
+          const now = airLine();
+          if (now.dataset.state !== old.dataset.state) old.replaceWith(now);
+        }, 0);
       }
     }
 

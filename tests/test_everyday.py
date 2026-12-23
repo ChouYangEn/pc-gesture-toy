@@ -297,19 +297,9 @@ def test_s4_everyday_motion_under_hard_conditions_runs_nothing(runs, record_prop
     assert not any(total.values()), total
 
 
-A4_KINDS = [
-    "scratch_head",
-    _kind("adjust_glasses", "P1", "P2", why="捏著鏡框＝點（P1 臉的區域；P2 哪一根要贏得明顯）"),
-    "brush_hair", "drink",
-    "phone",
-    _kind("typing", "P1", "P2", why="打字的手在畫面下緣捏＝點（P2 鍵盤帶）"),
-    _kind("talk", "P1", "P2", why="講話比手畫腳的捏＝點"),
-    "stretch",
-    _kind("second_person", "P1", "P2", why="後面的人的手接手、捏＝點（P1 擁有權）"),
-    "reposition",
-    _kind("rest_chin", "P1", "P2", why="托腮時拇指碰中指＝右鍵（P1 臉的區域）"),
-    _kind("mouse", "P1", "P2", why="握著真的滑鼠的手捏＝點（P2 實體滑鼠讓位）"),
-    "tired",
+A4_KINDS = [  # P1＋P2 併回了：13 種都是 0（P2：哪一根要贏得明顯、延後按下、要碰實、手指亂動不算）
+    "scratch_head", "adjust_glasses", "brush_hair", "drink", "phone", "typing", "talk", "stretch",
+    "second_person", "reposition", "rest_chin", "mouse", "tired",
 ]
 
 
@@ -872,8 +862,8 @@ def test_a18_history_keep_writes_ids_not_contents(tmp_path, record_property):
 OWNER_SUITES = [
     ("A5", "tests/test_presence.py", ""),    # P1 併回了
     ("A13", "tests/test_kits.py", ""),   # P5 併回了
-    ("A17", "tests/test_mouse_buttons.py", "P2"),
-    ("A17", "tests/test_cursor_realism.py", "P2"),
+    ("A17", "tests/test_mouse_buttons.py", ""),   # P2 併回了
+    ("A17", "tests/test_cursor_realism.py", ""),   # P2 併回了
     ("A18", "tests/test_myfiles.py", "P9"),
     ("A18", "tests/test_history.py", ""),   # P11 併回了
 ]
@@ -891,7 +881,7 @@ def test_a05_a13_a17_a18_owner_suites_exist(item, path):
 OLD_WORDS = ("解鎖", "手勢鎖")
 
 
-@pending("P4", "P12", "契約", why="「解鎖」→「準備好」、「手勢鎖」→「暫停手勢」（app.js、settings.js 是共用檔：要改契約）")
+@pending("P4", "契約", why="「解鎖」→「準備好」、「手勢鎖」→「暫停手勢」（app.js、settings.js 是共用檔：要改契約；P12 的 practice.js 已經改好）")
 def test_wording_the_screen_no_longer_says_unlock_or_gesture_lock(record_property):
     """1.10、P14：畫面上不再出現「解鎖」「手勢鎖」（v0.4.0 叫「準備」「暫停手勢」）。掃 web/ 的 .js 與 .html。"""
     hits = {}
