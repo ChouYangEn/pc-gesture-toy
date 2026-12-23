@@ -794,9 +794,9 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       await api(page, '/api/gestures/two.both_open/simulate', {});
       await waitToast(page, /手勢鎖上了/);
       ok((await api(page, '/api/state')).locked === true, 'server is locked');
-      // 鏡頭關著時狀態球還是說「鏡頭關」（沒有手勢可鎖）；鎖的狀態在狀態那一疊的「手勢鎖」那一列
-      if (!(await page.isVisible('#o-cam'))) await page.click('#o-status');
-      await page.waitForSelector('#o-stack >> text=鎖著：手勢不做任何事');
+      // 暫停中：狀態球點一下是「繼續」（P4），那一疊從旁邊的小箭頭打開；「暫停手勢」那一列說暫停中
+      if (!(await page.isVisible('#o-cam'))) await page.click('#o-status-more');
+      await page.waitForSelector('#o-stack >> text=暫停中：手勢不做任何事');
       ok(true, 'the status stack says locked');
       await api(page, '/api/gestures/two.both_open/simulate', {});
       await waitToast(page, /手勢鎖解開了/);
@@ -1305,7 +1305,387 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P4 指示、暫停、那條光（那一包的；P0 先留位置，只改這一段）
+  // presence（P1）、鏡頭、偵測器、沒滑成的事件從頁面的 EventSource 注入（P1 還沒併進來也測得到）；叫出來用 server 真的那一條
+  // （模擬手勢 → gesture＋ui 事件，時間戳是 server 送出的那一刻），量 A14（→ 有反應）、A15（→ 可以操作）。
   if (want('p4')) {
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    await page.waitForSelector('.o-slot');
+    await settled(page, 700);
+    await clearToasts(page);
+    const now = () => Date.now() / 1000;
+    const three = () => page.evaluate(() => ['#o-status', '#edge-strip', '#air-banner'].map((sel) => {
+      const n = document.querySelector(sel);
+      return n ? { p: n.dataset.presence, m: n.dataset.mode, e: n.dataset.edge, c: getComputedStyle(n).getPropertyValue('--ind').trim() } : null;
+    }));
+    const presence = (state, mode, edge) => inject(page, { type: 'presence', state, mode: mode || '', hand: 'right', occupied: false,
+      edge: edge || '', reason: '', ts: now() });
+    const watching = () => inject(page, { type: 'camera', state: 'watching', message: '' });
+    const HAND21 = Array.from({ length: 21 }, (_, i) => [0.5 + (i % 5) * 0.02, 0.5 + Math.floor(i / 5) * 0.03]);
+    // 叫出來（像手勢那樣）之前先收起來：網頁沉下去、server 也記得收起來了
+    const hideAll = async (p) => {
+      await api(p || page, '/api/ui/hide', {});
+      await (p || page).waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000, polling: 50 });
+    };
+    const showBy = (source) => inject(page, { type: 'ui', op: 'show', menu: null, source, ts: now() });
+    const setLauncher = async (values) => {
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'set_section', section: 'launcher', values }] });
+      ok(r.status === 200, 'set [launcher] ' + JSON.stringify(values) + ' (' + r.status + ')');
+      await page.waitForFunction((v) => Object.entries(v).every(([k, x]) => {
+        const o = (window.__lastConfig || {}).launcher_opts || {};
+        return o[k] === x;
+      }), values, { timeout: 5000 }).catch(() => {});
+      await settled(page, 300);
+    };
+    // 數 action 事件（叫出本身絕不執行任何東西）
+    await page.evaluate(() => {
+      window.__acts = [];
+      window.__es.addEventListener('message', (m) => {
+        try {
+          const ev = JSON.parse(m.data);
+          if (ev.type === 'action') window.__acts.push(ev.action_id);
+          if (ev.type === 'config' || ev.type === 'hello') window.__lastConfig = ev.config || (ev.state || {}).config;
+        } catch (e) { /* 不是 JSON */ }
+      });
+    });
+
+    await step('P4 indicator: a presence event paints the status orb, the strip and the banner the same (state, mode, colour)', async () => {
+      if (await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack'))) await page.keyboard.press('Escape');
+      await watching();
+      for (const [state, mode, word] of [['engaged', 'nav', '選'], ['engaged', 'mouse', '滑鼠'], ['engaged', 'scroll', '捲'],
+        ['paused', '', '暫停中'], ['off', '', null]]) {
+        await presence(state, mode);
+        const got = await three();
+        ok(got.every((g) => g && g.p === state && g.m === (state === 'off' ? '' : mode)), state + '/' + mode + ': all three agree (' + JSON.stringify(got) + ')');
+        ok(new Set(got.map((g) => g.c)).size === 1 && got[0].c, state + ': one colour in all three (' + got.map((g) => g.c).join(' ') + ')');
+        if (word) ok((await page.textContent('#o-status-label')) === word, state + ': the status orb says ' + word);
+      }
+      const col = await page.evaluate(() => {
+        const r = getComputedStyle(document.documentElement);
+        return { engaged: r.getPropertyValue('--ind-engaged').trim(), paused: r.getPropertyValue('--ind-paused').trim() };
+      });
+      await presence('engaged', 'nav');
+      ok((await three())[0].c === col.engaged, 'engaged is cyan (' + col.engaged + ')');
+      await presence('paused', '');
+      ok((await three())[0].c === col.paused, 'paused is amber (' + col.paused + ')');
+      await presence('engaged', 'mouse', 'right');
+      const edge = await three();
+      ok(edge[0].e === 'right' && edge[1].e === 'right', 'about to leave the frame: the right side lights on the orb and the strip');
+      await presence('off', '');
+      ok((await page.textContent('#o-status-label')) === '偵測中', 'off: back to the camera state');
+    });
+
+    await step('P4 pause: clicking the status orb pauses and resumes all gestures; the little arrow, right-click and Enter open the stack', async () => {
+      await clearToasts(page);
+      const stackGone = () => page.waitForFunction(() => getComputedStyle(document.querySelector('#o-stack')).visibility === 'hidden',
+        null, { timeout: 3000, polling: 50 }).then(() => true, () => false);
+      ok(await stackGone(), 'the status stack starts closed');
+      await page.click('#o-status');
+      await page.waitForFunction(() => document.querySelector('#o-status').dataset.locked === 'true', null, { timeout: 5000 });
+      ok((await api(page, '/api/state')).locked === true, 'the server paused gestures');
+      const got = await three();
+      ok(got.every((g) => g.p === 'paused'), 'paused in all three places (' + JSON.stringify(got) + ')');
+      ok((await page.textContent('#o-status-label')) === '暫停中' && /暫停中/.test(await page.textContent('#o-hero-cam')), 'the orb and the clock row say 暫停中');
+      ok(await page.evaluate(() => document.querySelector('#edge-strip').dataset.locked === 'true'), 'the strip shows the pause bars');
+      ok(await stackGone(), 'a click does not open the stack');
+      await page.click('#o-status');
+      await page.waitForFunction(() => document.querySelector('#o-status').dataset.locked === 'false', null, { timeout: 5000 });
+      ok((await api(page, '/api/state')).locked === false, 'a second click resumes');
+      await page.click('#o-status-more');
+      await page.waitForSelector('#o-cam');
+      ok(await page.isVisible('#o-stack >> text=暫停手勢'), 'the arrow opens the stack, with the 暫停手勢 row');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+      await page.click('#o-status', { button: 'right' });
+      await page.waitForSelector('#o-cam');
+      ok(true, 'right-click opens the stack');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+      // 鏡頭關著、沒有暫停：沒有手勢可以停，點一下照舊打開那一疊（開鏡頭的開關在裡面）
+      await inject(page, { type: 'camera', state: 'off', message: '' });
+      await page.click('#o-status');
+      await page.waitForSelector('#o-cam');
+      ok((await api(page, '/api/state')).locked === false, 'with the camera off a click opens the stack instead of pausing');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('#orbs-root').classList.contains('has-stack'));
+      await watching();
+      await clearToasts(page);
+    });
+
+    await step('P4 collapsed strip: hand seen, arming fills from the bottom, ready turns green, a swipe flashes, a miss says why', async () => {
+      await inject(page, { type: 'ui', op: 'strip' });
+      ok(await page.evaluate(() => document.body.classList.contains('is-strip')), 'strip mode');
+      const strip = () => page.evaluate(() => {
+        const b = document.querySelector('#edge-strip');
+        return { arm: b.dataset.arm || '', hand: b.dataset.hand, fill: Number(b.style.getPropertyValue('--fill') || 0), cls: b.className,
+          say: (b.querySelector('.edge-say') || {}).textContent || '', p: b.dataset.presence };
+      });
+      await inject(page, { type: 'landmarks', points: HAND21, aspect: 1.333, hands: [{ hand: 'right', points: HAND21, pointer: HAND21[8], pinch: false, open: true }] });
+      await page.waitForFunction(() => document.querySelector('#edge-strip').dataset.hand === 'true', null, { timeout: 3000 });
+      ok(true, 'a hand in view brightens the strip');
+      await inject(page, { type: 'detector', state: 'arming', progress: 0.4, hand: true, ts: now() });
+      await page.waitForFunction(() => document.querySelector('#edge-strip').dataset.arm === 'arming', null, { timeout: 2000 });
+      const arming = await strip();
+      ok(arming.fill >= 0.4 && arming.fill <= 1, 'arming fills the strip from the bottom (' + arming.fill + ')');
+      await inject(page, { type: 'detector', state: 'armed', remaining: 2.5, window: 2.5, hand: true, ts: now() });
+      await page.waitForFunction(() => document.querySelector('#edge-strip').dataset.arm === 'armed', null, { timeout: 2000 });
+      const armed = await strip();
+      ok(armed.fill > 0.8 && await page.evaluate(() => getComputedStyle(document.querySelector('.edge-fill')).backgroundColor) === 'rgb(163, 230, 53)',
+        'ready: the strip is green and full (' + armed.fill + ')');
+      await inject(page, { type: 'miss', hand: 'right', reason: 'too_short', direction: 'up', distance: 0.8, ts: now() });
+      const miss = await strip();
+      ok(/is-miss/.test(miss.cls) && /has-say/.test(miss.cls) && miss.say === '差一點：再滑遠一點', 'a miss flashes amber and says why (' + miss.say + ')');
+      ok(/差一點/.test(await page.getAttribute('#edge-strip', 'title')), 'hovering the strip shows the reason too');
+      await page.waitForFunction(() => !document.querySelector('#edge-strip').classList.contains('has-say'), null, { timeout: 2500 });
+      ok(true, 'the line goes away after 1.5 s');
+      await inject(page, { type: 'miss', hand: 'right', reason: 'too_early', direction: 'up', ts: now() });
+      ok(!/has-say/.test((await strip()).cls), 'moving the hand without getting ready first says nothing (everyday motion)');
+      await inject(page, { type: 'detector', state: 'idle', hand: true, ts: now() });
+      await inject(page, { type: 'gesture', gesture: 'motion.swipe_down', name: '向下滑', action: null, label: '', source: 'gesture', ts: now() });
+      const fired = await strip();
+      ok(/is-fired/.test(fired.cls) && !/is-refused/.test(fired.cls) && fired.arm === '', 'a swipe that went through flashes outward (not the amber "refused" blink)');
+      await settled(page, 700);
+      await inject(page, { type: 'gesture', gesture: 'motion.swipe_down', name: '向下滑', action: 'play-pause', label: '播放／暫停', source: 'gesture',
+        locked: true, why: '手勢暫停中', ts: now() });
+      ok(/is-refused/.test((await strip()).cls), 'a gesture that did not run still blinks amber');
+      await presence('paused', '');
+      ok((await strip()).p === 'paused', 'presence colours the strip too');
+      await presence('off', '');
+      await inject(page, { type: 'landmarks', points: null, hands: [] });
+      await page.click('#edge-strip');
+      await page.waitForFunction(() => !document.body.classList.contains('is-strip') && document.body.classList.contains('is-shown'));
+      await clearToasts(page);
+    });
+
+    await step('P4 open_at: smart opens the playing media stack with the reason; last, top and status; a summon runs nothing', async () => {
+      await page.evaluate(() => { window.__acts = []; });
+      ok(await page.evaluate(() => document.body.dataset.media === 'playing'), 'the demo player is playing');
+      await hideAll();
+      await showBy('gesture');
+      await page.waitForSelector('.o-slot[data-id="media"].is-open', { timeout: 3000 });
+      ok(/因為正在播放/.test(await page.textContent('#o-stack-head')), 'the media stack opens and says why');
+      ok(await page.evaluate(() => document.activeElement === document.querySelector('.o-slot[data-id="media"] .o-orb')), 'focus is on the media orb (pinch up/down still switches orbs)');
+      // 數字鍵照樣是第 N 顆（位置固定才記得住）：按 1＝第一顆
+      await page.keyboard.press('1');
+      await page.waitForSelector('.o-slot[data-id="desktop"].is-open', { timeout: 3000 });
+      ok(true, 'number keys keep their positions');
+      await page.keyboard.press('Escape');
+      // 滑鼠點那條光叫出來：只放焦點，不打開
+      await hideAll();
+      await showBy('ui');
+      await settled(page, 200);
+      ok(!(await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack'))), 'a mouse summon does not open a stack');
+      // 上次用的：按 6（快照）＝執行它，記下來
+      await page.keyboard.press('6');
+      await settled(page, 400);
+      await api(page, '/api/media/command', { op: 'play_pause' });
+      await page.waitForFunction(() => document.body.dataset.media !== 'playing', null, { timeout: 5000 });
+      await hideAll();
+      await showBy('gesture');
+      await settled(page, 150);
+      ok(await page.evaluate(() => document.activeElement === document.querySelector('.o-slot[data-id="snip"] .o-orb')), 'nothing playing: smart falls back to the orb used last');
+      ok(/上次用的/.test(await page.textContent('#o-tip')), 'and says 上次用的 (' + await page.textContent('#o-tip') + ')');
+      await page.keyboard.press('Escape');
+      await setLauncher({ open_at: 'top' });
+      await hideAll();
+      await showBy('gesture');
+      await settled(page, 150);
+      ok(await page.evaluate(() => document.activeElement === document.querySelector('.o-slot[data-id="desktop"] .o-orb')), 'top: the first orb');
+      await setLauncher({ open_at: 'last' });
+      await hideAll();
+      await showBy('hotkey');
+      await settled(page, 150);
+      ok(await page.evaluate(() => document.activeElement === document.querySelector('.o-slot[data-id="snip"] .o-orb')), 'last: the orb used last');
+      await setLauncher({ open_at: 'status' });
+      await hideAll();
+      await showBy('gesture');
+      await page.waitForSelector('#o-cam', { timeout: 3000 });
+      ok(true, 'status: the status stack opens (0.3.0)');
+      await page.keyboard.press('Escape');
+      await setLauncher({ open_at: 'smart' });
+      await api(page, '/api/media/command', { op: 'play_pause' });
+      const acts = await page.evaluate(() => window.__acts.filter((a) => a !== 'snip'));
+      ok(acts.length === 0, 'summoning ran nothing (' + JSON.stringify(acts) + ')');
+      await api(page, '/api/ui/show', {});
+      await clearToasts(page);
+    });
+
+    await step('P4 idle_collapse: summoned by a gesture and left alone it goes back; a key, the mouse or a pinch keeps it', async () => {
+      await setLauncher({ idle_collapse: 1 });
+      await hideAll();
+      const hideCall = page.waitForResponse((r) => r.url().includes('/api/ui/hide'), { timeout: 5000 }).then(() => true, () => false);
+      await showBy('gesture');
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000, polling: 50 });
+      const gone = await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 3000 }).then(() => true, () => false);
+      ok(gone && await hideCall, 'no interaction for 1 s: it collapses (and asks the server to hide the window)');
+      for (const [what, act] of [['a key', () => page.keyboard.press('ArrowDown')], ['the mouse', () => page.mouse.move(120, 300, { steps: 3 })],
+        ['a pinch', () => inject(page, { type: 'pinch', hand: 'right', down: true })]]) {
+        await showBy('gesture');
+        await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000, polling: 50 });
+        await settled(page, 200);
+        await act();
+        await settled(page, 1500);
+        ok(await page.evaluate(() => document.body.classList.contains('is-shown')), what + ' keeps it open');
+        await hideAll();
+      }
+      await showBy('hotkey');
+      await settled(page, 1500);
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'only a gesture summon collapses by itself');
+      await setLauncher({ idle_collapse: 0 });
+      await hideAll();
+      await showBy('gesture');
+      await settled(page, 1500);
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'idle_collapse = 0 never collapses');
+      await setLauncher({ idle_collapse: 5 });
+      await api(page, '/api/ui/show', {});
+    });
+
+    await step('P4 long list: every focused row is in view, the counter rides the scrollbar, the end bounces instead of wrapping', async () => {
+      await clearToasts(page);
+      await page.setViewportSize({ width: 440, height: 560 });
+      const st0 = await api(page, '/api/state');
+      const acts = st0.config.actions;
+      const media = acts.media.items.slice();
+      const extra = Object.keys(acts).filter((id) => !['menu', 'ui'].includes(acts[id].type) && !media.includes(id));
+      const long = media.concat(extra).slice(0, 15);
+      const put = (items) => settingsOf(page).then((snap) => api(page, '/api/settings/apply', { rev: snap.rev, ops: [{ op: 'set_items', id: 'media', items }] }));
+      try {
+        await put(long);
+        await page.waitForFunction((n) => (document.querySelector('.o-slot[data-id="media"] .o-orb') || {}).ariaLabel === undefined
+          || document.querySelector('.o-slot[data-id="media"] .o-orb').getAttribute('aria-label').includes('（' + n + ' 項）'), long.length, { timeout: 5000 });
+        if (await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack'))) await page.keyboard.press('Escape');
+        await page.keyboard.press('Home');
+        await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+        await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: st0.config.launcher.indexOf('media') });
+        await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'in' });
+        await page.waitForFunction((n) => document.querySelectorAll('#o-rows .o-row').length === n, long.length, { timeout: 5000 });
+        const inView = () => page.waitForFunction(() => {
+          const row = document.querySelector('#o-rows .o-row.is-sel');
+          const box = document.querySelector('#o-rows');
+          if (!row || !box) return false;
+          const a = row.getBoundingClientRect();
+          const b = box.getBoundingClientRect();
+          return a.top >= Math.max(b.top, 0) - 1 && a.bottom <= Math.min(b.bottom, window.innerHeight) + 1;
+        }, null, { timeout: 3000 }).then(() => true, () => false);
+        let all = true;
+        for (let i = 1; i < long.length; i++) {
+          await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+          if (!(await inView())) { all = false; ok(false, 'row ' + (i + 1) + ' is out of view'); }
+          if (i === 7) {
+            const said = await page.waitForFunction((t) => { const c = document.querySelector('#nav-count.is-on'); return c && c.textContent === t; },
+              '第 8／' + long.length, { timeout: 2000, polling: 50 }).then(() => true, () => false);
+            ok(said, 'the counter beside the scrollbar says 第 8／' + long.length + ' (' + await page.textContent('#nav-count') + ')');
+            ok(await page.evaluate(() => getComputedStyle(document.querySelector('#o-rows')).scrollbarWidth) === 'auto', 'the scrollbar is thick while pinching');
+          }
+        }
+        ok(all, 'every focused row was fully visible on the way down (' + long.length + ' rows)');
+        await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 1 });
+        const end = await page.evaluate(() => { const r = document.querySelector('#o-rows .o-row.is-sel'); return { last: r === [...document.querySelectorAll('#o-rows .o-row')].pop(), cls: r.className }; });
+        ok(end.last, 'past the end it stays on the last row (no wrap)');
+        ok(/nav-end/.test(end.cls), 'and the focused row bounces (' + end.cls + ')');
+        await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
+        await inject(page, { type: 'nav', op: 'page', hand: 'right', dir: 'out' });
+      } finally {
+        await put(media);
+        await page.setViewportSize(SIDEBAR);
+        await settled(page, 400);
+      }
+    });
+
+    await step('P4 keyboard: End lands on 收起, Enter hides', async () => {
+      if (await page.evaluate(() => document.querySelector('#orbs-root').classList.contains('has-stack'))) await page.keyboard.press('Escape');
+      await page.keyboard.press('End');
+      ok(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'o-hide-orb', 'End focuses the 收起 orb');
+      await page.keyboard.press('ArrowDown');
+      ok(await page.evaluate(() => document.querySelector('.o-slot-hide').classList.contains('nav-end')), 'one more ↓ bounces (it is the last stop)');
+      // 網頁收起來之後自己會請 server 縮小視窗（POST /api/ui/hide）：等它回來，下面叫回來的那一下才不會跟它賽跑
+      const hideCall = page.waitForResponse((r) => r.url().includes('/api/ui/hide'), { timeout: 5000 }).then(() => true, () => false);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000, polling: 50 });
+      ok(await hideCall, 'Enter on it hides');
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000, polling: 50 });
+    });
+
+    await step('P4 latency (A14, A15): gesture → strip reacts ≤ 150 ms, summon → launcher usable ≤ 400 ms (p95; CI allows 2×)', async () => {
+      const p2 = await open(browser, app.url, SIDEBAR, { motion: true, noShot: true });
+      await p2.waitForSelector('.o-slot');
+      await settled(p2, 900);
+      const ROUNDS = 12;
+      for (let i = 0; i < ROUNDS; i++) {
+        await inject(p2, { type: 'ui', op: 'strip' });
+        await settled(p2, 120);
+        await api(p2, '/api/gestures/motion.swipe_up/simulate', {});
+        await p2.waitForFunction((n) => window.GTIndicator.marks.usable.length >= n, i + 1, { timeout: 5000 });
+        await settled(p2, 150);
+      }
+      const m = await p2.evaluate(() => ({ marks: window.GTIndicator.marks, stats: window.GTIndicator.stats() }));
+      const st = m.stats;
+      // server 送出 → 網頁收到（SSE）：這台機器同時在跑別的東西時會很慢，那一段不是網頁的事
+      const transport = st.feedback - st.feedbackPage;
+      console.log('     A14 feedback ms ' + JSON.stringify(m.marks.feedback) + ' p95 ' + st.feedback + ' (page part p95 ' + st.feedbackPage + ')');
+      console.log('     A15 usable ms ' + JSON.stringify(m.marks.usable) + ' p95 ' + st.usable + ' (page part p95 ' + st.usablePage
+        + '; orb settled p95 ' + st.settled + ')');
+      ok(m.marks.feedback.length >= ROUNDS && m.marks.usable.length >= ROUNDS, 'a mark for every round');
+      ok(st.feedbackPage <= 150 * 2, 'A14 (page): the strip reacts within ' + st.feedbackPage + ' ms of the event (target 150, CI ≤ 300)');
+      ok(st.usablePage <= 400 * 2, 'A15 (page): the launcher is usable ' + st.usablePage + ' ms after the event (target 400, CI ≤ 800)');
+      if (transport <= 100) {
+        ok(st.feedback <= 300, 'A14: gesture → the strip reacts, p95 ' + st.feedback + ' ms (target 150, CI ≤ 300)');
+        ok(st.usable <= 800, 'A15: gesture → the launcher is usable, p95 ' + st.usable + ' ms (target 400, CI ≤ 800)');
+      } else {
+        console.log('     (end-to-end not judged: server → page alone took ~' + transport + ' ms p95 — this machine is busy)');
+      }
+      await p2.context().close();
+    });
+
+    await page.context().close();
+    await stopApp(app);
+
+    // 方塊格（[app] layout = "grid"）：最後一格也是「收起」（0.3.0 沒有），用手捏著選也走得到
+    const gridDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gesturetoy-e2e-grid-'));
+    temps.push(gridDir);
+    const gridToml = path.join(gridDir, 'actions.toml');
+    fs.writeFileSync(gridToml, fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8')
+      .replace(/^layout = .*$/m, 'layout = "grid"').replace(/^window = .*$/m, 'window = "app"'), 'utf8');
+    app = await startApp(['--camera', 'off', '--config', gridToml]);
+    page = await open(browser, app.url, { width: 1100, height: 760 });
+    await page.waitForSelector('.tile');
+    await settled(page, 600);
+    await step('P4 grid: the last tile hides (End, Enter or a pinch), numbers skip it, the big orb follows the indicator', async () => {
+      const st = await api(page, '/api/state');
+      const tiles = await page.$$eval('#tiles .tile', (ts) => ts.map((t) => ({ hide: t.dataset.hide === 'true', text: t.textContent, num: !!t.querySelector('.tile-num') })));
+      ok(tiles.length === st.config.launcher.length + 1 && tiles[tiles.length - 1].hide && /收起/.test(tiles[tiles.length - 1].text)
+        && !tiles[tiles.length - 1].num, 'the last tile is 收起, with no number');
+      await page.keyboard.press('End');
+      ok(await page.evaluate(() => document.activeElement && document.activeElement.dataset.hide === 'true'), 'End focuses it');
+      await page.keyboard.press('ArrowRight');
+      ok(await page.evaluate(() => document.activeElement && document.activeElement.dataset.hide === 'true'), '→ past the end stays (no wrap)');
+      const hideCall = page.waitForResponse((r) => r.url().includes('/api/ui/hide'), { timeout: 5000 }).then(() => true, () => false);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000, polling: 50 });
+      ok(await hideCall, 'Enter hides');
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000, polling: 50 });
+      await page.keyboard.press('Home');
+      await inject(page, { type: 'nav', op: 'start', hand: 'right', visible: true });
+      await inject(page, { type: 'nav', op: 'move', hand: 'right', delta: 30 });
+      await page.waitForSelector('#nav-hint:not([hidden])');
+      ok(/最下面/.test(await page.textContent('#nav-hint')) && /收起/.test(await page.textContent('.nav-hint-label')), 'pinching down to the end lands on 收起 (' + await page.textContent('#nav-hint') + ')');
+      const hideCall2 = page.waitForResponse((r) => r.url().includes('/api/ui/hide'), { timeout: 5000 }).then(() => true, () => false);
+      await inject(page, { type: 'nav', op: 'activate', hand: 'right', how: 'snap' });
+      await page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000, polling: 50 });
+      ok(await hideCall2, 'a snap on it hides');
+      await inject(page, { type: 'nav', op: 'end', hand: 'right', reason: 'done' });
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000, polling: 50 });
+      await inject(page, { type: 'presence', state: 'paused', mode: '', hand: 'right', occupied: false, edge: '', reason: '', ts: Date.now() / 1000 });
+      ok(await page.evaluate(() => ['#orb', '#edge-strip'].every((s) => document.querySelector(s).dataset.presence === 'paused')
+        && /暫停中/.test(document.querySelector('#orb-state').textContent)), 'the big orb and the strip say 暫停中');
+      await inject(page, { type: 'presence', state: 'off', mode: '', hand: null, occupied: false, edge: '', reason: '', ts: Date.now() / 1000 });
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P5 內建工具組（那一包的；P0 先留位置，只改這一段）

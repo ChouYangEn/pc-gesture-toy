@@ -19,6 +19,14 @@
   --green: #34d399;
   --red: #fb7185;
   --state: var(--faint);
+  /* 一個指示（P4）：狀態球、收起時那條光、空中滑鼠的橫幅同一套顏色（data-presence → --ind）；
+     游標旁的光圈（P3，原生）用 gesture_toy/indicator.py 的同一份，tests/test_sidebar.py 比對兩邊一樣 */
+  --ind-off: #5b6088;      /* 關：灰、暗 */
+  --ind-engaged: #22d3ee;  /* 接手中：青 */
+  --ind-paused: #fbbf24;   /* 暫停（手不在、或暫停全部手勢）：琥珀 */
+  --ind-warn: #fb923c;     /* 快出畫面了 */
+  --ind-ready: #a3e635;    /* 準備好了（可以滑了）：綠 */
+  --ind: var(--ind-off);
   --radius: 18px;
   --ease-out: cubic-bezier(.16, 1, .3, 1);
   --ease-spring: cubic-bezier(.2, 1.25, .3, 1);
@@ -54,6 +62,9 @@ kbd {
   text-align: center;
 }
 [hidden] { display: none !important; }
+[data-presence="off"] { --ind: var(--ind-off); }
+[data-presence="engaged"] { --ind: var(--ind-engaged); }
+[data-presence="paused"] { --ind: var(--ind-paused); }
 .grid-root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* ---------------------------------------------------------------- 背景 */
@@ -61,26 +72,35 @@ kbd {
 .bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; background:
   radial-gradient(1200px 700px at 50% -10%, #171a3a 0%, transparent 60%),
   linear-gradient(180deg, var(--bg-2), var(--bg) 70%); }
-.orb-bg { position: absolute; border-radius: 50%; filter: blur(80px); opacity: .55; will-change: transform; }
-.orb-a { width: 520px; height: 520px; left: -140px; top: 60px; background: radial-gradient(circle, #6d28d9, transparent 65%); animation: drift-a 22s ease-in-out infinite alternate; }
-.orb-b { width: 600px; height: 600px; right: -180px; top: -120px; background: radial-gradient(circle, #0e7490, transparent 65%); animation: drift-b 26s ease-in-out infinite alternate; }
-.orb-c { width: 460px; height: 460px; left: 40%; bottom: -260px; background: radial-gradient(circle, #be185d, transparent 65%); opacity: .35; animation: drift-c 30s ease-in-out infinite alternate; }
+/* 三團光：以前是 radial-gradient 再 filter: blur(80px)——濾鏡每一格都要重算（沒有 GPU 的時候一格 30～50 ms，
+   展開那一下要等它，P4 量 A14／A15 抓到的）。現在直接畫一個本來就很柔的漸層（看起來一樣），只動 transform：合成器自己搬 */
+.orb-bg { position: absolute; border-radius: 50%; opacity: .55; will-change: transform; }
+.orb-a { width: 680px; height: 680px; left: -220px; top: -20px; animation: drift-a 22s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, rgba(109, 40, 217, .9), rgba(109, 40, 217, .55) 35%, rgba(109, 40, 217, .18) 68%, transparent); }
+.orb-b { width: 760px; height: 760px; right: -260px; top: -200px; animation: drift-b 26s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, rgba(14, 116, 144, .9), rgba(14, 116, 144, .55) 35%, rgba(14, 116, 144, .18) 68%, transparent); }
+.orb-c { width: 620px; height: 620px; left: calc(40% - 80px); bottom: -340px; opacity: .35; animation: drift-c 30s ease-in-out infinite alternate;
+  background: radial-gradient(closest-side, rgba(190, 24, 93, .9), rgba(190, 24, 93, .55) 35%, rgba(190, 24, 93, .18) 68%, transparent); }
 @keyframes drift-a { to { transform: translate(140px, 80px) scale(1.15); } }
 @keyframes drift-b { to { transform: translate(-120px, 140px) scale(.9); } }
 @keyframes drift-c { to { transform: translate(-160px, -60px) scale(1.2); } }
 
+/* 地上的格子往前走：以前動 background-position（每一格整片重畫）；現在格子是裡面一層、只動 transform（合成器搬） */
 .floor {
-  position: absolute; left: -50%; right: -50%; bottom: -10%; height: 60%;
+  position: absolute; left: -50%; right: -50%; bottom: -10%; height: 60%; overflow: hidden;
+  transform: perspective(520px) rotateX(62deg);
+  transform-origin: 50% 0;
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, .85), transparent 85%);
+}
+.floor::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -64px; bottom: 0; will-change: transform;
   background-image:
     linear-gradient(rgba(139, 92, 246, .22) 1px, transparent 1px),
     linear-gradient(90deg, rgba(34, 211, 238, .16) 1px, transparent 1px);
   background-size: 64px 64px;
-  transform: perspective(520px) rotateX(62deg);
-  transform-origin: 50% 0;
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, .85), transparent 85%);
   animation: floor 9s linear infinite;
 }
-@keyframes floor { to { background-position: 0 64px, 0 0; } }
+@keyframes floor { to { transform: translateY(64px); } }
 .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, .55)); }
 
 /* 叫出選單時從下面擴散的光圈 */
@@ -223,6 +243,8 @@ kbd {
 .orb[data-state="armed"] { --state: var(--lime); }
 .orb[data-state="cooldown"], .orb[data-state="fired"] { --state: var(--pink); }
 .orb[data-state="error"], .orb[data-state="unavailable"] { --state: var(--red); }
+.orb[data-state="locked"], .orb[data-presence="paused"] { --state: var(--ind-paused); }
+.orb[data-presence="engaged"] { --state: var(--ind-engaged); }
 
 .orb-halo {
   position: absolute; inset: -26px; border-radius: 50%;
@@ -361,6 +383,9 @@ body.is-shown .tile { animation: tile-in .6s var(--ease-spring) both; animation-
 .tile.failed { border-color: rgba(251, 113, 133, .7); }
 
 .tile[data-type="menu"] .tile-icon { border-radius: 50%; }
+/* 首頁最後一格：內建的「收起」（grid.js 的 hideTile；跟球那一排最下面那顆一樣） */
+.tile.tile-hide { --c: #64748b; border-style: dashed; background: rgba(255, 255, 255, .02); color: var(--muted); }
+.tile.tile-hide .tile-icon { color: #94a3b8; }
 
 /* 收起時的提示列 */
 .standby {
@@ -552,8 +577,43 @@ body[data-cam="on"] .edge-strip::after { opacity: 1; }
   animation: strip-refused .4s ease-in-out 3;
 }
 @keyframes strip-refused { 50% { opacity: .25; } }
-.edge-strip.is-fired span { animation: strip-fired .5s ease-out; } /* 手勢認到了：馬上亮一下 */
-@keyframes strip-fired { 0% { width: 10px; margin-left: -5px; filter: brightness(1.8); box-shadow: 0 0 12px #fff, 0 0 28px var(--cyan); } }
+
+/* 收起來也看得到自己做到哪一步（P4，6.4：「開了很多次才辨識出來」的主因）。nav.js 的 part 'indicator' 每一格寫
+   data-hand（看到手）、data-arm（arming｜armed）、--fill（0～1），事件來的時候加 is-fired／is-miss／has-say */
+body[data-cam="off"] .edge-strip span { opacity: .5; animation: none; } /* 鏡頭關著：暗一點（還是點得到） */
+.edge-strip[data-hand="true"] span { width: 5px; margin-left: -2.5px; filter: brightness(1.4) saturate(1.2); } /* 看到手：亮一點 */
+/* 一個指示：接手中＝青、暫停＝琥珀（慢慢呼吸）；暫停全部手勢上面多一個 ⏸；快出畫面了＝橘色閃 */
+.edge-strip[data-presence="engaged"] span { background: var(--ind); box-shadow: 0 0 10px var(--ind), 0 0 22px color-mix(in srgb, var(--ind) 50%, transparent); animation: none; }
+.edge-strip[data-presence="paused"] span { background: var(--ind); box-shadow: 0 0 8px var(--ind); animation: strip-breathe 3.2s ease-in-out infinite; }
+.edge-strip[data-locked="true"]::before {
+  content: ""; position: absolute; z-index: 2; top: 11px; left: 50%; width: 6px; height: 8px; margin-left: -3px;
+  border-left: 2px solid var(--ind-paused); border-right: 2px solid var(--ind-paused); background: #05060c;
+}
+/* 張開手掌停住：從下往上填滿（青→白）；準備好了：變綠，剩下的時間慢慢退回去 */
+.edge-fill {
+  position: absolute; left: 50%; bottom: 8px; width: 6px; height: calc(100% - 16px); margin-left: -3px; border-radius: 4px;
+  transform-origin: 50% 100%; transform: scaleY(var(--fill, 0)); opacity: 0; pointer-events: none;
+  background: linear-gradient(0deg, var(--ind-engaged), #fff); box-shadow: 0 0 10px var(--ind-engaged);
+  transition: opacity .12s ease, transform .1s linear;
+}
+.edge-strip[data-arm="arming"] .edge-fill, .edge-strip[data-arm="armed"] .edge-fill { opacity: 1; }
+.edge-strip[data-arm="armed"] .edge-fill { background: var(--ind-ready); box-shadow: 0 0 12px var(--ind-ready), 0 0 24px color-mix(in srgb, var(--ind-ready) 60%, transparent); }
+.edge-strip[data-arm="arming"] span, .edge-strip[data-arm="armed"] span { opacity: .3; }
+/* 沒執行（暫停中、這隻手正在操作工具列…）的黃光也要贏過接手中／暫停的顏色 */
+.edge-strip.is-refused span { background: var(--amber); box-shadow: 0 0 10px var(--amber); animation: strip-refused .4s ease-in-out 3; }
+/* 滑成了：往外閃一下（app.js 的那一下黃光被 nav.js 換掉了） */
+.edge-strip.is-fired span { animation: strip-fired .55s ease-out; } /* 手勢認到了：馬上亮一下 */
+@keyframes strip-fired { 0% { width: 12px; margin-left: -6px; filter: brightness(2); box-shadow: 0 0 14px #fff, 0 0 32px var(--cyan); } }
+/* 準備好了卻沒滑成：琥珀色閃兩下＋一行直的字「差一點：再滑遠一點」（1.5 秒；滑鼠停上去也看得到） */
+.edge-strip.is-miss span { background: var(--ind-paused); box-shadow: 0 0 10px var(--ind-paused); animation: strip-refused .3s ease-in-out 2; }
+.edge-say {
+  position: absolute; z-index: 3; top: 16px; left: 0; right: 0; max-height: calc(100% - 24px); margin: 0 auto; overflow: hidden;
+  writing-mode: vertical-rl; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .15s ease;
+  font: 700 10px/12px var(--font); letter-spacing: 1px; color: #fde68a; text-shadow: 0 0 6px #000, 0 0 2px #000;
+}
+.edge-strip.has-say .edge-say { opacity: 1; }
+.edge-strip.has-say span { opacity: .3; }
+.edge-strip:not([data-edge=""])[data-edge] span { background: var(--ind-warn); box-shadow: 0 0 10px var(--ind-warn); animation: strip-refused .5s ease-in-out infinite; }
 
 /* ---------------------------------------------------------------- 沒有 token */
 
@@ -591,5 +651,7 @@ body[data-cam="on"] .edge-strip::after { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  /* 不閃、不動，但看得到：滑成了＝那條光粗一點、亮一點（0.65 秒） */
+  .edge-strip.is-fired span { width: 8px; margin-left: -4px; filter: brightness(1.8); }
 }
 body.is-booting .tile { animation: none; }

@@ -1,4 +1,5 @@
-/* 用手操作工具列（nav.js）與實驗室（lab.js、空中滑鼠的橫幅）。只有原生 CSS；prefers-reduced-motion 時不播動畫。 */
+/* 用手操作工具列（nav.js）與實驗室（lab.js、空中滑鼠的橫幅）。只有原生 CSS；prefers-reduced-motion 時不播動畫。
+   橫幅的顏色＝一個指示（data-presence → --ind，app.css）：在動＝青、暫停＝琥珀，跟狀態球、那條光同一個。 */
 
 /* ---------------------------------------------------------------- 焦點圈：用手在選的時候更亮、會呼吸 */
 
@@ -28,6 +29,22 @@ body.is-nav .o-row.is-sel {
 @keyframes nav-tick { 35% { translate: 0 var(--nav-dy, 0); scale: 1.06; } }
 .nav-press { animation: nav-press .42s ease-out; }
 @keyframes nav-press { 30% { scale: .92; filter: brightness(1.5); } }
+/* 拖到頭或尾還繼續拖：停在那裡（不繞回去），往那個方向輕輕彈一下＝到底了 */
+.nav-end { animation: nav-end .34s cubic-bezier(.3, 1.6, .5, 1); }
+.nav-end-up { --nav-dy: -7px; }
+.nav-end-down { --nav-dy: 7px; }
+@keyframes nav-end { 40% { translate: 0 var(--nav-dy, 0); } }
+
+/* 清單很長、捏著選的時候：捲軸旁邊「第 7／15」（位置跟著捲軸的拇指，nav.js 的 placeCount） */
+.nav-count {
+  position: fixed; left: 0; top: 0; z-index: 23; pointer-events: none; white-space: nowrap;
+  transform: translate(calc(var(--x, -200px) - 100%), calc(var(--y, -99px) - 50%));
+  padding: 2px 8px; border-radius: 999px; font: 700 11px/1.45 var(--mono); color: #04212a;
+  background: var(--ind-engaged); box-shadow: 0 4px 16px -4px rgba(34, 211, 238, .85);
+  opacity: 0; transition: opacity .15s ease;
+}
+.nav-count.is-on { opacity: 1; }
+body.has-settings .nav-count, body.is-hidden .nav-count { display: none; }
 
 /* ---------------------------------------------------------------- 捏的指示：焦點那一格的左邊，捏住時收緊 */
 
@@ -78,52 +95,35 @@ body.is-nav .orbs-root .o-top { visibility: hidden; } /* 提示蓋在最上面�
 .air-banner {
   position: fixed; left: 8px; right: calc(var(--rail-w, 0px) + 6px); top: 6px; z-index: 45;
   display: flex; align-items: center; gap: 9px; padding: 6px 6px 6px 8px; border-radius: 16px;
-  background: linear-gradient(100deg, rgba(251, 113, 133, .28), rgba(251, 191, 36, .22)), rgba(16, 10, 18, .92);
-  border: 2px solid rgba(251, 191, 36, .85);
-  box-shadow: 0 0 0 4px rgba(251, 113, 133, .18), 0 12px 32px -10px rgba(251, 113, 133, .7);
+  background: linear-gradient(100deg, color-mix(in srgb, var(--ind) 28%, transparent), color-mix(in srgb, var(--ind) 10%, transparent)), rgba(7, 12, 22, .93);
+  border: 2px solid color-mix(in srgb, var(--ind) 88%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ind) 18%, transparent), 0 12px 32px -10px color-mix(in srgb, var(--ind) 70%, transparent);
   animation: air-pulse 1.8s ease-in-out infinite;
 }
-.air-banner-icon { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: rgba(251, 191, 36, .2); color: var(--amber); }
+.air-banner-icon { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--ind) 20%, transparent); color: var(--ind); }
 .air-banner-icon .ico { width: 18px; height: 18px; }
 .air-banner-words { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
 .air-banner-words b { font-size: 14px; letter-spacing: .02em; }
-.air-banner-how { font-size: 11px; color: #fde6a8; overflow-wrap: anywhere; }
+.air-banner-how { font-size: 11px; color: color-mix(in srgb, var(--ind) 30%, white); overflow-wrap: anywhere; }
 .air-banner-tag { flex: none; padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: #1a1205; background: var(--amber); white-space: nowrap; }
-.air-banner-stop {
+.air-banner-stop { /* 停止永遠是紅的：跟狀態的顏色分開 */
   flex: none; padding: 6px 11px; border-radius: 11px; cursor: pointer; font-weight: 700;
   color: #fff; background: rgba(251, 113, 133, .35); border: 1px solid rgba(251, 113, 133, .8);
 }
 .air-banner-stop:hover, .air-banner-stop:focus-visible { background: rgba(251, 113, 133, .6); outline: none; }
 .air-banner.is-click { animation: air-click .3s ease-out, air-pulse 1.8s ease-in-out infinite .3s; }
-@keyframes air-pulse { 50% { border-color: rgba(251, 113, 133, .95); box-shadow: 0 0 0 7px rgba(251, 113, 133, .12), 0 12px 32px -10px rgba(251, 191, 36, .7); } }
+@keyframes air-pulse { 50% { border-color: color-mix(in srgb, var(--ind) 60%, white); box-shadow: 0 0 0 7px color-mix(in srgb, var(--ind) 12%, transparent), 0 12px 32px -10px color-mix(in srgb, var(--ind) 75%, transparent); } }
 @keyframes air-click { 40% { transform: scale(.985); filter: brightness(1.4); } }
 body.is-airmouse .orbs-root .o-top { visibility: hidden; } /* 橫幅蓋在最上面那一列 */
 body.has-settings .air-banner, body.has-practice .air-banner { top: auto; bottom: 8px; right: 8px; }
 body.is-airmouse .set, body.is-airmouse .pr { bottom: 64px; }
 @media (max-width: 480px) { .air-banner-tag { display: none; } }
 
-/* 收成右邊一條時：那一條變成紅黃色、快一點的呼吸 */
-body.is-airmouse .edge-strip span {
-  background: linear-gradient(180deg, var(--amber), var(--red));
-  box-shadow: 0 0 10px var(--red), 0 0 22px var(--amber);
-  animation-duration: 1s;
-}
+/* 收成右邊一條時：那一條跟橫幅同一個顏色（app.css 的 .edge-strip[data-presence]，nav.js 寫） */
 
-/* 暫停中（手不見了、手剛回來還沒穩住）：還開著，但不動、不點——灰藍色、不閃，跟在動（紅黃色）、關著（沒有橫幅）一眼分得出來 */
-.air-banner.is-paused {
-  background: linear-gradient(100deg, rgba(56, 189, 248, .16), rgba(148, 163, 184, .14)), rgba(10, 12, 22, .92);
-  border-color: rgba(125, 211, 252, .7);
-  box-shadow: 0 0 0 4px rgba(56, 189, 248, .12), 0 12px 32px -10px rgba(56, 189, 248, .45);
-  animation: none;
-}
-.air-banner.is-paused .air-banner-icon { background: rgba(125, 211, 252, .18); color: #7dd3fc; }
-.air-banner.is-paused .air-banner-how { color: #cbd5e1; }
+/* 暫停中（手不見了、手剛回來還沒穩住）：還開著，但不動、不點——琥珀色、不閃，跟在動（青、會閃）、關著（沒有橫幅）一眼分得出來 */
+.air-banner.is-paused { animation: none; }
 .air-banner.is-hint .air-banner-how { color: #fff; font-weight: 650; } /* 快出畫面了／到邊了 */
-body.is-airpaused .edge-strip span {
-  background: linear-gradient(180deg, var(--amber), #94a3b8);
-  box-shadow: 0 0 8px rgba(148, 163, 184, .7);
-  animation-duration: 3.2s;
-}
 
 /* ---------------------------------------------------------------- 設定：用手操作工具列、實驗室 */
 
@@ -141,8 +141,8 @@ body.is-airpaused .edge-strip span {
 .lab-state { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .lab-state b { font-size: 14px; }
 .lab-state small { font-size: 11.5px; color: var(--muted); }
-.lab-state.is-on b { color: var(--amber); }
-.lab-state.is-paused b { color: #7dd3fc; }
+.lab-state.is-on b { color: var(--ind-engaged); }  /* 一個指示：在動＝青、暫停＝琥珀 */
+.lab-state.is-paused b { color: var(--ind-paused); }
 .lab-preview {
   display: block; width: 100%; height: 170px; margin-top: 8px; border-radius: 14px;
   background: radial-gradient(120% 120% at 20% 20%, rgba(52, 211, 153, .06), rgba(8, 9, 20, .6));
@@ -151,5 +151,6 @@ body.is-airpaused .edge-strip span {
 
 @media (prefers-reduced-motion: reduce) {
   body.is-nav .orbs-root .o-slot.is-focus .o-orb, .air-banner { animation: none; }
-  .nav-tick, .nav-press, .nav-hint { animation: none; }
+  .nav-tick, .nav-press, .nav-hint, .nav-end { animation: none; }
+  .nav-end { filter: brightness(1.35); } /* 不彈：亮一下（0.4 秒）＝到底了 */
 }
