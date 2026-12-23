@@ -14,10 +14,12 @@ import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from . import __version__, hooks, paths
+from . import handoff as handoffmod
 from . import config as configmod
 from . import packs as packmod
 from .actions import ActionResult, Dispatcher
@@ -59,6 +61,8 @@ SKIP_WHY = {
     "lock": "手勢鎖著：只有解鎖的手勢會執行",
     "nav": "這隻手正在操作工具列",
     "cooldown": "剛觸發過，還在冷卻",
+    # S-A：執行完讓開之後，選球的最後一下、收手不會又把啟動器叫出來（handoff.SUMMON_QUIET）
+    "just_hid": "剛執行完、啟動器剛收起：先不叫出來（免得選球的最後一下又把它叫回來）",
 }
 PACK_POLL = 2.0                  # 擴充組的程式開著嗎：最多每幾秒問一次（只問視窗標題）
 MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
@@ -140,6 +144,9 @@ class Runtime:
         self._nav_took: dict[str, float] = {}  # 導覽真的拿走這隻手到什麼時候（inf＝還在這一次捏裡）
         # 實驗室：空中滑鼠（預設關；lab/air_mouse.py）。真的動游標的只有 platform/mouse.py
         self.air = AirMouse(cfg.air_mouse, mousemod.for_platform(platform))
+        # S-A：這隻手現在在選球還是當游標（啟動器展開＝選、收起＝游標）；每一格算一次，用手選、空中滑鼠、presence 都讀它
+        self.handoff = handoffmod.Handoff()
+        self._quiet_shown = False  # 瀏覽器視窗：手勢、滑鼠碰邊叫出的（顯示但不拿焦點）——不在前景也算看得到
         self._air_hotkey_stop = None
         self._air_esc_stop = None
         self.air_hotkey_error = ""
@@ -342,7 +349,7 @@ class Runtime:
             return
         self.hub.publish(ev)
         if self.platform.supports_windows:
-            if not self.platform.focus_window(WINDOW_TITLE):
+            if not self._raise_window(source):
                 self.open_window()
             elif self._own_window and self.config.app.window == "sidebar":
                 # 每次叫出來都重新貼齊：換過解析度、接了螢幕、被拖走都會回到右邊
@@ -353,26 +360,60 @@ class Runtime:
         elif self.hub.client_count == 0:
             self.open_window()
 
+    def _raise_window(self, source: str) -> bool:
+        """瀏覽器視窗（沒有原生外殼）叫出來：快捷鍵、系統匣、點的＝搶焦點（要用方向鍵）；手勢、滑鼠碰邊、空中滑鼠＝
+        **顯示但不拿焦點**（3.3：你原本的視窗還是前景，送鍵、打字都照常到它；跟原生外殼同一張表 ``FOCUS_SOURCES``）。
+        回傳視窗在不在（不在＝要重開一個）。"""
+        from .shell.webview import FOCUS_SOURCES  # 這裡才 import：shell 用到 runtime 的 WINDOW_TITLE
+
+        if source not in FOCUS_SOURCES:
+            try:
+                if self.platform.show_without_focus(WINDOW_TITLE):
+                    self._quiet_shown = True
+                    return True
+            except Exception:  # noqa: BLE001 — 叫不回來（不拿焦點的話）：照 0.3.0 搶焦點
+                log.debug("顯示但不拿焦點失敗", exc_info=True)
+        self._quiet_shown = False
+        return self.platform.focus_window(WINDOW_TITLE)
+
     def _showing(self) -> bool:
-        """啟動器現在真的看得到（叫出來會不會有變化）。瀏覽器視窗：要在前景才算（縮小、被蓋住的叫出來會變）。"""
+        """啟動器現在真的看得到（叫出來會不會有變化）。瀏覽器視窗：要在前景才算（縮小、被蓋住的叫出來會變）——
+        手勢、滑鼠碰邊叫出的（顯示但不拿焦點，:meth:`_raise_window`）不在前景也算，直到收起。"""
         if self.shell is not None:
             return self.shell.is_visible()
         if self.platform.supports_windows:
+            if self._quiet_shown and self.ui_visible:
+                return True
             try:
                 return self.platform.is_window_foreground(WINDOW_TITLE)
             except Exception:  # noqa: BLE001 — 問不到就當作看不到（照常叫出來）
                 return False
         return self.ui_visible and self.hub.client_count > 0
 
-    def ui_hide(self, source: str = "ui") -> None:
+    def _launcher_expanded(self) -> bool:
+        """手要不要選球（S-A，鏡頭執行緒每一格問：只看記憶體、不問平台）：叫了收起（``ui_visible``）就算收起——
+        原生外殼「沉下去」的 0.28 秒不用等；外殼自己收起來（滑鼠離開）也算。"""
+        return self.ui_visible and self._ui_visible()
+
+    def ui_hide(self, source: str = "ui", how: str = "collapse") -> None:
+        """收起啟動器。``how``：``collapse``＝照 ``[app] dock`` 縮成一條／系統匣；``hide``＝**整個藏起來**（連那一條光也不留，
+        直到下次叫出；``after_run = "hide"``，給簡報、全螢幕用；S-A）。"""
         self.ext.call("on_ui", "hide", source)
         was = self.ui_visible
         self.ui_visible = False
+        self._quiet_shown = False
         if was:
             self._panel_visibility_changed()
-        self.hub.publish({"type": "ui", "op": "hide", "source": source})
+        ev = {"type": "ui", "op": "hide", "source": source}
+        if how == "hide":
+            ev["how"] = "hide"
+        self.hub.publish(ev)
         if self.shell is not None:
-            self.shell.collapse(source)  # 網頁先沉下去，外殼再縮成一條／藏到系統匣
+            # 網頁先沉下去，外殼再縮成一條／藏到系統匣（hide＝整個藏起來）
+            if how == "hide":
+                self.shell.collapse(source, full=True)
+            else:
+                self.shell.collapse(source)
             return
         self.platform.minimize_window(WINDOW_TITLE)
 
@@ -415,7 +456,7 @@ class Runtime:
         if self.shell is not None:
             visible = self.shell.is_visible()
         elif self.platform.supports_windows:
-            visible = self.platform.is_window_foreground(WINDOW_TITLE)
+            visible = self._showing()
         else:
             visible = self.ui_visible
         if visible:
@@ -630,6 +671,8 @@ class Runtime:
             recording = self.engine.recorder is not None
             seen = dict(self.detector.last) if self.ext.wants("on_frame") else None
         self.perf.gesture_events(lib_events)  # 武裝的漏斗、沒滑成的原因（「要試好幾次」先看這裡）
+        # S-A：這隻手現在在選球還是當游標（啟動器展開＝選、收起＝游標）。先算好：presence 的指示、下面的用手選與空中滑鼠都讀它
+        self._hand_role(t, recording)
         # v0.4.0：每一包看這一格（手的狀態 P1…），再決定哪些手給用手選與空中滑鼠（手在忙、暫停的手拿掉）
         if seen is not None:
             self.ext.call("on_frame", t, seen, self._ui_visible())
@@ -691,11 +734,33 @@ class Runtime:
             return self.shell.is_visible()
         return self.ui_visible
 
+    def nav_possible(self, recording: bool | None = None) -> bool:
+        """這時候能不能用手選（捏住選球）：``[navigation] enabled``、沒暫停手勢、沒在錄手勢、沒有大畫面、不是 --fake-camera
+        （合成的手的捏會把焦點亂點）。空中滑鼠開著也可以——啟動器展開時它讓位（S-A，:mod:`handoff`）。
+        presence 的 ``_context`` 用同一個條件（指示說「選」還是「滑鼠」）。"""
+        if recording is None:
+            recording = self.engine.recorder is not None
+        return bool(self.config.navigation.enabled and not self.locked and not recording and self.panel_shown() == "none"
+                    and not self.fake_camera)
+
+    def _hand_role(self, t: float, recording: bool) -> str:
+        """鏡頭執行緒每一格：算 S-A 的 role（``handoff.ROLES``），換了就告訴網頁（橫幅「游標先停在這裡」「游標回來了」）。"""
+        air = bool(self.air.active)
+        role = self.handoff.step(t, air=air, expanded=self._launcher_expanded(), nav=self.nav_possible(recording))
+        moved = self.handoff.switched
+        if air and moved is not None and "nav" in moved:
+            op = "yield" if role == "nav" else "back"
+            log.info("手控電腦：%s", "啟動器展開，手在選球（游標先停在這裡）" if op == "yield" else "啟動器收起，手回到游標")
+            self.hub.publish({"type": "air_mouse", "op": op, "active": True, "paused": self.air.paused,
+                              "hint": self.air.hint, "yielded": self.handoff.yielded, "role": role})
+        return role
+
     def _hands_ui(self, t: float, samples: dict, both: bool, fired: list, recording: bool,
                   palms: dict | None = None, tried: set | None = None) -> tuple[list, list]:
         """鏡頭執行緒每一格：空中滑鼠、工具列導覽。回傳 (還要執行的手勢, [(不執行的手勢, 原因)])：
         正在操作的那隻手的手勢不執行（原因記下來，網頁的紀錄看得到）。"""
         skipped: list = []
+        role = self.handoff.role  # S-A：選（nav）／剛收起（guard）／游標（mouse）／都不是（""）
         # 1) 空中滑鼠（實驗室）：雙手張開停住＝停（那一下不要同時把手勢鎖上）
         if self.air.active:
             if both or any(e.name == "two.both_open" for e in fired):
@@ -703,15 +768,24 @@ class Runtime:
                 self.air_mouse_stop("both_palms")
             elif recording or self.locked:
                 self.air_mouse_stop("recording" if recording else "lock")
-            else:
+            elif role == "mouse":
                 for ev in self.air.update(t, samples):
                     self._air_event(ev)
+            else:
+                # 啟動器展開（手在選球）、剛收起的 0.4 秒：讓位＝暫停，不是停止。不給它手：按著的鍵放開、待送的點取消、
+                # 游標定在原地；回來時它從游標現在的位置相對接著走、還捏著的要先放開（lab/air_mouse.py「接著移」）
+                for ev in self.air.update(t, {}):
+                    self._air_event(ev)
+                if samples and hasattr(self.air, "last_seen"):
+                    self.air.last_seen = t  # 手在（在選球）：不是「很久沒看到手」（[air_mouse] idle_off 不算這一段）
         if t < self._air_both_until:
             fired = [e for e in fired if e.name != "two.both_open"]  # 那一下是「停空中滑鼠」（自己有 air_mouse stop 事件）
-        # 2) 工具列：鎖著、看得到別的畫面（設定、練習場、手勢盒）、錄手勢、空中滑鼠開著時都不導覽；
-        #    --fake-camera 的合成手也不導覽（示範裡的捏會把焦點亂點、甚至把鏡頭關掉）
-        nav_on = (self.config.navigation.enabled and not self.locked and not recording and self.panel_shown() == "none"
-                  and not self.air.active and not self.fake_camera)
+        # 2) 工具列：鎖著、看得到別的畫面（設定、練習場、手勢盒）、錄手勢時都不導覽；--fake-camera 的合成手也不導覽
+        #    （示範裡的捏會把焦點亂點、甚至把鏡頭關掉）。空中滑鼠開著時只有啟動器展開才導覽（S-A：handoff 的 role）
+        nav_on = role == "nav"
+        # 剛從游標換成選球：這一刻還捏著的（例如正拿空中滑鼠點那一條光）不算導覽，放開再捏才算
+        held = [h for h in HANDS if getattr(samples.get(h), "pinching", False)] if (
+            nav_on and self.air.active and self.handoff.switched is not None) else []
         if nav_on:
             # 只有故意的捏才給導覽（滑動途中手指靠在一起的不算；gestures/navgate.py）。
             # 剛滑完一筆（成或沒成）的手：收手時手指放鬆的那一下不算捏
@@ -719,6 +793,10 @@ class Runtime:
                 if self.pinch_gate.fired(hand, t):
                     self._drop_pinch(hand, "stroke")
             gated = self.pinch_gate.update(t, samples, palms or {})
+            for hand in held:
+                self.pinch_gate.spoil(hand, "handoff")
+                if hand in gated:
+                    gated[hand] = replace(gated[hand], pinching=False)
             for hand, why in self.pinch_gate.spoiled_now.items():
                 self._drop_pinch(hand, why)
             nav = self._nav_pass(self.navigator.update(t, gated, self._ui_visible()))
@@ -730,11 +808,15 @@ class Runtime:
             self._nav_event(t, ev)
         # 3) 正在操作的那隻手：它的手勢不觸發（捏著上下移、指著、控制游標）。還沒動過的捏讓給手勢庫：
         #    綁了「OK」「捏」的停住照樣觸發，那一次捏就不算導覽（放開不會進入）
-        owner = self.air.owner if self.air.active else None
+        # 控制游標的那隻手（手控電腦開著、啟動器收起；S-A）：捏＝點、張開＝移動，它的手勢本來就不是手勢（不進紀錄）——
+        # 只有叫出啟動器的（比 V 向上滑、準備後向上滑；3.5）照樣算，剛收起的 0.4 秒（guard）連它也不算
+        cursor = self.air.owner if self.air.active and role in ("mouse", "guard") else None
         kept = []
         for e in fired:
-            if owner and e.hand == owner:
-                continue  # 控制游標的手：捏＝點、張開＝移動，它的手勢本來就不是手勢（不進紀錄）
+            if cursor and e.hand == cursor:
+                if role == "mouse" and self._summons(e):
+                    kept.append(e)
+                continue
             if self.pinch_gate.pending(e.hand):
                 # 還在試用期的捏碰上這隻手的手勢（多半是滑動途中手指靠在一起）：手勢贏，這次捏作廢
                 self.pinch_gate.spoil(e.hand, "gesture")
@@ -748,10 +830,21 @@ class Runtime:
                 skipped.append((e, "nav"))
             else:
                 kept.append(e)
+        if kept and self.handoff.summon_quiet(t):
+            # 執行完讓開之後一下子：叫出啟動器的手勢不執行（選球的最後一下、收手不會又把它叫回來；handoff.SUMMON_QUIET）
+            quiet = [e for e in kept if self._summons(e)]
+            kept = [e for e in kept if e not in quiet]
+            skipped.extend((e, "just_hid") for e in quiet)
         for e in kept:
             if e.hand in HANDS and self.pinch_gate.fired(e.hand, t):  # 收手時手指放鬆的那一下不算捏
                 self._drop_pinch(e.hand, "gesture")
         return kept, skipped
+
+    def _summons(self, ev) -> bool:
+        """手勢庫的這一下綁的是「叫出啟動器」嗎（``ui.show``、``ui.toggle``、一顆球；``handoff.is_summon``）。"""
+        hand = ev.hand if ev.hand in HANDS else None
+        aid = self.config.resolve_binding(registry.canonical(ev.name), hand)
+        return bool(aid) and handoffmod.is_summon(self.config.action(aid))
 
     def _drop_pinch(self, hand: str, why: str) -> None:
         """這次捏不是故意的：導覽那一次靜靜作廢（不進入、不算「剛操作過」），扣著的事件丟掉。"""
@@ -805,9 +898,11 @@ class Runtime:
         return self._nav_took.get(hand, -math.inf) > t
 
     def air_public(self) -> dict[str, Any]:
-        """空中滑鼠給網頁的狀態：``status``＝off｜active｜paused（``active``＝開著，含暫停）、``hint``＝frame｜region｜""。"""
+        """空中滑鼠給網頁的狀態：``status``＝off｜active｜paused（``active``＝開著，含暫停）、``hint``＝frame｜region｜""；
+        ``yielded``＝讓位中（啟動器展開、手在選球：游標先停在原地，S-A）。"""
         cfg = self.config.air_mouse
         return {**self.air.public(), "enabled": cfg.enabled, "mapping": cfg.mapping,
+                "yielded": bool(self.air.active and self.handoff.yielded),
                 "hotkey": " + ".join(cfg.hotkey), "hotkey_error": self.air_hotkey_error,
                 "dry_run": bool(getattr(self.air.mouse, "dry_run", False)),
                 # 不亂點的數字是寫死的（不給調；docs/security.md）：網頁的說明照這裡講，不自己抄一份
@@ -820,7 +915,7 @@ class Runtime:
             return
         # pause／resume／hint 也走這裡：橫幅照 paused、hint 換字
         self.hub.publish({"type": "air_mouse", **ev, "active": self.air.active, "paused": self.air.active and self.air.paused,
-                          "hint": self.air.hint})
+                          "hint": self.air.hint, "yielded": bool(self.air.active and self.handoff.yielded)})
 
     def air_mouse_set(self, on: bool, source: str = "ui") -> dict[str, Any]:
         """實驗室的空中滑鼠：開始／停止。要先在設定裡打開（``[air_mouse] enabled``）；開始時沒開鏡頭就開。"""
@@ -841,7 +936,10 @@ class Runtime:
             self._register_air_esc()
             self.hub.publish({"type": "air_mouse", "op": "start", "active": True, "source": source,
                               "state": self.air_public()})
-            self.ui_show(source="air_mouse")  # 一定看得到那條「空中滑鼠開啟中」
+            # S-A：手控電腦＝手在控制電腦。啟動器展開著（手會在選球）就讓開，手馬上是游標；收著的不叫出來——
+            # 狀態看那一條光與游標旁的光圈（一個指示）。設定、練習場開著時不收（那時候手本來就是游標，可以點設定）
+            if self._launcher_expanded() and self.nav_possible():
+                self.ui_hide("air_mouse")
         return self.air_public()
 
     def air_mouse_toggle(self, source: str = "hotkey") -> None:

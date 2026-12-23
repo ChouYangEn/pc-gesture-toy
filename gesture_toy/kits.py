@@ -1224,11 +1224,21 @@ class KitsExt(Extension):
         if not result.ok or result.skipped or source != "ui":
             return
         action = cfg.action(result.action_id)
-        if action is None or after_run(action, cfg) not in ("collapse", "hide"):
+        how = after_run(action, cfg) if action is not None else "stay"
+        if how not in ("collapse", "hide"):
             return
         # 設定、練習場開著（「存檔並試跑」也是 ui）、啟動器已經收起來（先收再送的快捷鍵）、本來就看不到：不動
-        if launcher_showing(self.rt):
-            self.rt.ui_hide("after_run")
+        showing = launcher_showing(self.rt)
+        if showing:
+            if how == "hide":
+                self.rt.ui_hide("after_run", how="hide")  # 整個藏起來（連那一條光也不留，直到下次叫出；S-A）
+            else:
+                self.rt.ui_hide("after_run")
+        # S-A：執行完讓開了（這裡收的、或送鍵之前就先收的）——接下來一下子叫出的手勢不執行，選球的最後一下、
+        # 收手不會又把它叫回來（handoff.SUMMON_QUIET）。設定、練習場開著時不算（沒有讓開）
+        handoff = getattr(self.rt, "handoff", None)
+        if handoff is not None and getattr(self.rt, "panel", "none") == "none":
+            handoff.ran()
 
 
 def make(rt: Any) -> Extension:

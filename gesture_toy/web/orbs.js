@@ -391,6 +391,7 @@
         const li = el('li', 'o-li');
         li.append(makeRow(a, 0, n, n < 9 ? String(n + 1) : ''));
         penFor(li, a);
+        failFor(li, a);
         n += 1;
         if (a.type === 'menu' && open.expanded === a.id) {
           const sublist = el('ol', 'o-sub');
@@ -400,6 +401,7 @@
             const sli = el('li', 'o-li');
             sli.append(makeRow(c, 1, k, '', a.id));
             penFor(sli, c);
+            failFor(sli, c);
             sublist.append(sli);
           });
           li.append(sublist);
@@ -490,6 +492,52 @@
       pen.title = '編輯';
       pen.addEventListener('click', (e) => { e.stopPropagation(); editItem(a); });
       li.append(pen);
+    }
+
+    // ---- 沒做成、沒送出的那一列（S-A，v040-experience.md 3.6）：啟動器不收（server：只有成功才照 after_run 收）、
+    // 那一列變色（data-state="error"｜"skipped"）、下面一行寫原因與下一步（改這個工具／再試一次），手還在選球。
+    // 這一疊重畫（叫出來、換頁）時 FAIL_KEEP 毫秒內照樣畫回去；同一項再執行一次就拿掉
+    const FAIL_KEEP = 15000;
+    const fails = new Map(); // id → {state, message, until}
+    function failFor(li, a) {
+      li.querySelectorAll(':scope > .o-why').forEach((n) => n.remove());
+      const b = li.querySelector(':scope > .o-row');
+      const f = fails.get(a.id);
+      if (!f || performance.now() > f.until) {
+        fails.delete(a.id);
+        if (b && b.dataset.state) delete b.dataset.state;
+        return;
+      }
+      if (b) b.dataset.state = f.state;
+      const box = el('div', 'o-why');
+      box.dataset.state = f.state;
+      box.setAttribute('role', 'status');
+      const msg = el('span', 'o-why-text');
+      msg.textContent = (f.state === 'skipped' ? '沒送出：' : '沒做成：') + (f.message || '');
+      box.append(msg);
+      const btn = (label, fn) => {
+        const x = el('button', 'o-why-btn');
+        x.type = 'button';
+        x.textContent = label;
+        x.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+        box.append(x);
+      };
+      if (a.type !== 'ui') btn('改這個工具', () => editItem(a));
+      btn('再試一次', () => core.run(a.id));
+      const sub = li.querySelector(':scope > .o-sub');
+      li.insertBefore(box, sub || null);
+    }
+    function markResult(id, ok, res) {
+      if (ok) fails.delete(id);
+      else fails.set(id, { state: res && res.skipped ? 'skipped' : 'error', message: (res && res.message) || '', until: performance.now() + FAIL_KEEP });
+      const a = S.config.actions[id];
+      const r = rowOf(id);
+      if (a && r && r.parentElement) failFor(r.parentElement, a);
+      const slot = slotOf(id);
+      if (slot) {
+        if (ok) delete slot.dataset.state;
+        else slot.dataset.state = res && res.skipped ? 'skipped' : 'error';
+      }
     }
 
     function activateRow(row, how) {
@@ -1330,8 +1378,10 @@
         const n = rowOf(id) || slotOf(id);
         if (n) n.classList.add('is-running');
       },
-      actionDone(id, ok) {
+      // res＝server 回的結果（ok、skipped、message）：沒做成、沒送出的那一列留著原因（S-A：markResult）
+      actionDone(id, ok, res) {
         [rowOf(id), slotOf(id)].forEach((n) => { if (n) { n.classList.remove('is-running'); pulse(n, ok); } });
+        if (res && res.action_type !== 'menu') markResult(id, ok, res);
       },
 
       drawer(isOpen) {
