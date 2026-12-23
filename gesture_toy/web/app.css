@@ -538,6 +538,12 @@ body.is-strip .edge-strip {
 }
 body[data-cam="on"] .edge-strip::after { opacity: 1; }
 @keyframes strip-breathe { 50% { opacity: .55; filter: saturate(.8); } }
+/* 手勢看到了、卻沒執行（手勢鎖著、正在操作工具列…）：閃三下黃光 */
+.edge-strip.is-refused span {
+  background: var(--amber); box-shadow: 0 0 10px var(--amber), 0 0 20px rgba(251, 191, 36, .5);
+  animation: strip-refused .4s ease-in-out 3;
+}
+@keyframes strip-refused { 50% { opacity: .25; } }
 
 /* ---------------------------------------------------------------- 沒有 token */
 

@@ -7,7 +7,9 @@
 - **速度曲線是鐘形**（minimum-jerk：起步慢、中間快、收尾慢），不是等速；
 - **先往下沉一點再往上**（抬手前的預備動作）；
 - **手指邊滑邊放鬆**（張開手掌只在武裝那一刻是完整的）；
-- **手很大、很靠近鏡頭**、從畫面底下一半的地方開始、往上滑**滑出畫面**。
+- **手很大、很靠近鏡頭**、從畫面底下一半的地方開始、往上滑**滑出畫面**；
+- **拇指往食指靠**（:func:`thumb_drift`、:func:`drift_swipe_set`）：手指放鬆時拇指會碰到食指側邊，動態模糊時
+  鏡頭也常把指尖估在一起——拇指尖到食指尖的距離掉到「捏住」的門檻以下幾格（擁有者的上滑被工具列導覽吃掉就是這樣）。
 
 鏡頭模型（:func:`camera_view`）：MediaPipe 看不到「大半隻手在畫面外」的手，快速移動時動態模糊也會掉格。
 兩個都照這裡的規則把那一隻手拿掉（整格看不到）。
@@ -152,6 +154,16 @@ def _stroke(s: Swipe):
     return pos
 
 
+def _dip_time(s: Swipe) -> float:
+    return 0.12 + 0.1 * s.dip if s.dip > 0 else 0.0
+
+
+def stroke_span(s: Swipe, t0: float = 0.0, lead_in: float = 0.4) -> tuple[float, float]:
+    """:func:`swipe_frames` 裡真的在滑的那一段（秒）：手舉起來、停住武裝、先沉一下之後。"""
+    start = t0 + 0.3 + lead_in + s.hold + _dip_time(s)
+    return start, start + s.duration
+
+
 def swipe_frames(s: Swipe, seed: int = 0, noise: float = 0.02, fps: float = 30.0, t0: float = 0.0,
                  lead_in: float = 0.4) -> list[Frame]:
     """一次滑動的完整過程：手從下面舉起來（放鬆→張開）→ 停住武裝 → （先沉一下）→ 滑 → 收尾。"""
@@ -173,7 +185,7 @@ def swipe_frames(s: Swipe, seed: int = 0, noise: float = 0.02, fps: float = 30.0
         ux, uy = DIRS[s.direction]
         dd = s.dip * s.size
         low = (start[0] - ux * dd / ASPECT, start[1] - uy * dd)
-        dur = 0.12 + 0.1 * s.dip
+        dur = _dip_time(s)
         sc.add(dur, Track(pose="open_palm", pos=lambda k: (start[0] + (low[0] - start[0]) * min_jerk(k),
                                                           start[1] + (low[1] - start[1]) * min_jerk(k)), **kw))
         s2 = replace(s, start=low, distance=s.distance + s.dip)
@@ -232,6 +244,43 @@ def swipe_set(direction: str, n: int = 60, seed: int = 0) -> list[tuple[Swipe, l
         rng = random.Random(f"{direction}:{seed}:{i}")
         s = random_swipe(direction, rng)
         out.append((s, camera_view(swipe_frames(s, seed=i), seed=i)))
+    return out
+
+
+def thumb_drift(frames: Sequence[Frame], t0: float, t1: float, closest: float = 0.2) -> list[Frame]:
+    """``t0``～``t1`` 之間拇指尖往食指尖靠（中間最近：只剩 ``closest`` 個手掌，前後慢慢回去）。
+    手掌、其他手指不動：滑動照樣是那一筆，只有「捏」的判斷會在中間那幾格以為捏住了。"""
+    out = []
+    for f in frames:
+        if not (t0 <= f.t <= t1) or not f.hands:
+            out.append(f)
+            continue
+        bump = math.sin(math.pi * (f.t - t0) / max(1e-6, t1 - t0)) ** 2
+        hands = []
+        for h in f.hands:
+            lm = list(h.landmarks)
+            palm = math.hypot((lm[9][0] - lm[0][0]) * f.aspect, lm[9][1] - lm[0][1]) or 1e-6
+            ratio = math.hypot((lm[4][0] - lm[8][0]) * f.aspect, lm[4][1] - lm[8][1]) / palm
+            k = max(0.0, 1.0 - closest / ratio) * bump if ratio > 0 else 0.0
+            lm[4] = tuple(a + (b - a) * k for a, b in zip(lm[4], lm[8]))
+            lm[3] = tuple(a + (b - a) * k * 0.5 for a, b in zip(lm[3], lm[7]))
+            hands.append(Hand(tuple(lm), h.handedness, h.score))
+        out.append(replace(f, hands=tuple(hands)))
+    return out
+
+
+def drift_swipe_set(direction: str, n: int = 60, seed: int = 0) -> list[tuple[Swipe, list[Frame]]]:
+    """``n`` 次隨機的人的滑動，每一次都有一段拇指往食指靠（:func:`thumb_drift`）：在這一筆的哪裡、多長、多近都亂數
+    （從起步前到收尾後；最近 0.1～0.32 個手掌＝一定低於「捏住」的 0.35）。鏡頭模型照舊。"""
+    out = []
+    for i in range(n):
+        s = random_swipe(direction, random.Random(f"{direction}:{seed}:{i}"))
+        frames = swipe_frames(s, seed=i)
+        a, _ = stroke_span(s)
+        rng = random.Random(f"drift:{direction}:{seed}:{i}")
+        center, width = rng.uniform(0.2, 1.0), rng.uniform(0.25, 0.7)
+        t0, t1 = a + (center - width / 2) * s.duration, a + (center + width / 2) * s.duration
+        out.append((s, camera_view(thumb_drift(frames, t0, t1, rng.uniform(0.1, 0.32)), seed=i)))
     return out
 
 

@@ -17,6 +17,7 @@
 //   layout.drawer(open)              輸出抽屜開關了
 //   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
 //   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
+//   layout.nudge()                   已經開著又被叫一次（上滑）：球依序閃一下，表示「收到了」（可以不實作）
 //
 // 動畫：CSS transform ＋ 這裡算出來的彈簧曲線（CSS linear()，沒有函式庫）；prefers-reduced-motion 一律不播。
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -843,6 +844,10 @@
         close();
         showTip(null);
         sink();
+      },
+      nudge() {
+        if (reduce()) return;
+        orbs.forEach((o, i) => setTimeout(() => pulse(o.slot, true), i * 45));
       },
 
       onKey(e) {
