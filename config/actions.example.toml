@@ -43,9 +43,11 @@ swipe_time = 0.45           # 而且要在幾秒內滑完（慢慢飄不算）
 #   "pose.thumbs_up" = { hold = 0.8 }      # 比讚要停 0.8 秒才算
 
 [gestures.bindings]
-# 手勢 → 動作 id。30 個內建手勢（設定畫面的「手勢」列出全部，含怎麼比、誤觸風險）＋你自己錄的（custom.<id>）：
+# 手勢 → 動作 id。70 個內建手勢（設定畫面的「手勢」列出全部，含怎麼比、誤觸風險）＋你自己錄的（custom.<id>）：
 #   靜態 pose.open_palm fist point v_sign three four thumbs_up thumbs_down ok pinch rock call_me l_shape
 #   動態 motion.swipe_up/down/left/right push pull circle_cw circle_ccw wave v_swipe_left v_swipe_right
+#   手指組合 fingers.<組合>.swipe_up/left/right：<組合> 是四個 0/1，依序是食指、中指、無名指、小指（1＝伸出），
+#        停住 0.2 秒再快速滑；例如 fingers.1100.swipe_up＝比 V 往上滑、fingers.1001.swipe_left＝食指＋小指往左滑
 #   雙手 two.spread together both_open both_fists
 # 只有綁了的手勢會被偵測（比較不會誤觸）。舊名字 swipe_up、both_palms…也還認得。
 # 只綁某一隻手：名字前面加 left. 或 right.，例如 "right.motion.swipe_left" = "media"（沒加＝哪隻手都可以）
@@ -57,6 +59,11 @@ swipe_time = 0.45           # 而且要在幾秒內滑完（慢慢飄不算）
 "two.both_open" = "ui.lock"     # 雙手張開停住 1 秒（both_hold）＝手勢鎖：暫停所有手勢，再比一次解開
 # "pose.thumbs_up" = "play-pause"   # 比讚停住 0.6 秒：播放／暫停
 # "right.motion.swipe_up" = "media" # 只綁右手（左手的上滑還是叫出選單）
+"fingers.1100.swipe_up" = "ui.show"   # 比 V（食指＋中指）停一下、往上滑：也叫出選單（不必先張開手掌）
+# 同一個手指組合，左右手做不同的事：前面加 right. 或 left.（沒加＝哪隻手都可以；有加的那隻手優先）
+# "right.fingers.1000.swipe_right" = "next-track"   # 右手比食指往右滑：下一首
+# "left.fingers.1000.swipe_left" = "desktop-prev"   # 左手比食指往左滑：左邊的虛擬桌面
+# "fingers.1001.swipe_up" = "play-pause"            # 食指＋小指（搖滾）往上滑：播放／暫停
 # 其他內建：ui.box（手勢盒：用食指指、捏一下）、ui.practice（練習場）
 
 [gesture_box]

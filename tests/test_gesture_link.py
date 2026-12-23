@@ -122,7 +122,7 @@ swipe_right = "next"
 
 def test_registry_knows_every_catalog_gesture_and_the_old_names():
     names = {g.name for g in registry.all_gestures()}
-    assert set(BUILTIN_IDS) <= names and len(BUILTIN_IDS) == 30
+    assert set(BUILTIN_IDS) <= names and len(BUILTIN_IDS) == 30 + 40  # 30 個基本＋40 個手指組合滑動
     assert registry.canonical("swipe_up") == "motion.swipe_up" and registry.canonical("both_palms") == "two.both_open"
     assert registry.canonical_key("right.swipe_left") == "right.motion.swipe_left"
     assert registry.canonical_key("left.pose.fist") == "left.pose.fist"
@@ -321,7 +321,7 @@ def test_catalog_endpoint_shape(client):
     assert client.get("/api/gestures").status_code == 403
     data = client.get("/api/gestures", headers=auth()).json()
     by_id = {g["id"]: g for g in data["gestures"]}
-    assert list(by_id)[:30] == list(BUILTIN_IDS)
+    assert list(by_id)[:len(BUILTIN_IDS)] == list(BUILTIN_IDS)
     assert [c["id"] for c in data["categories"]] == list(CATEGORIES)
     for g in data["gestures"]:
         for key in ("name", "how", "category", "category_label", "hands", "risk", "risk_label", "risk_note",
@@ -330,7 +330,8 @@ def test_catalog_endpoint_shape(client):
             assert key in g, (g["id"], key)
     wave = by_id["motion.wave"]
     assert wave["risk"] == "high" and wave["clutch"] is False and wave["risk_note"]
-    assert by_id["motion.swipe_up"]["clutch"] is True and by_id["motion.swipe_up"]["aliases"] == ["swipe_up"]
+    assert by_id["motion.swipe_up"]["clutch"] is True
+    assert by_id["motion.swipe_up"]["aliases"] == ["swipe_up", "fingers.1111.swipe_up"]  # 舊名字＋手指組合的別名
     assert by_id["two.zoom"]["bindable"] is False and by_id["two.both_open"]["two_hands"] is True
     assert by_id["pose.fist"]["limits"]["hold"] == [0.1, 5.0]
     assert by_id["two.both_open"]["effective"]["hold"] == 1.0           # [gestures] both_hold 的預設
@@ -477,6 +478,6 @@ def test_a_broken_custom_file_is_skipped_and_reported(tmp_path, platform):
     rt = runtime_with(tmp_path, platform, MINI)
     try:
         data = rt.gestures_public()
-        assert len(data["gestures"]) == 30 and data["custom_errors"] and "broken.json" in data["custom_errors"][0]
+        assert len(data["gestures"]) == len(BUILTIN_IDS) and data["custom_errors"] and "broken.json" in data["custom_errors"][0]
     finally:
         rt.shutdown()

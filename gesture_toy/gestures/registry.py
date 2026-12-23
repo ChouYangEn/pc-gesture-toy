@@ -6,6 +6,9 @@
 - **舊名字繼續能用**（:data:`ALIASES`）：第一版只有一隻手的滑動與雙手張開，寫成 ``swipe_up``、``both_palms``。
   讀設定檔時一律換成正式名稱（``swipe_up`` → ``motion.swipe_up``、``right.swipe_left`` → ``right.motion.swipe_left``、
   ``both_palms`` → ``two.both_open``），所以舊的設定檔不用改；同一個手勢新舊名字都寫了＝設定檔錯誤（不知道聽哪一個）。
+- **手指組合滑動**（``fingers.<組合>.swipe_<方向>``，``library/finger_swipes.py``）也是目錄的 id；
+  其中跟原本的手勢是同一下動作的 5 個是別名（``fingers.1111.swipe_up`` → ``motion.swipe_up``、
+  ``fingers.1100.swipe_left`` → ``motion.v_swipe_left``…），寫錯的組合（``0000``、不是四位、不是 0／1、往下）有自己的錯誤訊息。
 - 單手的手勢可以加 ``left.``／``right.`` 前綴，只綁那一隻手；沒有前綴＝哪隻手都可以。雙手手勢不能加。
   查綁定的規則只在 ``config.Config.resolve_binding``。
 - **只有會「觸發」的手勢能綁**：``two.zoom``、``motion.pinch_drag`` 是連續的（只送進度、沒有 fire），不能綁動作。
@@ -21,6 +24,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from typing import Iterable
 
+from .library import finger_swipes
 from .library.catalog import CATEGORIES, PARAM_LIMITS, SPECS
 from .library.custom import ID_RE as CUSTOM_ID_RE
 
@@ -35,6 +39,8 @@ ALIASES: dict[str, str] = {
     "swipe_left": "motion.swipe_left",
     "swipe_right": "motion.swipe_right",
     "both_palms": "two.both_open",
+    # 手指組合裡跟原本的手勢是同一下動作的（fingers.1111.swipe_up＝motion.swipe_up、fingers.1100.swipe_left＝V 手勢左滑）
+    **finger_swipes.ALIASES,
 }
 
 # 畫面上用的圖示（icons.js 的名字）與一個 emoji；沒寫的用 hand
@@ -52,6 +58,7 @@ _LOOK: dict[str, tuple[str, str]] = {
     "motion.v_swipe_right": ("arrow-right", "✌️"), "motion.pinch_drag": ("drag", "🤏"),
     "two.zoom": ("search", "🔍"), "two.spread": ("plus", "↔️"), "two.together": ("minus", "🤲"),
     "two.both_open": ("hands", "🙌"), "two.both_fists": ("hands", "✊"),
+    **finger_swipes.LOOK,
 }
 
 
@@ -125,6 +132,8 @@ def why_not(key: str) -> str:
     if name.startswith(CUSTOM_PREFIX):
         return "自訂手勢的 id 只能用小寫英數字、- 和 _（custom.<id>，1～32 字）"
     info = get(name)
+    if info is None and name.startswith(finger_swipes.PREFIX):
+        return finger_swipes.why_not(name) or "不認得這個手勢"
     if info is None:
         return "不認得這個手勢"
     if not info.bindable:

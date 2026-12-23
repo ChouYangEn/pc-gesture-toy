@@ -119,7 +119,7 @@ def test_bindings_and_sections(store):
                                                           "swipe_up": None, "pose.thumbs_up": "play-pause"}},
               {"op": "set_section", "section": "gestures", "values": {"arm_hold": 0.4}})
     assert cfg.bindings == {"motion.swipe_left": "desktop-prev", "motion.swipe_right": "desktop-next",
-                            "two.both_open": "ui.lock", "motion.swipe_down": "media",
+                            "two.both_open": "ui.lock", "fingers.1100.swipe_up": "ui.show", "motion.swipe_down": "media",
                             "right.motion.swipe_left": "snip", "pose.thumbs_up": "play-pause"}
     raw = tomllib.loads(text(store))["gestures"]["bindings"]
     assert raw["right.motion.swipe_left"] == "snip" and not {"swipe_up", "motion.swipe_up"} & set(raw)
@@ -433,7 +433,7 @@ def test_profiles_endpoint_never_sends_emails(user_client, monkeypatch):
 def test_gesture_registry_endpoint(user_client):
     data = user_client.get("/api/gestures", headers=auth()).json()
     ids = [g["id"] for g in data["gestures"]]
-    assert len(ids) == 30 and ids[0] == "pose.open_palm" and data["hands"] == ["left", "right"]
+    assert len(ids) == 30 + 40 and ids[0] == "pose.open_palm" and data["hands"] == ["left", "right"]
     assert data["aliases"]["swipe_left"] == "motion.swipe_left"
     r = user_client.post("/api/gestures/right.swipe_left/simulate", headers=auth())  # 舊名字也能模擬
     assert r.json() == {"gesture": "motion.swipe_left", "hand": "right", "action": "desktop-prev"}

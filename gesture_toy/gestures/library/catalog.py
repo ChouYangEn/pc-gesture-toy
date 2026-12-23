@@ -14,8 +14,9 @@ from dataclasses import dataclass, field
 from typing import Iterable
 
 from ..detector import DetectorConfig
+from . import finger_swipes
 
-CATEGORIES = {"static": "靜態手勢", "motion": "動態手勢", "two": "雙手", "custom": "自訂"}
+CATEGORIES = {"static": "靜態手勢", "motion": "動態手勢", "fingers": "手指組合", "two": "雙手", "custom": "自訂"}
 RISKS = {"low": "低", "medium": "中", "high": "高"}
 
 _DET = DetectorConfig()
@@ -31,7 +32,7 @@ class GestureSpec:
     id: str
     name: str
     how: str
-    category: str               # static | motion | two | custom
+    category: str               # static | motion | fingers | two | custom
     hands: int = 1
     params: dict = field(default_factory=dict)
     clutch: bool = False        # 要先「張開手掌停住」武裝
@@ -69,7 +70,7 @@ _SWIPE = {
 
 _ARM = "先張開手掌停住 0.5 秒（武裝），"
 
-SPECS: tuple[GestureSpec, ...] = (
+CORE_SPECS: tuple[GestureSpec, ...] = (
     # ------------------------------------------------------------ 靜態手勢
     _pose("open_palm", "張開手掌", "五指張開、掌心朝鏡頭，停住", hold=1.5, risk="medium",
           note="跟武裝（離合器）是同一個手勢：停 0.5 秒先武裝（之後 1 秒內可以滑動、推、拉），停滿 1.5 秒才算這個",
@@ -151,6 +152,16 @@ SPECS: tuple[GestureSpec, ...] = (
                 params={"hold": 0.8, "cooldown": 1.5}, risk="low",
                 risk_note="雙手同時握拳很少是無意的", uses="鎖定、專注模式"),
 )
+
+# 手指組合滑動（fingers.<組合>.swipe_<方向>）：15 種組合 × 上／左／右，扣掉跟上面同一下動作的 5 個（finger_swipes.ALIASES）。
+# 滑多遠、多快讀主滑動（motion.swipe_*）的參數，這裡只有停住多久與冷卻。
+FINGER_SPECS: tuple[GestureSpec, ...] = tuple(
+    GestureSpec(e["id"], e["name"], e["how"], "fingers", params=e["params"], risk=e["risk"], risk_note=e["risk_note"],
+                uses=e["uses"])
+    for e in finger_swipes.entries(cooldown=_SWIPE["cooldown"])
+)
+
+SPECS: tuple[GestureSpec, ...] = CORE_SPECS + FINGER_SPECS
 
 BY_ID: dict[str, GestureSpec] = {s.id: s for s in SPECS}
 BUILTIN_IDS: tuple[str, ...] = tuple(s.id for s in SPECS)
