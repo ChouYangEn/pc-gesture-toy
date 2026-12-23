@@ -16,7 +16,7 @@
 .set.is-leaving { animation: set-out .24s cubic-bezier(.55, 0, .8, .15) forwards; }
 @keyframes set-in { from { transform: translateX(48px); opacity: 0; } }
 @keyframes set-out { to { transform: translateX(40px); opacity: 0; } }
-body.has-settings .o-rail, body.has-settings .o-hero, body.has-settings .o-stack { filter: blur(3px); }
+body.has-settings .o-rail, body.has-settings .o-hero, body.has-settings .o-stack { opacity: .35; }
 /* 在設定裡「存檔並試跑」、在手勢盒裡點一個指令：輸出的抽屜要疊在這一片（與練習場）上面，不然看不到結果 */
 body.has-settings .drawer, body.has-practice .drawer { z-index: 42; }
 
@@ -44,7 +44,7 @@ body.has-settings .drawer, body.has-practice .drawer { z-index: 42; }
 
 .set-foot {
   flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px 12px;
-  border-top: 1px solid rgba(255, 255, 255, .07); background: rgba(8, 9, 20, .92); backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(255, 255, 255, .07); background: rgba(8, 9, 20, .92);
 }
 .set-foot-gap { flex: 1; }
 

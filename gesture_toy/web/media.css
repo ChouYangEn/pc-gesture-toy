@@ -14,7 +14,7 @@
   display: block; width: 2px; height: 100%; border-radius: 1px; background: var(--pink);
   transform-origin: 50% 100%; transform: scaleY(.45);
 }
-.m-playing .m-eq i { animation: m-eq 1.05s ease-in-out infinite; }
+body[data-effects="full"] .m-playing .m-eq i { animation: m-eq 1.05s ease-in-out infinite; }
 .m-playing .m-eq i:nth-child(2) { animation-duration: .8s; animation-delay: -.3s; }
 .m-playing .m-eq i:nth-child(3) { animation-duration: 1.25s; animation-delay: -.6s; }
 @keyframes m-eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
@@ -31,7 +31,8 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--pink) 40%, transparent), 0 0 18px 2px color-mix(in srgb, var(--pink) 28%, transparent);
   opacity: 0; transform: scale(var(--mag));
 }
-.m-playing .m-ring { opacity: .75; animation: m-breathe 2.6s ease-in-out infinite; }
+.m-playing .m-ring { opacity: .75; }
+body[data-effects="full"] .m-playing .m-ring { animation: m-breathe 2.6s ease-in-out infinite; }
 @keyframes m-breathe { 50% { opacity: .3; } }
 
 /* 少一點動畫（prefers-reduced-motion，或 media.js 加的 m-static）：記號一樣，但都不動 */
@@ -51,7 +52,8 @@
   content: ""; position: absolute; bottom: 2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%;
   background: var(--pink); box-shadow: 0 0 6px var(--pink); opacity: 0; z-index: 1;
 }
-body[data-media="playing"] .edge-strip::before { opacity: 1; animation: m-breathe 2.6s ease-in-out infinite; }
+body[data-media="playing"] .edge-strip::before { opacity: 1; }
+body[data-effects="full"][data-media="playing"] .edge-strip::before { animation: m-breathe 2.6s ease-in-out infinite; }
 
 /* ---------------------------------------------------------------- 「正在播放」卡片（媒體球的選項最上面） */
 .m-card {

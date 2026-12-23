@@ -344,7 +344,7 @@ def zoom_partner(rt: Any, raw: Mapping[str, Any]) -> Any | None:
     """兩手縮放的另一隻手（runtime 每一格、``filter_samples`` 之前的那一份）：兩隻手都要過 presence 的規則——
     對好位了、不在忙（臉、大小、看不清楚）、不是握拳／鍵盤帶／遠的手、**不在講話**（一隻手、兩隻手都算）。
     沒有 presence（測試的殼）＝不縮放（寧可漏）。"""
-    air = getattr(rt, "air", None)
+    air = rt.air
     if air is None or not air.active or getattr(rt.config.air_mouse, "zoom", "off") != "two_hands":
         return None
     owner = getattr(air, "owner", None)
@@ -354,7 +354,7 @@ def zoom_partner(rt: Any, raw: Mapping[str, Any]) -> Any | None:
     smp = raw.get(other)
     if smp is None or getattr(smp, "paused", ""):
         return None
-    exts = getattr(rt, "ext", None)
+    exts = rt.ext
     pe = exts["presence"] if exts is not None and "presence" in exts else None
     core = getattr(pe, "core", None)
     if core is None:

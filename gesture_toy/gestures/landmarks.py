@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import cached_property
 
 WRIST = 0
 THUMB_CMC, THUMB_MCP, THUMB_IP, THUMB_TIP = 1, 2, 3, 4
@@ -88,14 +89,15 @@ class HandFrame:
         x, y = self.points[i]
         return (x * self.aspect, y)
 
-    @property
+    # 這三個一格裡會被問好幾次（偵測器、手勢庫、presence、導覽各問各的）：算一次記著（frozen，點不會變）
+    @cached_property
     def palm_center(self) -> tuple[float, float]:
         idx = (WRIST, INDEX_MCP, MIDDLE_MCP, RING_MCP, PINKY_MCP)
         xs = [self.p(i)[0] for i in idx]
         ys = [self.p(i)[1] for i in idx]
         return (sum(xs) / len(xs), sum(ys) / len(ys))
 
-    @property
+    @cached_property
     def palm_size(self) -> float:
         """手腕到中指根部的距離：拿來當尺，人離鏡頭遠近都一樣用。"""
         return _dist(self.p(WRIST), self.p(MIDDLE_MCP))
@@ -105,7 +107,7 @@ class HandFrame:
         """食指指尖（正規化座標，給手勢盒的指標）。"""
         return self.points[INDEX_TIP]
 
-    @property
+    @cached_property
     def pinch_ratio(self) -> float:
         """拇指尖到食指尖的距離（手掌大小的倍數）：小＝捏住。"""
         size = self.palm_size

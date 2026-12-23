@@ -493,7 +493,7 @@ class MyFilesExt(Extension):
         self._drop_handler: Any = None
         self._window: Any = None
         # 只連過去的也看在不在（dry-run 的範例路徑都是虛構的：不看）
-        self.check_links = not getattr(getattr(rt, "platform", None), "dry_run", False)
+        self.check_links = not getattr(rt.platform, "dry_run", False)
 
     # ------------------------------------------------------------ 小工具
     @property
@@ -508,7 +508,7 @@ class MyFilesExt(Extension):
         return self.rt.config
 
     def _publish(self, ev: dict) -> None:
-        hub = getattr(self.rt, "hub", None)
+        hub = self.rt.hub
         if hub is not None:
             hub.publish({"type": "myfiles", **ev})
 
@@ -557,7 +557,7 @@ class MyFilesExt(Extension):
                     return None
                 return text.splitlines()[0].strip() if text else None
             return pick_fake
-        if getattr(self.rt, "pick_path", None):
+        if self.rt.pick_path:
             return self.rt.pick_path
         from .platform import dialogs
 
@@ -678,7 +678,7 @@ class MyFilesExt(Extension):
 
     # ------------------------------------------------------------ 換成新的版本、拿掉（設定檔照樣走 settings.Store）
     def _store(self) -> Any:
-        store = getattr(self.rt, "store", None)
+        store = self.rt.store
         if store is None:
             raise MyFilesError("這次啟動沒有設定檔可以改", 409)
         return store
@@ -1009,7 +1009,7 @@ class MyFilesExt(Extension):
                         zf.write(p, f"files/{folder}/{name}")
                         n_files += 1
                         n_bytes += _size(p)
-                icons = getattr(self.rt, "icons", None)
+                icons = self.rt.icons
                 done_icons: set[str] = set()
                 for a in cfg.actions.values():
                     if icons is not None and a.icon.startswith("img:") and a.icon not in done_icons:
@@ -1017,7 +1017,7 @@ class MyFilesExt(Extension):
                         ip = icons.path_of(a.icon[4:])
                         if ip is not None:
                             zf.write(ip, f"icons/{ip.name}")
-                gdir = getattr(self.rt, "gestures_dir", None)
+                gdir = self.rt.gestures_dir
                 if gdir is not None and Path(gdir).is_dir():
                     for g in sorted(Path(gdir).glob("*.json")):
                         if ZIP_GESTURE.match(f"gestures/{g.name}"):
@@ -1107,7 +1107,7 @@ class MyFilesExt(Extension):
     def _import_icons(self, zf: zipfile.ZipFile, icons: list[dict], problems: list[str]) -> int:
         import base64
 
-        store = getattr(self.rt, "icons", None)
+        store = self.rt.icons
         if store is None:
             return 0
         from .icons import MAX_BYTES, IconError
@@ -1128,7 +1128,7 @@ class MyFilesExt(Extension):
         return n
 
     def _import_gestures(self, zf: zipfile.ZipFile, gestures: list[dict], problems: list[str]) -> int:
-        engine = getattr(self.rt, "engine", None)
+        engine = self.rt.engine
         if engine is None:
             return 0
         from .gestures.library.custom import CustomError, CustomGesture
@@ -1146,7 +1146,7 @@ class MyFilesExt(Extension):
             if cg.id != g["id"]:
                 problems.append(f"自己錄的手勢 {g['id']}：裡面的 id 對不上，沒有匯入")
                 continue
-            lock = getattr(self.rt, "_det_lock", None) or threading.Lock()
+            lock = self.rt._det_lock or threading.Lock()
             with lock:   # 手勢庫不是執行緒安全的：跟鏡頭執行緒共用 runtime._det_lock
                 if cg.gesture_id in engine.custom:
                     continue   # 已經有了：不蓋你的
@@ -1159,7 +1159,7 @@ class MyFilesExt(Extension):
         """等原生視窗出現，掛上 DOM 的 drop 事件：完整路徑只在 Python 這一側拿得到（pywebview 從 WebView2 的
         ``CoreWebView2File`` 取），換成票再告訴網頁。網頁自己的 JS 拿不到、也不送路徑。"""
         deadline = time.monotonic() + wait
-        shell = getattr(self.rt, "shell", None)
+        shell = self.rt.shell
         while shell is not None and getattr(shell, "window", None) is None and time.monotonic() < deadline:
             time.sleep(0.2)
         window = getattr(shell, "window", None)
@@ -1216,7 +1216,7 @@ class MyFilesExt(Extension):
         except Exception:  # noqa: BLE001
             log.warning("我的東西：整理 .trash 失敗", exc_info=True)
         self._purged = time.monotonic()
-        if getattr(self.rt, "shell", None) is not None:
+        if self.rt.shell is not None:
             threading.Thread(target=self.hook_window, name="myfiles-drop", daemon=True).start()
 
     def _restore_refs(self, cfg: "Config") -> int:

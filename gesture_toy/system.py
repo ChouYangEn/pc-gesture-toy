@@ -130,7 +130,7 @@ class SystemExt(Extension):
         return "locked" if self.locked else "asleep" if self.asleep else "active"
 
     def pause_in_games(self) -> bool:
-        presence = getattr(self.rt.config, "presence", None)
+        presence = self.rt.config.presence
         return bool(getattr(presence, "pause_in_games", True))
 
     def paused_code(self) -> str | None:
@@ -159,7 +159,7 @@ class SystemExt(Extension):
         return "video" if self.fullscreen in ("video", "game") else "none"
 
     def _tell_shell(self) -> None:
-        shell = getattr(self.rt, "shell", None)
+        shell = self.rt.shell
         fn = getattr(shell, "set_fullscreen", None)
         if fn is not None:
             try:
@@ -339,14 +339,14 @@ class SystemExt(Extension):
         """光圈現在該是什麼樣子（``overlay.STATES`` 之一＋小字）；None＝不畫。"""
         if self.paused_code():
             return None
-        air = getattr(self.rt, "air", None)
+        air = self.rt.air
         if air is None or not air.active:
             return None
         if getattr(self.rt.config.air_mouse, "overlay", True) is False:  # [air_mouse] overlay = false（P2 的設定）
             return None
         # S-A：啟動器展開、手在選球（游標定在原地）、剛收起：光圈跟一個指示說同一件事（接手中・選／滑鼠），
         # 不是空中滑鼠自己的「暫停」；「游標先停在這裡」「游標回來了」各寫兩次（handoff.Handoff.halo）
-        handoff = getattr(self.rt, "handoff", None)
+        handoff = self.rt.handoff
         said = handoff.halo() if handoff is not None else None
         if said is not None:
             return said

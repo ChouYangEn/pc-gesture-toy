@@ -133,7 +133,7 @@ def media_orbs(cfg) -> MediaMenus:
     """右邊那一排裡哪些球是「媒體球」：選項裡（含下一層）有媒體動作的選單。不認 id，只看裡面放什麼，
     所以自己做的媒體球、改了名字的「媒體」、內建工具組的 ``kit.media`` 都算。另外帶 ``[kits.media] thumbnail``（:class:`MediaMenus`）。"""
     out = MediaMenus()
-    kits = getattr(cfg, "kits", None)
+    kits = cfg.kits
     if kits is not None and hasattr(kits, "option"):
         out.thumbnail = bool(kits.option("media", "thumbnail", True))
     for aid in cfg.launcher:

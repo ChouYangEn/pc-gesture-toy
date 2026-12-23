@@ -5,7 +5,6 @@
 .cal {
   position: fixed; inset: 0; display: grid; place-items: center; padding: 12px;
   background: radial-gradient(120% 80% at 50% 20%, rgba(16, 40, 60, .62), rgba(4, 5, 12, .88));
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   animation: cal-fade .25s ease both;
 }
 .cal-card {

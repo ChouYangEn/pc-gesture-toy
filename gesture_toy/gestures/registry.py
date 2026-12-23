@@ -265,7 +265,7 @@ def _action_facts(action, cfg) -> dict:
         keys = tuple(str(k).strip().lower() for k in d.get("keys", ()) if isinstance(k, str)) \
             if isinstance(d.get("keys"), (list, tuple)) else ()
         label = str(d.get("label", ""))
-    kc = getattr(cfg, "kits", None)
+    kc = cfg.kits
     view = getattr(kc, "view", None)
     cat = view.catalog if view is not None else kitsmod.catalog()
     kid = cat.owner.get(aid) if aid else None
@@ -297,7 +297,7 @@ def careful_reason(action, cfg) -> str:
 
 def effective_hold(gid: str, spec: dict, cfg) -> float | None:
     """這個手勢現在要停幾秒（設定檔的 ``[gestures.params]`` 優先）；沒有「停住」這一段的＝None。"""
-    over = (getattr(cfg, "gesture_params", {}) or {}).get(gid) or {}
+    over = (cfg.gesture_params or {}).get(gid) or {}
     hold = over.get("hold", (spec.get("params") or {}).get("hold"))
     return float(hold) if isinstance(hold, (int, float)) and not isinstance(hold, bool) else None
 
@@ -321,7 +321,7 @@ def prep_fix(gid: str, spec: dict, cfg) -> dict | None:
 
     if spec.get("risk") == "high" or spec.get("clutch") or "hold" not in (spec.get("params") or {}):
         return None
-    info = controls.sensitivity(gid, spec.get("params") or {}, (getattr(cfg, "gesture_params", {}) or {}).get(gid),
+    info = controls.sensitivity(gid, spec.get("params") or {}, (cfg.gesture_params or {}).get(gid),
                                 cfg.detector.sensitivity)
     if not info or info.get("global") or info.get("param") != "hold":
         return None

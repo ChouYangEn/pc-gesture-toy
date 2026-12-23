@@ -322,7 +322,7 @@ class Redactor(logging.Filter):
             put(a.label, NAME)
             put(a.hint, NAME, 4)
             put(a.profile, NAME)
-        kits = getattr(cfg, "kits", None)
+        kits = cfg.kits
         for item in (getattr(kits, "items", None) or {}).values():   # [kits.item."<id>"] 你自己取的名字、說明
             if isinstance(item, dict):
                 put(item.get("label"), NAME)
@@ -545,7 +545,7 @@ class HistoryExt(Extension):
         self._alone_since = 0.0
         self._flushed = 0.0
         self._update_redactor(cfg)
-        hub = getattr(rt, "hub", None)
+        hub = rt.hub
         if hub is not None and hasattr(hub, "listen"):
             hub.listen(self._on_event)
 
@@ -575,13 +575,13 @@ class HistoryExt(Extension):
         self.store.flush()
 
     def _update_redactor(self, cfg: "Config") -> None:
-        custom = getattr(getattr(self.rt, "engine", None), "custom", None) or {}
+        custom = getattr(self.rt.engine, "custom", None) or {}
         REDACTOR.update(cfg, [getattr(g, "name", "") for g in custom.values()])
 
     # ---- 給網頁
     def fresh(self) -> bool:
         """全新的設定資料夾：種子才有的 ``[kits] choose = true``（還沒選過要放哪幾組）。"""
-        kits = getattr(self.rt.config, "kits", None)
+        kits = self.rt.config.kits
         return bool(getattr(kits, "choose", False))
 
     def public(self) -> dict[str, Any]:
