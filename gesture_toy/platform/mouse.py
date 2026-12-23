@@ -1,5 +1,5 @@
-"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動、讀游標在哪、
-系統的「連按兩下」時間。
+"""滑鼠（只給實驗室的「空中滑鼠」用，``gesture_toy/lab/air_mouse.py``）：移動游標、按鍵、捲動（可以小於一格、水平）、
+讀游標在哪、主螢幕多大、系統的「連按兩下」時間與範圍、游標底下是不是系統管理員的視窗（按下之前問）。
 
 座標一律是**主螢幕**上的 0～1（左上 (0, 0)、右下 (1, 1)）；換成像素是這一層的事。
 
@@ -47,6 +47,8 @@ MOUSEEVENTF_ABSOLUTE = 0x8000
 
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
+SM_CXDOUBLECLK = 36
+SM_CYDOUBLECLK = 37
 SM_XVIRTUALSCREEN = 76
 SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
@@ -59,9 +61,14 @@ UP_FLAG = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP, "middle": M
 X_DATA = {"x1": XBUTTON1, "x2": XBUTTON2}  # 側鍵是哪一顆寫在 mouseData
 
 
+DOUBLE_RANGE = (4, 4)  # 系統的「連按兩下」範圍（像素）：讀不到時用這個（Windows 的預設）
+SCREEN = (1920, 1080)  # 主螢幕多大（像素）：讀不到時用這個
+
+
 class Mouse(ABC):
     name = "abstract"
     dry_run = False
+    platform = None  # 有的話：問「游標底下是不是系統管理員的視窗」（``platform.elevated_at``，P3）
 
     @abstractmethod
     def move(self, u: float, v: float) -> None:
@@ -78,6 +85,36 @@ class Mouse(ABC):
     def hscroll(self, notches: int) -> None:
         """水平滾輪：正的往右（v0.4.0，P2 的捲動）。還沒做的平台丟 ``NotImplementedError``。"""
         raise NotImplementedError("這個平台還沒有水平捲動")
+
+    def wheel(self, delta: int, horizontal: bool = False) -> None:
+        """滾輪的原始單位（:data:`WHEEL_DELTA`＝120 是一格；**可以小於一格**：支援平滑捲動的程式照比例捲，其他的累積到一格才動）。
+        正的＝往上（``horizontal``：往右）。預設只送整格（沒做小於一格的平台）。"""
+        notches = int(delta / WHEEL_DELTA)
+        if notches:
+            (self.hscroll if horizontal else self.scroll)(notches)
+
+    def screen_size(self) -> tuple[int, int] | None:
+        """主螢幕多大（實體像素）。不知道回 None（空中滑鼠用 1920×1080 算）。"""
+        return None
+
+    def double_click_range(self) -> tuple[int, int]:
+        """系統的「連按兩下」範圍（像素，``SM_CXDOUBLECLK``／``SM_CYDOUBLECLK``）。"""
+        return DOUBLE_RANGE
+
+    def elevated_at(self, u: float, v: float) -> bool | None:
+        """主螢幕 (u, v)（0～1）底下的視窗權限比我們高嗎（UIPI 會默默丟掉送給它的點擊）。問平台（P3 的 ``elevated_at``，
+        實體像素）；不知道回 None（照送：0.3.0 的行為）。"""
+        fn = getattr(self.platform, "elevated_at", None)
+        if fn is None:
+            return None
+        w, h = self.screen_size() or SCREEN
+        px, py = primary_pixel(u, v, (w, h))
+        try:
+            got = fn(px, py)
+        except Exception:  # noqa: BLE001 — 讀不到＝不知道
+            log.debug("讀不到游標底下的視窗權限", exc_info=True)
+            return None
+        return None if got is None else bool(got)
 
     def click(self, which: str = "left") -> None:
         self.button(which, True)
@@ -108,11 +145,12 @@ class DryRunMouse(Mouse):
     name = "dry-run"
     dry_run = True
 
-    def __init__(self, keep: int = 500) -> None:
+    def __init__(self, keep: int = 500, platform=None) -> None:
         self.calls: list[tuple] = []
         self.keep = keep
         self.pos = (0.5, 0.5)
         self.down: set[str] = set()
+        self.platform = platform  # DryRunPlatform：elevated_at 問它（測試改 platform.elevated）
 
     def _log(self, *call) -> None:
         self.calls.append(call)
@@ -135,8 +173,21 @@ class DryRunMouse(Mouse):
     def hscroll(self, notches: int) -> None:
         self._log("hscroll", int(notches))
 
+    def wheel(self, delta: int, horizontal: bool = False) -> None:
+        self._log("hwheel" if horizontal else "wheel", int(delta))
+
     def position(self) -> tuple[float, float] | None:
         return self.pos
+
+    def screen_size(self) -> tuple[int, int] | None:
+        get = getattr(self.platform, "primary_screen", None)
+        try:
+            full = get()[0] if get is not None else None
+        except Exception:  # noqa: BLE001
+            full = None
+        if full is None:
+            return SCREEN
+        return (int(full.right - full.left), int(full.bottom - full.top))
 
 
 class MacMouse(Mouse):
@@ -202,6 +253,11 @@ def hwheel_event(notches: int):
     return (0, 0, int(notches) * WHEEL_DELTA, MOUSEEVENTF_HWHEEL)
 
 
+def raw_wheel_event(delta: int, horizontal: bool = False):
+    """滾輪的原始單位（120＝一格；可以小於一格）。"""
+    return (0, 0, int(delta), MOUSEEVENTF_HWHEEL if horizontal else MOUSEEVENTF_WHEEL)
+
+
 class WindowsMouse(Mouse):
     """SendInput。螢幕大小每次移動前用 per-monitor DPI 重讀（換解析度、接螢幕都跟得上；GetSystemMetrics 很便宜）。"""
 
@@ -258,12 +314,27 @@ class WindowsMouse(Mouse):
         if notches:
             self._send([hwheel_event(notches)])
 
+    def wheel(self, delta: int, horizontal: bool = False) -> None:
+        if delta:
+            self._send([raw_wheel_event(delta, horizontal)])
+
+    def screen_size(self) -> tuple[int, int] | None:
+        (w, h), _virtual = self._metrics()
+        return (w, h) if w > 0 and h > 0 else None
+
+    def double_click_range(self) -> tuple[int, int]:
+        u = self.platform.api.user32
+        with self.platform._per_monitor_dpi():
+            w, h = u.GetSystemMetrics(SM_CXDOUBLECLK), u.GetSystemMetrics(SM_CYDOUBLECLK)
+        return (w, h) if w > 0 and h > 0 else DOUBLE_RANGE
+
 
 def for_platform(platform) -> Mouse:
-    """這個平台的滑鼠：Windows（不是 dry-run）＝真的；macOS（不是 dry-run）＝還沒做的 stub；其他一律只記錄。"""
+    """這個平台的滑鼠：Windows（不是 dry-run）＝真的；macOS（不是 dry-run）＝還沒做的 stub；其他一律只記錄
+    （dry-run 的也問平台「游標底下是不是系統管理員的視窗」：測試改 ``DryRunPlatform.elevated``）。"""
     if not getattr(platform, "dry_run", True):
         if getattr(platform, "name", "") == "windows":
             return WindowsMouse(platform)
         if sys.platform == "darwin":
             return MacMouse()
-    return DryRunMouse()
+    return DryRunMouse(platform=platform)

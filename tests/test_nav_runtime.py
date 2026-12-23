@@ -344,7 +344,8 @@ def test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button(tmp_path, pl
         r.start()
         got = capture(r)
         r.air_mouse_set(True)
-        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.8, {R: ((0.5, 0.5), None, "pinch")})]))
+        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.3, {R: ((0.5, 0.5), None, "pinch")}),
+                         (0.5, {R: ((0.5, 0.5), (0.56, 0.5), "pinch")})]))  # P2：延後按下，捏住移出死區才是拖曳
         assert r.air.mouse.down == {"left"} and r.air.status == "active"  # 拖曳中
         t = 1.4
         if how == "esc":
@@ -390,10 +391,10 @@ def test_air_mouse_hand_does_not_fire_gestures(tmp_path, platform):
     try:
         got = capture(r)
         r.air_mouse_set(True)
-        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (1.5, {R: ((0.5, 0.5), None, "pinch")}),
-                         (0.3, {R: ((0.5, 0.5), None, "open")})]))
+        feed(r, frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (1.0, {R: ((0.5, 0.5), None, "pinch")}),
+                         (0.5, {R: ((0.5, 0.5), (0.56, 0.5), "pinch")}), (0.3, {R: ((0.56, 0.5), None, "open")})]))
         assert not [e for e in got if e["type"] == "gesture"]
-        assert ("down", "left") in r.air.mouse.calls and r.air.mouse.down == set()  # 捏住＝拖曳，放開＝放開
+        assert ("down", "left") in r.air.mouse.calls and r.air.mouse.down == set()  # 捏住移動＝拖曳，放開＝放開
     finally:
         r.shutdown()
 
