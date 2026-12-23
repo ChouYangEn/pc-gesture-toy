@@ -370,26 +370,34 @@ class HandSearch:
     """``num_hands = 2`` 時，只看到一隻手的那幾格怎麼省（2026-12-23「效能越改越差」）。
 
     MediaPipe 的 VIDEO 模式追到的手比 ``num_hands`` 少時，**每一格**都要在整張畫面再找一次手掌：畫面裡只有一隻手的時候
-    （最常見），兩隻手的模型一格要 18～19 ms，只找一隻手的模型 10 ms（4 核心開發機、640 寬，docs/research.md）。
-    MediaPipe 不能中途改 ``num_hands``，所以建兩個：上一格只有一隻手 → 這一格用只追一隻手的那個，每 :data:`SECOND_HAND_EVERY`
-    格（30 fps 時一秒 5 次）才用兩隻手的那個找第二隻手；找到第二隻就每一格都用兩隻手的；只追一隻的那個跟丟了，同一格馬上
-    改用兩隻手的再找一次（不會少看一格）。代價：第二隻手伸進來最多晚 :data:`SECOND_HAND_EVERY` 格才被看到（雙手張開停住要 1 秒，
-    另一隻手的武裝要停 0.5 秒，都在裡面）。手在畫面邊上（:data:`ONE_HAND_EDGE`）每一格都用兩隻手的：只追一隻的那個在最邊上
-    比較早跟丟（量過：小的手在左右邊 5% 就丟，兩隻手的追到 0.1～0.3%；邊上 15% 改用兩隻手的之後一樣），偵測範圍不能因為省時間變小。
-    純 Python：只決定這一格用哪一個（測試直接造）。"""
+    （最常見），兩隻手的模型一格要 20 ms 左右，只找一隻手的模型 10 ms（4 核心開發機、640 寬，docs/research.md）。
+    MediaPipe 不能中途改 ``num_hands``，所以建兩個，每一格用哪個（:meth:`mode`）：
+
+    - ``one``：上一格剛好一隻手、不在畫面邊上——只用只追一隻手的那個；
+    - ``both``：同上，但已經 :data:`SECOND_HAND_EVERY` 格沒找第二隻手了——先用只追一隻的（它的追蹤是新的），再用兩隻手的
+      找第二隻：找到兩隻＝之後每一格都用兩隻手的；沒找到＝這一格照只追一隻的結果（兩隻手的那個隔了幾格，手動了它會跟丟，
+      不能讓這一格少一隻手）；
+    - ``two``：沒有手、兩隻手、或手在畫面邊上（:data:`ONE_HAND_EDGE`；只追一隻的那個在最邊上比較早跟丟——量過：小的手在左右邊
+      5% 就丟，兩隻手的追到 0.1～0.3%；邊上 15% 改用兩隻手的之後一樣）——每一格都用兩隻手的。只追一隻的那個跟丟了，
+      同一格也改用兩隻手的再找。
+
+    代價：第二隻手伸進來最多晚 :data:`SECOND_HAND_EVERY` 格（30 fps 時 0.2 秒）才被看到（雙手張開停住要 1 秒，另一隻手的武裝
+    要停 0.5 秒，都在裡面）。純 Python：只決定這一格用哪一個（測試直接造）。"""
 
     def __init__(self, every: int = SECOND_HAND_EVERY) -> None:
         self.every = max(1, every)
-        self.last = 0     # 上一格看到幾隻手
-        self.since = 0    # 離上一次用兩隻手的模型幾格
+        self.last = 0      # 上一格看到幾隻手
+        self.since = 0     # 離上一次用兩隻手的模型幾格
         self.edge = False  # 上一格那隻手在畫面邊上
 
-    def one(self) -> bool:
-        """這一格先用只追一隻手的那個嗎。"""
-        return self.last == 1 and not self.edge and self.since < self.every - 1
+    def mode(self) -> str:
+        if self.last != 1 or self.edge:
+            return "two"
+        return "one" if self.since < self.every - 1 else "both"
 
-    def ran(self, one: bool, n: int, edge: bool = False) -> None:
-        self.since = self.since + 1 if one else 0
+    def ran(self, n: int, edge: bool = False, searched: bool = False) -> None:
+        """這一格看到 ``n`` 隻手（``edge``＝只有一隻、而且在畫面邊上）；``searched``＝這一格用了兩隻手的模型。"""
+        self.since = 0 if searched else self.since + 1
         self.last = n
         self.edge = edge
 
@@ -439,14 +447,19 @@ class _MediaPipeHands:
         mp = self._mp
         image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         search = self.search
-        if self._one is not None and search.one():
-            result = self._one.detect_for_video(image, ts_ms)
-            if _count(result) == 1:
-                search.ran(True, 1, _at_edge(result))
-                return result
-        result = self._landmarker.detect_for_video(image, ts_ms)  # 兩隻手的（或只追一隻的跟丟了：同一格再找一次）
+        mode = search.mode() if self._one is not None else "two"
+        lone = None
+        if mode != "two":
+            lone = self._one.detect_for_video(image, ts_ms)
+            if _count(lone) == 1 and mode == "one":
+                search.ran(1, _at_edge(lone))
+                return lone
+        result = self._landmarker.detect_for_video(image, ts_ms)  # 兩隻手的：找第二隻、或只追一隻的跟丟了
         n = _count(result)
-        search.ran(False, n, n == 1 and _at_edge(result))
+        if lone is not None and _count(lone) == 1 and n < 2:
+            search.ran(1, _at_edge(lone), searched=True)
+            return lone  # 沒有第二隻：照只追一隻的（兩隻手的那個隔了幾格，手動了它可能跟丟）
+        search.ran(n, n == 1 and _at_edge(result), searched=True)
         return result
 
     def close(self) -> None:

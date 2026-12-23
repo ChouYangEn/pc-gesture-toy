@@ -508,7 +508,10 @@ def test_camera_worker_reads_and_infers_on_separate_threads(fake_camera):
     assert created["options"]["base_options"].model_asset_path is None
     assert created["options"]["num_hands"] == 2                       # 預設兩隻手（[camera] num_hands）
     assert s_cam(perf)["hands"] == 2
-    frames = [c for c in calls if c[0] >= 0]
+    frames = []
+    for c in calls:  # 一格可能用兩個模型（只追一隻手的＋找第二隻手的，camera.HandSearch）：每一格只算第一次
+        if c[0] >= 0 and (not frames or frames[-1][0] != c[0]):
+            frames.append(c)
     stamps = [ts for _, ts, _ in frames]
     assert stamps == sorted(set(stamps))                              # VIDEO 模式的時間戳嚴格遞增
     # 讀得比推論快：中間的格子丟掉了，處理到的是最新的那一格（年紀 < 兩格的間隔）

@@ -298,19 +298,19 @@ def test_stir_sees_a_hand_coming_in_but_not_camera_noise():
 
 def test_hand_search_uses_the_one_hand_model_between_second_hand_searches():
     s = camera.HandSearch(every=6)
-    assert not s.one()                      # 還沒看到手：用兩隻手的（找手）
+    assert s.mode() == "two"                # 還沒看到手：用兩隻手的（找手）
     pattern = []
     for _ in range(13):
-        one = s.one()
-        pattern.append("1" if one else "2")
-        s.ran(one, 1)                        # 一直只有一隻手
-    assert "".join(pattern) == "2111112111112"  # 每 6 格找一次第二隻手
-    s.ran(False, 2)
-    assert not s.one()                      # 兩隻手：每一格都用兩隻手的
-    s.ran(False, 1, edge=True)
-    assert not s.one()                      # 一隻手、但在畫面邊上：每一格都用兩隻手的（只追一隻的那個在邊上比較早跟丟）
-    s.ran(False, 1, edge=False)
-    assert s.one()
+        m = s.mode()
+        pattern.append(m[0])
+        s.ran(1, searched=m != "one")        # 一直只有一隻手
+    assert "".join(pattern) == "tooooobooooob"  # 每 6 格找一次第二隻手（b＝兩個都用）
+    s.ran(2, searched=True)
+    assert s.mode() == "two"                # 兩隻手：每一格都用兩隻手的
+    s.ran(1, edge=True, searched=True)
+    assert s.mode() == "two"                # 一隻手、但在畫面邊上：每一格都用兩隻手的（只追一隻的那個在邊上比較早跟丟）
+    s.ran(1, edge=False, searched=True)
+    assert s.mode() == "one"
 
 
 def test_at_edge_reads_the_palm_centre_of_the_first_hand():
@@ -318,6 +318,10 @@ def test_at_edge_reads_the_palm_centre_of_the_first_hand():
         return SimpleNamespace(hand_landmarks=[[SimpleNamespace(x=x, y=y)] * 21])
     assert camera._at_edge(res(0.05, 0.5)) and camera._at_edge(res(0.5, 0.95))
     assert not camera._at_edge(res(0.5, 0.5)) and not camera._at_edge(SimpleNamespace(hand_landmarks=[]))
+
+
+def _count_hands(result) -> int:
+    return len(result.hand_landmarks)
 
 
 def test_mediapipe_hands_falls_back_to_the_two_hand_model_in_the_same_frame(monkeypatch):
@@ -369,7 +373,7 @@ def test_mediapipe_hands_falls_back_to_the_two_hand_model_in_the_same_frame(monk
     for _ in range(7):
         ts += 33
         hands.detect(None, ts)
-    assert [n for n, _ in calls] == [2, 1, 1, 1, 1, 1, 2]
+    assert [n for n, _ in calls] == [2, 1, 1, 1, 1, 1, 1, 2]  # 第 7 格：先追那一隻、再用兩隻手的找第二隻
     calls.clear()
     script["hands"] = 0                     # 跟丟了：只追一隻的那個 0 隻 → 同一格兩隻手的也找一次
     ts += 33
@@ -383,10 +387,29 @@ def test_mediapipe_hands_falls_back_to_the_two_hand_model_in_the_same_frame(monk
         ts += 33
         hands.detect(None, ts)
     script["hands"] = 2                     # 第二隻手伸進來：只追一隻的那個看不到它，等兩隻手的那一格
+    got = []
     for _ in range(8):
         ts += 33
-        hands.detect(None, ts)
+        got.append(_count_hands(hands.detect(None, ts)))
     seq = [n for n, _ in calls]
-    assert seq[:4] == [2, 1, 1, 1] and seq[-4:] == [2, 2, 2, 2] and seq.count(1) <= camera.SECOND_HAND_EVERY
+    assert seq[:4] == [2, 1, 1, 1] and seq[-4:] == [2, 2, 2, 2] and seq.count(1) <= camera.SECOND_HAND_EVERY + 1
+    assert got[-3:] == [2, 2, 2] and all(g >= 1 for g in got)  # 從來沒有少看到手
+    calls.clear()
+    script["hands"] = 1
+    stale = {"miss": True}                  # 兩隻手的那個隔了幾格、手動了：它這一格 0 隻 → 照只追一隻的結果
+
+    def flaky(self, image, ts, _orig=Landmarker.detect_for_video):
+        if self.n == 2 and stale["miss"] and hands.search.mode() != "two":
+            calls.append((self.n, ts))
+            return SimpleNamespace(hand_landmarks=[], handedness=[])
+        return _orig(self, image, ts)
+    ts += 33
+    hands.detect(None, ts)                  # 兩隻 → 一隻（用兩隻手的）
+    monkeypatch.setattr(Landmarker, "detect_for_video", flaky)
+    seen = []
+    for _ in range(12):
+        ts += 33
+        seen.append(_count_hands(hands.detect(None, ts)))
+    assert seen == [1] * 12                 # 兩隻手的那個偶爾跟丟，也不會讓這一格少一隻手
     one_hand = camera._MediaPipeHands(model, SimpleNamespace(**{**configmod.CameraSettings().__dict__, "num_hands": 1}))
     assert one_hand._one is None            # [camera] num_hands = 1：本來就只有一個
