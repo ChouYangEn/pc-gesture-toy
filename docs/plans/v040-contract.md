@@ -44,6 +44,7 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `myfiles` | `gesture_toy/myfiles.py` | `/api/myfiles/` | P9 |
 | `history` | `gesture_toy/history.py` | `/api/history/` | P11 |
 | `calibrate` | `gesture_toy/lab/calibrate.py` | `/api/calibrate/` | P12 |
+| `wizard` | `gesture_toy/wizard.py` | `/api/wizard/` | P8（P8 加的一行：精靈的範本、推薦的手勢要從 server 算，只讀／只算） |
 
 `hooks.Extension` 的方法（全部可選；只覆寫要用的——沒覆寫的每一格不花時間）。runtime、server 已經在這些地方叫：
 
@@ -106,6 +107,9 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `settings(h)` | 設定畫面第一次打開時（`h`＝跟 `lab.js` 一樣的小零件），回 `{links, views, homeTop(el), menuTop(menu, el), editExtra(v, el), onEvent, frame}` |
 | `stackHead(menu, el)` | `orbs.js` 畫一疊時：標題下面（媒體卡片的同一個位置） |
 | `stackFoot(menu, el)` | `orbs.js` 畫一疊時：選項下面的 `#o-stack-foot`（**不在** ↑ ↓／捏住選的順序裡；要能選的跟 `orbs.js` 的主人說） |
+| `panel()` | `app.js` 的 `currentPanel()`（P8 加的）：疊在最上面的一包現在算哪一種大畫面——回 `'settings'`＝手勢只顯示、不執行、外殼不自動收；`'practice'`＝全部手勢都評估、只回報（精靈的「試一次」）；空的＝沒有。開、關、換的時候叫 `core.syncPanel()` |
+| `controlsTools(el)`、`sheetFoot(el, close)`、`searchEmpty(q, hits)` | `controls.js`（P10 的檔，P8 加的幾行）：「操作與按鍵」最上面那一排工具、小抄最下面（`close()`＝關小抄）、打字搜尋**沒找到**時（往 `hits` 推 `{kind, label, sub, icon, run}`，Enter／點了叫 `run()`）。精靈開著時 body 有 `has-wizard`（`controls.js` 的打字搜尋、小抄不搶鍵） |
+| `openWizard(opts)`、`wizardPick(kind, done)`、`wizardFile(ctx)`、`wizardSave(ctx)` | `wizard.js`（P8）：別包打開精靈（`core.parts.call('openWizard', {dest, kind, text, action})`）；選檔案、程式那一下（`claim`：回 true＝自己選，之後 `done({path, source, label})`）；第 2 步、草稿是檔案時（P9 放「複製一份到我的東西」：`ctx.box`、`ctx.draft`、`ctx.set({path, source, label})`）；存檔之前（`{draft, ops, id}`，可以回 Promise、丟例外＝不存） |
 
 - `core.parts.call(name, …)`、`core.parts.claim(name, …)`、`core.parts.list()`；自己的畫面（精靈、導覽、小抄、校正）放在 `core.layer()`
   ＝`#parts-layer`：z-index 44，設定（40）、練習場（41）、疊在上面的抽屜（42）之上，空中滑鼠的橫幅（45）、toast（55）、對話框（60）之下；

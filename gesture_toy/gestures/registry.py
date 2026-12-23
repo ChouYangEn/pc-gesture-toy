@@ -204,3 +204,258 @@ for _s in SPECS:
         category=_s.category, glyph=_glyph, bindable=_s.fires,
         aliases=tuple(k for k, v in ALIASES.items() if v == _s.id),
     ))
+
+
+# ---------------------------------------------------------------- 新增工具的精靈：推薦哪幾個手勢（P8）
+# v040-experience 2.2 第 3 步、settings-redesign 9.2／9.3。**純函式**：只讀設定與手勢庫的目錄，不寫、不執行、不碰網路。
+# 衝突的規則**不在這裡**：一律問 controls.binding_conflicts（P10 那一張表：SYSTEM_SHAPES、LOOKALIKE、FINGER_POSES…）；
+# 這裡只決定：哪幾種衝突算「不推薦」、有後果的動作只配哪種手勢、沒有紀錄時照什麼順序。
+
+PREP_HOLD = 0.8   # 停多久以上才算「要準備」：有後果的動作只配要先準備（張開手掌武裝）或要停這麼久的手勢（1.9、§9.3）
+# 沒有紀錄時的固定順序（2.2 第 3 步：OK、搖滾、打電話、L 形、倒讚、讚、比 V；再來是好比又不容易誤觸的動作、手指組合、雙手）
+PREFERRED = (
+    "pose.ok", "pose.rock", "pose.call_me", "pose.l_shape", "pose.thumbs_down", "pose.thumbs_up", "pose.v_sign",
+    "motion.circle_cw", "motion.circle_ccw", "fingers.1001.swipe_up", "fingers.1001.swipe_left",
+    "fingers.1001.swipe_right", "fingers.1100.swipe_up", "motion.v_swipe_left", "motion.v_swipe_right",
+    "motion.swipe_left", "motion.swipe_right", "two.both_fists", "two.spread", "two.together",
+)
+# 有後果的動作先推薦這些（要先準備、風險不高）；靜態手勢要調成停 1 秒（PREP_HOLD 以上）才排在後面
+PREFERRED_CAREFUL = ("motion.swipe_left", "motion.swipe_right", "two.both_fists", "motion.swipe_down",
+                     "motion.push", "motion.pull", "two.both_open", "motion.swipe_up")
+# controls.binding_conflicts 回這幾種的，不推薦（2.2 第 3 步的第 2 點：系統在用的、一個是另一個的開頭、容易看錯、誤觸風險高、
+# 危險的鍵配不用準備的手勢）；「hand」（另一隻手綁了別的）只是提示，那個手勢本來就算「已經在用」
+NOT_RECOMMENDED = frozenset({"system", "prefix", "lookalike", "risk", "danger"})
+# 送出去收不回來的鍵在 controls.DANGEROUS_KEYS（Alt+F4、Ctrl+W、Delete、Enter、Win+L…）；精靈另外把「貼上、復原、剪下」
+# 也當成有後果（2.2 第 3 步的第 4 點：比錯一次就貼到別的地方、復原掉剛打的字）
+CAREFUL_KEYS: dict[frozenset, str] = {frozenset(k.split("+")): v for k, v in {
+    "ctrl+v": "貼上", "ctrl+z": "復原", "ctrl+x": "剪下", "ctrl+y": "重做", "ctrl+shift+z": "重做",
+    "ctrl+shift+v": "貼上純文字", "shift+insert": "貼上",
+}.items()}
+RECOMMEND_LIMIT = 4
+
+
+def _spec_of(gid: str, catalog: dict | None) -> dict:
+    if catalog and gid in catalog:
+        return catalog[gid]
+    from .library.catalog import BY_ID
+
+    s = BY_ID.get(gid)
+    return s.to_dict() if s is not None else {}
+
+
+def _action_facts(action, cfg) -> dict:
+    """精靈要知道的：id（已經有的動作；草稿是空字串）、類型、按鍵、是哪一組內建工具的、那一組建議的手勢、有沒有後果。
+
+    ``action``：動作 id（字串）、``config.Action``、或網頁的草稿（``dict(type="hotkey", keys=[...])``）。"""
+    from .. import kits as kitsmod
+
+    if isinstance(action, str):
+        aid, a = action, cfg.actions.get(action)
+    elif isinstance(action, dict):
+        aid, a = "", None
+        if isinstance(action.get("id"), str) and action["id"] in cfg.actions:
+            aid, a = action["id"], cfg.actions[action["id"]]
+    else:
+        aid, a = getattr(action, "id", ""), action
+    if a is not None:
+        atype, keys, label = a.type, tuple(a.keys), a.label
+    else:
+        d = action if isinstance(action, dict) else {}
+        atype = str(d.get("type", ""))
+        keys = tuple(str(k).strip().lower() for k in d.get("keys", ()) if isinstance(k, str)) \
+            if isinstance(d.get("keys"), (list, tuple)) else ()
+        label = str(d.get("label", ""))
+    kc = getattr(cfg, "kits", None)
+    view = getattr(kc, "view", None)
+    cat = view.catalog if view is not None else kitsmod.catalog()
+    kid = cat.owner.get(aid) if aid else None
+    kit = cat.kits.get(kid) if kid else None
+    suggested = [g for g, x in (kit.suggested.items() if kit else ()) if x == aid]
+    danger = bool(aid) and ((kc is not None and kc.danger(aid)) or bool(kit and aid in kit.danger))
+    return {"id": aid, "type": atype, "keys": keys, "label": label, "kit": kid, "kit_name": kit.name if kit else "",
+            "suggested": suggested, "danger": danger}
+
+
+def careful_reason(action, cfg) -> str:
+    """這個動作有沒有後果（只配要準備的手勢）：有＝一句為什麼；沒有＝空字串。
+
+    內建工具組標了 ``danger`` 的（P5：關分頁、關視窗、鎖定…）、會送「送出去收不回來」的鍵的（``controls.DANGEROUS_KEYS``）、
+    貼上／復原／剪下（:data:`CAREFUL_KEYS`）。"""
+    from .. import controls
+
+    f = _action_facts(action, cfg)
+    if f["danger"]:
+        return f"「{f['label'] or f['id']}」有後果（{f['kit_name'] or '內建工具組'}標的）"
+    if f["type"] == "hotkey" and f["keys"]:
+        s = controls._set(f["keys"])
+        if s in controls.DANGEROUS_KEYS:
+            return f"會送 {controls.shown(f['keys'])}：送出去收不回來"
+        if s in CAREFUL_KEYS:
+            return f"會送 {controls.shown(f['keys'])}（{CAREFUL_KEYS[s]}）：比錯一次就做在不對的地方"
+    return ""
+
+
+def effective_hold(gid: str, spec: dict, cfg) -> float | None:
+    """這個手勢現在要停幾秒（設定檔的 ``[gestures.params]`` 優先）；沒有「停住」這一段的＝None。"""
+    over = (getattr(cfg, "gesture_params", {}) or {}).get(gid) or {}
+    hold = over.get("hold", (spec.get("params") or {}).get("hold"))
+    return float(hold) if isinstance(hold, (int, float)) and not isinstance(hold, bool) else None
+
+
+def prep_problem(gid: str, spec: dict, hold: float | None) -> str:
+    """有後果的動作能不能配這個手勢：能＝空字串；不能＝為什麼（給畫面、測試）。
+
+    規則（P5 留給這一包的，2.2 第 3 步的第 4 點、settings-redesign 9.3）：**要先準備**（張開手掌武裝的 ``clutch``，
+    或要停 :data:`PREP_HOLD` 秒以上），而且**誤觸風險不是高**。"""
+    if spec.get("risk") == "high":
+        return "誤觸風險高：有後果的動作不配它"
+    if spec.get("clutch") or (hold is not None and hold >= PREP_HOLD - 1e-9):
+        return ""
+    how = f"停 {hold:g} 秒就觸發" if hold is not None else "不用先準備就會觸發"
+    return f"{how}：有後果的動作只配要先準備、或要停 {PREP_HOLD:g} 秒以上的手勢"
+
+
+def prep_fix(gid: str, spec: dict, cfg) -> dict | None:
+    """不夠「要準備」的靜態手勢，調鈍一段（``controls.sensitivity`` 的「鈍」，0.6 → 1.0 秒）就夠的話：要改的參數；不行＝None。"""
+    from .. import controls
+
+    if spec.get("risk") == "high" or spec.get("clutch") or "hold" not in (spec.get("params") or {}):
+        return None
+    info = controls.sensitivity(gid, spec.get("params") or {}, (getattr(cfg, "gesture_params", {}) or {}).get(gid),
+                                cfg.detector.sensitivity)
+    if not info or info.get("global") or info.get("param") != "hold":
+        return None
+    dull = info["values"]["dull"]
+    return {"hold": dull} if dull >= PREP_HOLD - 1e-9 else None
+
+
+def _bound_overlap(cfg, gid: str, hand: str | None) -> list[tuple[str, str]]:
+    """``gid`` 已經綁的、跟 ``hand`` 會撞的：[(綁定的 key, 動作 id)]。不分手＝每一個都撞；分手＝同一隻手或不分手的那個。"""
+    out = []
+    for k, aid in cfg.bindings.items():
+        h2, g2 = split(k)
+        if canonical(g2) != gid:
+            continue
+        if hand is None or h2 is None or h2 == hand:
+            out.append((k, aid))
+    return out
+
+
+def _alabel(cfg, aid: str) -> str:
+    a = cfg.actions.get(aid)
+    return a.label if a is not None else aid
+
+
+def recommend(action, cfg, hand_pref: str | None = None, *, catalog: dict | None = None,
+              stats: dict | None = None, limit: int = RECOMMEND_LIMIT) -> dict:
+    """精靈第 3 步：給這個動作挑哪幾個手勢（v040-experience 2.2）。**純函式**（只讀 ``cfg`` 與手勢庫的目錄）。
+
+    - ``action``：動作 id、``config.Action``、或網頁的草稿（還沒存的新動作）。
+    - ``hand_pref``：``"left"``｜``"right"``｜None（兩手都可以）。分手的時候不推薦雙手手勢。
+    - ``catalog``：手勢 id → 手勢庫目錄的那一項（``rt.gestures_public()``，含自訂）；沒給＝內建的 70 個。
+    - ``stats``：``{手勢 id: {"seen": 試了幾次, "ok": 成了幾次}}``（``usage.json`` 的 ``gestures``）：成過的排前面。
+
+    推薦的（``recommended``，最多 ``limit`` 個）＝還沒綁（這隻手）、能綁、不是系統在用的手型（捏、張開手掌、食指、握拳：
+    ``controls.SYSTEM_SHAPES``）、``controls.binding_conflicts`` 沒有 :data:`NOT_RECOMMENDED` 的衝突、風險低
+    （有後果的動作：要先準備、風險不是高；靜態手勢調鈍成停 1 秒也算，``params`` 寫要改的數字）。順序：內建工具組建議的
+    （標「建議」）→ 你比成過的 → :data:`PREFERRED`（有後果的：:data:`PREFERRED_CAREFUL`）→ 其他。
+    另外回：``used``（已經在用的：可以「換過來」）、``others``（其他每一個：能不能用、為什麼）、``record``（錄一個自己的）。"""
+    from .. import controls
+
+    hand = hand_pref if hand_pref in HANDS else None
+    facts = _action_facts(action, cfg)
+    careful = careful_reason(action, cfg)
+    probe = facts["id"] or "__wizard_new__"   # 還沒存的動作：衝突照樣算得出來（它自己不在設定裡）
+    entries: list[dict] = list(catalog.values()) if catalog else [_spec_of(s.name, None) for s in all_gestures()
+                                                                  if s.source == "library"]
+    stats = stats or {}
+    rank_suggest = {g: i for i, g in enumerate(facts["suggested"])}
+    order = PREFERRED_CAREFUL + PREFERRED if careful else PREFERRED
+    rank_fixed = {g: i for i, g in enumerate(dict.fromkeys(order))}
+    system = set(controls.SYSTEM_SHAPES)
+
+    picks: list[tuple[tuple, dict]] = []
+    used: list[dict] = []
+    others: list[dict] = []
+    for n, e in enumerate(entries):
+        gid = e.get("id", "")
+        info = get(gid)
+        bindable = e.get("fires", True) if info is None else info.bindable
+        if not gid or not bindable or (not is_custom(gid) and info is None):
+            continue
+        two = e.get("hands", 1) == 2
+        if two and hand:
+            continue  # 雙手手勢不能只綁一隻手
+        key = f"{hand}.{gid}" if hand else gid
+        _icon, glyph = look(gid)
+        base = {"gesture": gid, "key": key, "name": e.get("name") or (info.label if info else gid), "glyph": glyph,
+                "how": e.get("how", ""), "category": e.get("category", ""), "risk": e.get("risk", ""),
+                "clutch": bool(e.get("clutch")), "two_hands": two}
+        hold = effective_hold(gid, e, cfg)
+        overlap = [(k, aid) for k, aid in _bound_overlap(cfg, gid, hand) if aid != facts["id"] or not facts["id"]]
+        mine = facts["id"] and any(aid == facts["id"] for _k, aid in _bound_overlap(cfg, gid, hand))
+        # 有後果的動作：要準備、風險不是高；不夠的靜態手勢調鈍就夠（只在沒有別的綁定會跟著變的時候）
+        fix = None
+        why_not = ""
+        if careful:
+            why_not = prep_problem(gid, e, hold)
+            if why_not:
+                others_left = [k for k, _a in _bound_overlap(cfg, gid, None) if k != key]
+                fix = prep_fix(gid, e, cfg) if not others_left else None
+                if fix:
+                    why_not = ""
+        if mine:
+            continue  # 這個動作本來就綁著它
+        if overlap:
+            k0, a0 = overlap[0]
+            used.append({**base, "action": a0, "label": _alabel(cfg, a0), "bound_key": k0, "basic": a0.startswith("ui."),
+                         "allowed": not why_not, "why": why_not, **({"params": fix} if fix else {})})  # 你本來就在用它：換過來照樣可以
+            continue
+        conflicts = controls.binding_conflicts(cfg, key, probe, catalog)
+        # 調鈍成停 1 秒就是在解「有後果配不用準備」：那一條（danger）不算
+        worst = [c for c in conflicts if c.code in NOT_RECOMMENDED and not (fix and c.code == "danger")]
+        if gid in system or worst or why_not or (not careful and e.get("risk") not in ("low", "")) \
+                or (careful and e.get("risk") == "high"):
+            text = why_not or (worst[0].text if worst else "")
+            if not text and gid in system:
+                text = "系統自己在用的手型"
+            if not text and e.get("risk") not in ("low", ""):
+                text = "誤觸風險" + {"medium": "中等", "high": "高"}.get(e.get("risk", ""), "") + "：" \
+                       + (e.get("risk_note") or "比較容易無意間比出來")
+            level = "block" if why_not else ("warn" if (worst or gid in system or e.get("risk") == "high") else "info")
+            others.append({**base, "allowed": not why_not, "why": text, "level": level,
+                           **({"params": fix} if fix else {})})
+            continue
+        s = stats.get(gid) or {}
+        ok_n = int(s.get("ok", 0) or 0)
+        seen_n = int(s.get("seen", 0) or 0)
+        if gid in rank_suggest:
+            tag, reason = "建議", f"{facts['kit_name'] or '內建工具'}建議的手勢"
+        elif ok_n > 0:
+            tag, reason = "做得成", f"你比成過 {ok_n} 次"
+        elif careful and fix:
+            tag, reason = "", f"會調成停 {fix['hold']:g} 秒才觸發（有後果的動作要停久一點）"
+        elif careful:
+            tag, reason = "", "要先準備：不會不小心送出去"
+        else:
+            tag, reason = "", "好比、不容易誤觸"
+        rank = (0 if gid in rank_suggest else 1, rank_suggest.get(gid, 0),
+                0 if ok_n > 0 else 1, -(ok_n / max(seen_n, ok_n, 1)), -ok_n,
+                1 if fix else 0,  # 調鈍的靜態手勢排在本來就要準備的後面
+                rank_fixed.get(gid, len(rank_fixed)), 1 if is_custom(gid) else 0, n)
+        picks.append((rank, {**base, "tag": tag, "reason": reason, **({"params": fix} if fix else {})}))
+    picks.sort(key=lambda x: x[0])
+    recommended = [p for _r, p in picks[:limit]]
+    others = [p for _r, p in picks[limit:]] + others
+    for o in others:
+        o.setdefault("allowed", True)
+        o.setdefault("why", "")
+    return {
+        "careful": careful,
+        "hand": hand,
+        "recommended": recommended,
+        "used": used,
+        "others": others,
+        "exhausted": not recommended,
+        "record": {"label": "錄一個我自己的", "sub": "比 5 次，約 20 秒（要開鏡頭）"},
+    }
