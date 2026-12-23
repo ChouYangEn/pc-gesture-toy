@@ -92,7 +92,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/settings/backups/restore` | `{"name", "rev"}`：名字要符合 `actions-<時間>.toml`，只在 `backups/` 裡找 |
    | `POST /api/settings/browse` | `{"kind": "file"｜"folder"｜"program"｜"audio"}`：開原生的選檔視窗，回傳**人選的**路徑；不讀、不開、不執行它 |
    | `GET /api/media` | 媒體控制的狀態：控制誰、正在播什麼（標題、歌手、時間、速度）、哪些播放器、每個動作做不做得到（下面「媒體控制」） |
-   | `POST /api/media/command` | `{"op": <固定的幾個，含 press_skip＝按 YouTube 自己的「略過」>}` 或 `{"op": "seek_to"｜"rate", "value": 數字}`（`media.VALUE_OPS` 的範圍；`NaN`、布林、字串、多的欄位：422）。**不收按鍵、程式、視窗** |
+   | `POST /api/media/command` | `{"op": <固定的幾個，含 press_skip＝按 YouTube 自己的「略過」>}` 或 `{"op": "seek_to"｜"rate"｜"volume"｜"volume_mute"｜"mic_mute", "value": 數字}`（`media.VALUE_OPS` 的範圍：系統音量 0～1、喇叭與麥克風 1＝靜音 0＝打開；`NaN`、布林、字串、多的欄位：422）。**不收按鍵、程式、視窗、裝置** |
    | `POST /api/media/target` | `{"target": "auto"｜清單上的播放器｜media/apps.py 認得的名字}`：換控制的播放器（這次啟動有效）。不在清單上：422 |
    | `GET /api/media/skip` | YouTube 現在有沒有出現「略過」按鈕（**只看、不按**；沒有參數） |
    | `GET /api/media/thumbnail` | 現在控制的那個播放器的縮圖：**只從記憶體送、不寫檔**；種類看檔頭決定（PNG／JPEG／GIF／BMP／WebP，不是圖就 404）；帶 `sandbox` CSP |
@@ -220,6 +220,11 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   不送鍵、不點座標、不切視窗；Chromium 的無障礙樹是有人來問才打開，**不會**用任何旗標重開瀏覽器。COM 呼叫在自己的執行緒、有逾時。
 - **不擋廣告、不提早跳過**（docs/media.md）：沒有注入腳本、遠端除錯、跳到結尾、改速度、靜音、碰播放器廣告元素的程式；
   按「略過」那條路只呼叫 UI Automation 的找與按（`tests/test_media_web.py::test_nothing_skips_or_blocks_ads`、`tests/test_media_skip.py`）。
+  「聲音」那一組的靜音是人自己按的系統開關，「略過」與自動按那條路碰不到它（`tests/test_media_sound.py::test_the_skip_path_never_touches_the_sound`）。
+- **聲音**（`media/sound.py`、`platform/audio.py`，P7）：只碰 Windows 的**預設**輸出裝置（音量、靜音）與預設的錄音裝置（一般、通訊兩個角色的靜音），
+  用 Core Audio 的 `IAudioEndpointVolume`；不列舉、不開別的裝置，不錄音、不讀音訊內容。HTTP 只收範圍內的數字（音量 0～1、靜音 0／1），
+  設定檔、請求都不能指定裝置。COM 在自己的執行緒、每次最多 1 秒；comtypes 只用核心、介面手寫，不產生、不寫任何檔案（`GetModule` 不准用）。
+  讀不到音量時退回的鍵是寫死的（鍵盤的大聲、小聲、靜音）；麥克風讀不到就不送任何東西。
 
 ## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）
 

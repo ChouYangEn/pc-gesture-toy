@@ -95,7 +95,7 @@ keys = ["f5"]
 ```
 
 - 每一項過**跟你的設定檔同一個動作驗證器**（argv 是 list、擋 shell 字串、網址 scheme、長度上限…）。
-- 球（或這一組的子選單）裡可以放：這一組自己的、內建的（`ui.*`、`media.*`、之後的 `sound.*`、`mouse.*`）、**別組的球**
+- 球（或這一組的子選單）裡可以放：這一組自己的、內建的（`ui.*`、`media.*`、`sound.*`、之後的 `mouse.*`）、**別組的球**
   （媒體放 `"kit.sound"`：聲音那一組開著才出現）。
 - 這個資料夾整個帶進 exe（`packaging/gesture_toy.spec`）；`--selftest` 檢查每一組讀得起來、種子開的都在。
 - repo 是公開的：只放通用的東西，不放私人的產品（跟擴充組一樣）。
@@ -198,7 +198,8 @@ keys = ["f5"]
 - **P6**：補完 `browser`／`windows`／`capture`／`edit` 四個檔（現在是空殼：幾項安全的鍵），`config/packs/slides.toml` 換成
   `config/kits/slides.toml`（`home = false`、`default = false`、`[kit.foreground]` 加簡報軟體）、`dev`（唯一能有 `command` 的組）。
   側鍵 `mouse.*` 寫進 `[kit.foreground] skip`；換分頁、捲頁改 `after_run = "stay"` 要等 S-A。
-- **P7**：`media.toml`（項目已經是 `media.*`）、`sound.toml`（現在是媒體鍵的空殼）：音量、麥克風換成內建的 `sound.*` 時，
-  舊的 `kit.sound.*` 寫進 `renamed`；播放器不支援＝結果帶 `skipped=True`（或丟 `actions.NotSent`）；`thumbnail` 已經在 `KIT_OPTIONS`。
+- **P7**（做完了，docs/media.md「聲音」）：`media.toml`、`sound.toml`（項目是內建的 `sound.volume_up`／`volume_down`／`volume_mute`／`mic_mute`，
+  P5 空殼的 `kit.sound.*` 寫在 `renamed`）；播放器不支援、沒有在播、讀不到麥克風＝結果帶 `skipped=True`；
+  `[kits.media] thumbnail`（預設 true：`KIT_OPTION_DEFAULTS`，設定畫面照它顯示）由 `media.controller.media_orbs` 讀。
 - **P8**：精靈的「＋ 新增到這裡」→ `kits_extra add`；「內建的工具」＝`describe()` 的每一組每一項（沒開的組的項目也能綁）。
 - **P11**：導覽第 4 張 → `kitsChooser`＋`kitsFirstRun`；「常用」的使用次數照動作 id 記（工具組的項目就是它的 `kit.*`／`media.*` id）。

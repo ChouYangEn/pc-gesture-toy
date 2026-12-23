@@ -747,11 +747,20 @@
     });
   }
 
+  // 卡片上自己的控制項有焦點時，方向鍵是它們的（滑桿調音量、下拉選單換播放器），不給版面拿去換球、換選項
+  const OWN_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
+  function ownsKey(e) {
+    const t = e && e.target;
+    if (!t || !t.classList || !OWN_KEYS.includes(e.key) || e.ctrlKey || e.altKey || e.metaKey) return false;
+    return t.classList.contains('m-range') || t.classList.contains('m-select');
+  }
+
   (window.GTParts = window.GTParts || []).push({
     name: 'media',
     make(c) {
       core = core || c;
       return {
+        onKey: ownsKey,  // true＝這一下是卡片的：app.js 不再往下傳，瀏覽器照平常處理（滑桿動、選單換）
         settings(h) {
           return {
             links: [{ icon: 'music', label: '媒體與聲音', sub: '控制誰、倒退快轉幾秒、YouTube 的「略過」、建議的手勢', view: 'media' }],

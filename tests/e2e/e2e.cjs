@@ -2089,6 +2089,120 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 P7 媒體與聲音（那一包的；P0 先留位置，只改這一段）
   if (want('p7')) {
+    // 全新的設定資料夾（v0.4.0 的種子）：媒體那一顆是內建工具組的 kit.media，最後一項是「聲音」那一組（kit.sound）。
+    // dry-run：示範的 Chrome（YouTube，在播、不收速度、有一顆「略過」）與 Spotify；假的音量 50%、麥克風開著
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    const media = () => api(page, '/api/media');
+    const waitFor = async (fn, ms) => {
+      const end = Date.now() + (ms || 5000);
+      while (Date.now() < end) { if (await fn()) return true; await settled(page, 100); }
+      return false;
+    };
+    await step('p7: the kit media orb shows playing; its card has the target switch, the skip button and the sound rows', async () => {
+      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
+      await page.click('.modal-actions >> text=開始用');
+      await page.waitForSelector('.o-slot[data-id="kit.media"].m-playing .m-eq', { timeout: 5000 });
+      ok((await media()).indicator.orbs.join() === 'kit.media', 'the kit orb is the media orb');
+      await page.click('.o-slot[data-id="kit.media"] .o-orb');
+      await page.waitForSelector('.m-card .m-sound .m-range');
+      ok(/示範/.test(await page.textContent('.m-card .m-title')), 'the now-playing card is in the kit orb');
+      ok(await page.inputValue('.m-card .m-range') === '50' && (await page.textContent('.m-card .m-pct')) === '50%', 'volume 50%');
+      ok((await page.textContent('.m-card .m-mic-state')) === '開著' && await page.isVisible('.m-card .m-mic'), 'the mic row says on');
+      await page.waitForSelector('.m-card .m-skipbtn.is-ready', { timeout: 5000 });
+      await page.click('.m-card .m-skipbtn');
+      await page.waitForFunction(() => /按了 YouTube 的「略過」/.test(document.querySelector('.m-card .m-note').textContent));
+      await page.selectOption('.m-card .m-select', 'Spotify.exe');
+      await page.waitForFunction(() => /Spotify/.test(document.querySelector('.m-card .m-sub').textContent));
+      await page.selectOption('.m-card .m-select', 'auto');
+      await page.waitForFunction(() => /YouTube/.test(document.querySelector('.m-card .m-sub').textContent));
+    });
+    await step('p7: volume and mic mute from the media orb (card slider, speaker, mic; the sound rows)', async () => {
+      await page.focus('.m-card .m-range');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(() => document.querySelector('.m-card .m-pct').textContent === '52%');
+      ok(await waitFor(async () => (await media()).sound.volume === 0.52), 'the slider set the system volume');
+      await page.click('.m-card .m-spk');
+      await page.waitForSelector('.m-card .m-vol.is-muted');
+      ok((await media()).sound.muted === true, 'speaker muted');
+      await page.click('.m-card .m-spk');
+      await page.waitForSelector('.m-card .m-vol:not(.is-muted)');
+      await page.click('.m-card .m-mic');
+      await page.waitForSelector('.m-card .m-mic.is-muted');
+      ok((await page.textContent('.m-card .m-mic-state')) === '靜音中' && (await media()).sound.mic === true, 'mic muted from the card');
+      ok(await page.getAttribute('.m-card .m-mic', 'aria-checked') === 'true', 'the mic row is a switch that says muted');
+      // 那一疊裡的「聲音」（kit.sound：媒體的最後一項）往下展開：用手選、鍵盤也按得到的兩項
+      await clearToasts(page);
+      await page.click('.o-row[data-id="kit.sound"]');
+      await page.waitForSelector('.o-row[data-id="sound.mic_mute"]');
+      await page.click('.o-row[data-id="sound.mic_mute"]');
+      await waitToast(page, /麥克風：打開/);
+      await page.waitForSelector('.m-card .m-mic:not(.is-muted)');
+      await page.click('.o-row[data-id="sound.volume_up"]');
+      await waitToast(page, /音量 55%/);
+      await page.waitForFunction(() => document.querySelector('.m-card .m-pct').textContent === '55%');
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'sound items keep the launcher open (after_run stay)');
+    });
+    await step('p7: an unsupported media op is not sent (yellow), not an error', async () => {
+      const r = await api(page, '/api/actions/media.faster', {});
+      ok(r.status === 200 && r.ok === false && r.skipped === true && /加速/.test(r.message), 'skipped with a reason (' + r.message + ')');
+      const c = await api(page, '/api/media/command', { op: 'faster' });
+      ok(c.ok === false && c.skipped === true, 'the card command says not sent too');
+      await clearToasts(page);
+    });
+    await step('p7: kit.sound on its own is a small volume and mic card', async () => {
+      const s = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: s.rev, ops: [{ op: 'kits_enable', kit: 'sound', home: true }] });
+      ok(r.status === 200, 'kit.sound on the home row');
+      await page.waitForSelector('.o-slot[data-id="kit.sound"]');
+      ok(!(await page.$('.o-slot[data-id="kit.sound"].m-playing')), 'a sound-only orb is not a media orb');
+      await page.click('.o-slot[data-id="kit.sound"] .o-orb');
+      await page.waitForSelector('.m-card.is-sound-only .m-range');
+      ok(!(await page.$('.m-card.is-sound-only .m-title')), 'no now-playing part in the sound card');
+      await page.click('.m-card.is-sound-only .m-mic');
+      await page.waitForSelector('.m-card.is-sound-only .m-mic.is-muted');
+      await page.click('.m-card.is-sound-only .m-mic');
+      await page.waitForSelector('.m-card.is-sound-only .m-mic:not(.is-muted)');
+    });
+    await step('p7: settings: [media] is editable; auto skip asks with its notice; suggested gestures apply with a preview', async () => {
+      const notice = (await media()).skip.notice;
+      await openSettings(page);
+      await link(page, '媒體與聲音');
+      await page.waitForSelector('.m-autoskip');
+      await page.click('.set-seg-btn >> text=15 秒');
+      ok(await waitFor(async () => ((await settingsOf(page)).sections.media || {}).seek_seconds === 15), 'seek_seconds is written');
+      await page.click('.set-seg-btn >> text=只有改速度');
+      ok(await waitFor(async () => JSON.stringify(((await settingsOf(page)).sections.media || {}).fallback_keys)
+        === '["faster","slower","speed_reset"]'), 'fallback_keys is written');
+      ok((await page.textContent('.m-autoskip small')) === notice, 'the toggle shows the exact notice');
+      await page.click('.m-autoskip');
+      await page.waitForSelector('.modal .m-notice');
+      ok((await page.textContent('.modal .m-notice')) === notice, 'turning it on asks first, with the same notice');
+      await page.click('.modal-actions >> text=打開');
+      ok(await waitFor(async () => ((await settingsOf(page)).sections.media || {}).auto_press_skip === true), 'auto_press_skip is written');
+      ok((await media()).skip.auto === true, 'the controller follows');
+      await page.fill('.m-names', 'Skip\n略過');
+      await page.click('.m-names-row >> text=存「略過」的字');
+      ok(await waitFor(async () => JSON.stringify(((await settingsOf(page)).sections.media || {}).skip_names) === '["Skip","略過"]'),
+        'skip_names is written');
+      await page.selectOption('#set-body select.set-input', 'spotify');
+      ok(await waitFor(async () => ((await settingsOf(page)).sections.media || {}).target === 'spotify'), 'the default target is written');
+      await page.waitForSelector('.m-suggest .m-apply:not([disabled])');
+      await page.click('.m-suggest .m-apply');
+      await page.waitForSelector('.modal .m-diff');
+      ok((await page.$$('.modal .m-diff .is-add')).length === 6, 'the preview lists the six free gestures');
+      await page.click('.modal-actions >> text=綁上 6 個');
+      ok(await waitFor(async () => (await settingsOf(page)).bindings['pose.fist'] === 'sound.mic_mute'), 'the suggestions are bound');
+      const b = (await settingsOf(page)).bindings;
+      ok(b['pose.thumbs_up'] === 'media.play_pause' && Object.keys(b).length === 3 + 6, 'the three seed bindings stay (' + Object.keys(b) + ')');
+      await page.waitForSelector('.m-suggest .m-sug[data-state="ok"]');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P8 新增工具的精靈（那一包的；P0 先留位置，只改這一段）

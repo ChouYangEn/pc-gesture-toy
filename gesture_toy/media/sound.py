@@ -84,7 +84,8 @@ class SoundControl:
                 result = self._speaker(value)
             else:
                 result = self._mic(value)
-        log.info("聲音 %s：%s（%s）", op, result.message, result.via)
+        # 拖滑桿時一秒好幾個 volume：記 DEBUG 就好；其他（按鍵、手勢）記一行 INFO
+        log.log(logging.DEBUG if op == "volume" else logging.INFO, "聲音 %s：%s（%s）", op, result.message, result.via)
         if result.ok and self.changed is not None:
             self.changed()
         return result

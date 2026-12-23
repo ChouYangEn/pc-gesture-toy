@@ -48,6 +48,8 @@ RETURN_DELAY = 0.05   # 按完等一下再切回去
 SITE_CACHE = 2.0      # 「Chrome 有沒有開著 YouTube」記幾秒（只影響名字）
 AUTO_NAME = "自動（正在播的）"
 INDICATORS = ("playing", "paused", "none")
+# 算「媒體球」的時候，這些媒體鍵的快捷鍵也算媒體動作（預設的「媒體」球裡是這種）
+MEDIA_KEY_NAMES = frozenset({"playpause", "nexttrack", "prevtrack", "mediastop"})
 
 
 class MediaMenus(list):
@@ -56,8 +58,6 @@ class MediaMenus(list):
     （它只在這裡把整份設定交給媒體控制），所以這個選項跟著設定檔即時生效、不用另外接線。"""
 
     thumbnail: bool = True
-# 算「媒體球」的時候，這些媒體鍵的快捷鍵也算媒體動作（預設的「媒體」球裡是這種）
-MEDIA_KEY_NAMES = frozenset({"playpause", "nexttrack", "prevtrack", "mediastop"})
 
 
 @dataclass
