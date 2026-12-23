@@ -447,7 +447,9 @@ def test_making_a_kit_your_own_copies_it_and_moves_every_reference(tmp_path):
     lines = [x for x in text.splitlines() if not x.lstrip().startswith("#")]
     assert 'id = "my-windows.desktop_prev"' in lines and not [x for x in lines if "kit.windows" in x]
     cfg = apply(store, {"op": "kits_enable", "kit": "windows"}, {"op": "kits_own", "kit": "windows"})  # 再做一次：不撞名
-    assert "my-windows-2" in cfg.actions and "my-windows" in cfg.actions
+    assert "my-windows-2" in cfg.actions and "my-windows" in cfg.actions and cfg.launcher.count("my-windows-2") == 1
+    cfg = apply(store, {"op": "kits_own", "kit": "edit"})  # 不放首頁的組（編輯）：變成你的也不會多一顆球
+    assert "my-edit" in cfg.actions and "my-edit" not in cfg.launcher and "edit" not in cfg.kits.enabled
 
 
 # ================================================================ 沒送出：最前面不是瀏覽器、有後果的要確認、2 秒

@@ -1112,8 +1112,11 @@ def _op_own(doc, op: dict) -> None:
             d["items"] = [new_id(x) for x in items]
         actions.append(d)
     actions.sort(key=lambda d: d["id"] != base)  # 球排第一張
+    # 原本的球在首頁、選單裡的位置換成你的（rewrite_refs）；哪裡都沒有、又是放首頁的那種組，才放到首頁最後
+    placed = k.ball in st._effective_launcher(doc) or any(
+        k.ball in [str(x) for x in t.get("items", [])] for t in st._actions(doc) if t.get("type") == "menu")
     pack = packmod.Pack(id=base, name=k.name, summary=k.summary, menu=base,
-                        fragment={"launcher": {"items": [base]}, "actions": actions})
+                        fragment={"launcher": {"items": [base] if (k.home and not placed) else []}, "actions": actions})
     rewrite_refs(doc, lambda aid: new_id(aid) if (aid == k.ball or aid.startswith(k.ball + ".")) else aid)
     st._add_pack(doc, pack, {})
     _kits_table(doc)["enabled"] = [x for x in _enabled(doc) if x != kid]
