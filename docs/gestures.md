@@ -225,6 +225,22 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
 **左右手的綁定**：`left.`／`right.` 綁的是**你的**左右手（照 `[camera] mirror` 換算），mirror 開或關都對得上；
 方向是**畫面上的**方向（mirror 關著時，你往自己的左邊揮，畫面上是往右）。`test_camera_coverage.py` 從 MediaPipe 結果的樣子開始一路測到綁定。
 
+### 鏡頭開不起來、開到一半斷掉
+
+擁有者在 Windows 上撞過（2026-12）：存了設定、設定檔重新載入、鏡頭重開，主控台出現
+`cap.set(cv2.CAP_PROP_FRAME_HEIGHT, …)` → `cv2.error: Unknown C++ exception from OpenCV code`，接著 `cap.release()` 也丟一樣的錯。
+原因是重開時舊的鏡頭執行緒只被叫停、沒人等它放開，新的執行緒就用 DirectShow 打開同一支鏡頭來改解析度。現在（`tests/test_camera_lifecycle.py` 守著）：
+
+- **一次只有一個人拿著鏡頭**：開、關、重開都在同一把鎖裡做完，重開＝叫停舊的、**等它放開**、再開新的（`runtime.camera_restart`）；
+  打開之前還要過一道門（`camera.DEVICE_GATE`：放開之後至少隔 0.5 秒才給下一個），舊的卡在驅動裡也不會有第二個打開同一支鏡頭。
+- **只有鏡頭真的會用到的設定改了才重開**（`[camera]` 的 device、width、height、mirror、模型、兩個門檻）；改動作、綁定、`preview`、
+  手勢的數字（`[gestures]`）都不重開鏡頭。
+- **解析度是盡力而為**：鏡頭不接受 640×480 就用它自己的，狀態寫「整個畫面 1280×720 · 這支鏡頭不支援 640×480，已改用它預設的解析度」。
+- **換後端**：先用 DirectShow，打不開或讀不到畫面就換 Media Foundation，再換 OpenCV 自己挑；log 寫用了哪一個。
+- **自動重試**：被別的程式佔用、還沒放開、沒畫面時，狀態寫「…，2 秒後自動重試（1/3）」；三次都不行才停下來（鏡頭錯誤），
+  寫原因和怎麼辦。關掉正在用鏡頭的程式（視訊會議、相機 App）之後，**按鏡頭開關（或 `C`）就是重試**；
+  一直這樣就換 `[camera] device` 的號碼。
+
 ## 怎麼判斷的
 
 - **尺**：一律用「手掌大小」（手腕到三個指根、食指根到小指根的 3D 長度平均）。人離鏡頭遠近一樣用，手往前後傾也比 2D 穩。
