@@ -237,8 +237,7 @@ A3_KINDS = [
     "scratch_head", "adjust_glasses",
     _kind("brush_hair", "P5", "P1", why="撥頭髮在額頭停一下就準備好，往旁邊撥＝左右滑（P5 預設不綁左右；P1 臉的區域）"),
     _kind("drink", "P5", "P1", why="放下杯子張開手、收手＝左右滑（P5 預設不綁左右；P1 手在忙：快速伸手）"),
-    _kind("phone", "P1", why="拿手機時拇指靠近食指＝捏住，收起來時捏住不動＝展開（P1 手在忙：可信度低）"),
-    _kind("typing", "P1", why="打字的手在畫面下緣，拇指按空白鍵＝快捏快放＝進入（P1 手在忙／鍵盤帶）"),
+    "phone", "typing",
     _kind("talk", "P1", "P5", why="講話時兩手攤開停住＝暫停手勢、一拍往右＝右滑（P1 雙手手勢的條件；P5 預設不綁左右）"),
     "stretch",
     _kind("second_person", "P1", "P5", why="後面的人舉手停一下再揮＝左右滑（P1 ignore_far_hands；P5 預設不綁左右）"),
@@ -304,7 +303,7 @@ A4_KINDS = [
     "scratch_head",
     _kind("adjust_glasses", "P1", "P2", why="捏著鏡框＝點（P1 臉的區域；P2 哪一根要贏得明顯）"),
     "brush_hair", "drink",
-    _kind("phone", "P1", "P2", why="拿手機時拇指碰食指＝點"),
+    "phone",
     _kind("typing", "P1", "P2", why="打字的手在畫面下緣捏＝點（P2 鍵盤帶）"),
     _kind("talk", "P1", "P2", why="講話比手畫腳的捏＝點"),
     "stretch",
@@ -345,10 +344,10 @@ def _ups_after(r: Run, t: float) -> list[tuple]:
 
 
 DRAG_CASES = [
-    pytest.param("blip_back_pinching", marks=pending("P1", "P2", why="4.3：追蹤閃了（≤ 1 秒）回來還捏著＝接著拖；現在手一不見就放開")),
+    "blip_back_pinching",
     "blip_back_open",
-    pytest.param("gone_1_2s", marks=pending("P1", "P2", why="4.3：DRAG_GRACE＝1.0 秒才放開；現在手一不見就放開")),
-    pytest.param("exits_edge", marks=pending("P1", "P2", why="4.3：從邊緣出去 0.3 秒寬限後放開；現在手一不見就放開")),
+    "gone_1_2s",
+    "exits_edge",
     "back_far_away",
     "esc_while_gone",
 ]
@@ -398,7 +397,6 @@ def test_a05_drag_survives_tracking_blips_but_not_leaving(runs, record_property,
     assert waited == pytest.approx(want, abs=0.1)
 
 
-@pending("P1", why="presence 還是 P0 的空殼（永遠是「關」）")
 def test_a05_presence_tells_engaged_and_paused(runs, record_property):
     """A5（契約第 3 節的 presence 事件）：空中滑鼠接手中＝engaged／mouse；手不見 > 0.3 秒＝paused；/api/state 一樣。"""
     r = runs("presence", air=True)
@@ -885,8 +883,12 @@ OWNER_SUITES = [
 ]
 
 
+DONE_SUITES = {"tests/test_presence.py"}  # 已經併回的包的測試檔（integrator：併回一包加一個）
+
+
 @pytest.mark.parametrize("item,path", [
-    pytest.param(a, p, marks=pending(pkg, why=f"{p} 還沒有"), id=f"{a}-{Path(p).stem}") for a, p, pkg in OWNER_SUITES])
+    pytest.param(a, p, marks=() if p in DONE_SUITES else pending(pkg, why=f"{p} 還沒有"), id=f"{a}-{Path(p).stem}")
+    for a, p, pkg in OWNER_SUITES])
 def test_a05_a13_a17_a18_owner_suites_exist(item, path):
     assert (ROOT / path).is_file(), path
 

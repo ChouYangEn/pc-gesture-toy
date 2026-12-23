@@ -575,6 +575,35 @@ def test_drag_never_stays_held_longer_than_drag_max(air):
     assert len(calls(air, "down")) == 1  # 還捏著：不會自己又按下去（要先放開）
 
 
+# ---------------------------------------------------------------- 系統暫停（P3：鎖定、安全畫面、全螢幕遊戲）
+
+@pytest.mark.parametrize("how", ["game", "secure"])
+def test_a_system_pause_is_paused_by_the_system_not_the_hand_leaving(air, platform, how):
+    """P3 暫停全部（遊戲、UAC）：presence 說 paused／system（不是「手離開」：不寬限、不說「在這裡放開了」），按著的鍵放開；
+    結束之後還在的手重新對位，還捏著的要先放開。"""
+    seq = ready_then_drag()
+    dragging(air, seq)
+    if how == "game":
+        platform.fullscreen = "game"
+    else:
+        platform.secure = True
+    air.poll_extensions(100.0)
+    t = end_of(seq)
+    watch: list = []
+    pinch = frames2([(0.6, {R: ((0.6, 0.5), None, "pinch")})], t0=t)
+    feed(air, pinch, watch)
+    assert air.air.mouse.down == set() and len(calls(air, "up")) == 1  # 同一格就放開（沒有拖曳寬限）
+    st = pres(air)
+    assert (st["state"], st["phase"], st["reason"], st["hold"]) == ("paused", "system", how, False)
+    platform.fullscreen, platform.secure = "none", False
+    air.poll_extensions(101.0)
+    watch.clear()
+    feed(air, frames2([(0.6, {R: ((0.6, 0.5), None, "pinch")}), (0.3, {R: ((0.6, 0.5), None, "open")})],
+                      t0=end_of(pinch)), watch)
+    assert any(w[1]["phase"] == "settling" for w in watch)  # 重新對位
+    assert len(calls(air, "down")) == 1  # 暫停時還捏著的那一下不算
+
+
 # ---------------------------------------------------------------- 4.4：實體滑鼠、鍵盤帶
 
 def test_the_physical_mouse_always_wins(air):

@@ -54,7 +54,7 @@ MAIN_HANDS = ("right", "left")
 DISENGAGE = ("fist", "none")
 HANDS = ("left", "right")
 # 事件的 phase（細一點的狀態；畫面要說「對位中」「握拳了」「你在用滑鼠」時看它）
-PHASES = ("off", "locked", "wait", "away", "grace", "settling", "engaged", "fist", "keyboard", "far", "yield")
+PHASES = ("off", "locked", "system", "wait", "away", "grace", "settling", "engaged", "fist", "keyboard", "far", "yield")
 OCCUPIED = ("face", "size", "unsure", "reach", "jump")  # 手在忙的原因（4.1～4.4；jump＝追蹤跳走、鏡頭被動到，4.2）
 
 # ---------------------------------------------------------------- 寫死的數字（安全；量過才改，改了測試一起改）
@@ -184,6 +184,7 @@ class Ctx:
     flips: Mapping[str, int] = field(default_factory=dict)  # 最近 FLIP_WINDOW 秒左右手說反幾次
     physical: bool = False            # 這一格看到你自己動了滑鼠（只有空中滑鼠開著時量）
     stopped: str = ""                 # 剛剛被明確停掉的原因（Esc、雙手張開…）：off 的 reason
+    system: str = ""                  # 系統暫停了全部（P3：session｜secure｜game）：不是手離開——不寬限、不算「放開了」
 
 
 @dataclass
@@ -252,6 +253,7 @@ class Presence:
         self._stats: deque[tuple[float, float]] = deque()  # (t, 手掌)：認定是你的、在畫面裡、不在忙的手
         self.ref: float | None = None      # 最近 FAR_RECENT 秒你的手最大多大（遠的手跟它比）
         self.drop_arming: list[str] = []   # 這一格要丟掉準備（武裝）的手：準備好了才走掉、開始在忙
+        self.system = ""                   # 上一格系統暫停的原因（P3）
         self.t = 0.0
 
     def set_config(self, cfg: PresenceConfig) -> None:
@@ -268,6 +270,11 @@ class Presence:
         self.mode, self.consumer = ctx.mode, ctx.consumer
         for h in HANDS:
             self._step(t, self.tracks[h], frames.get(h), ctx)
+        if self.system and not ctx.system:  # 系統的暫停結束了（遊戲關了、安全畫面走了、解鎖）：還在的手重新對位
+            for tr in self.tracks.values():
+                if tr.phase in ("present", "settling", "grace"):
+                    self._enter(t, tr, tr.pinching)
+        self.system = ctx.system
         self._stat(t)
         self._yield(t, ctx)
         self._pick_owner(t, ctx)
@@ -275,7 +282,7 @@ class Presence:
 
     def _step(self, t: float, tr: _Track, f: HandFrame | None, ctx: Ctx) -> None:
         tr.verdict = ""
-        holding = ctx.holding == tr.name
+        holding = ctx.holding == tr.name and not ctx.system  # 系統暫停時沒有東西抓著（P3 已經拿掉了手）
         if f is None:
             self._missing(t, tr, holding)
             return
@@ -499,6 +506,8 @@ class Presence:
             state, phase, reason = "off", "off", "camera"
         elif ctx.locked:
             state, phase, reason = "paused", "locked", "locked"
+        elif ctx.system:
+            state, phase, reason = "paused", "system", ctx.system
         elif not ctx.mode:
             state, phase, reason = "off", "off", ctx.stopped
         else:
@@ -542,6 +551,8 @@ class Presence:
           剛回來、對位中、還捏著（要先放開）的手：「捏」拿掉（**回來絕不點**）。
         - 空中滑鼠：只給擁有者（:meth:`_view_mouse`）。
         """
+        if ctx.system:
+            return {}  # 系統暫停（P3 的 filter_samples 也會拿掉）：不補凍住的手、不寬限
         if ctx.consumer == "mouse":
             return self._view_mouse(t, samples, ctx, air)
         out: dict = {}
@@ -854,9 +865,16 @@ class PresenceExt(Extension):
             s = rt.navigator.session
             if nav_on and s is not None and s.state == "active":
                 holding = s.hand
+        system = ""
+        exts = getattr(rt, "ext", None)
+        if exts is not None and "system" in exts:  # P3：鎖定、睡眠、安全畫面、全螢幕遊戲＝系統暫停（不是手離開）
+            try:
+                system = exts["system"].paused_code() or ""
+            except Exception:  # noqa: BLE001 — P3 的問題不能拖垮手的狀態
+                system = ""
         return Ctx(mode=mode, consumer=consumer, camera=True, locked=locked, holding=holding, pressing=pressing,
                    allowed=allowed, switchable=switchable, pinching=pinching, armed=armed, ready=ready, flips=flips,
-                   physical=physical, stopped="" if air_on else getattr(air, "reason", ""))
+                   physical=physical, stopped="" if air_on else getattr(air, "reason", ""), system=system)
 
     def _physical(self, t: float, air: Any) -> bool:
         """你自己動了滑鼠嗎（讓位，camera-controller.md 4.1）：游標跟我們最近 SENT_KEEP 秒送出的每一個位置、
