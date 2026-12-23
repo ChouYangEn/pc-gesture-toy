@@ -2,7 +2,9 @@
 //
 //   球＝[launcher] items：menu 的球點了往左展開一疊選項（膠囊列），選項裡的 menu 再往下展開一層；
 //   一般動作的球點了直接執行。最上面的小球是鏡頭／手勢的狀態，點開是鏡頭開關、手勢試試、最近的動作。
-//   最下面固定一顆小的「收起」（內建、不能刪、不佔 1～9）：用手捏著往下拉到底、快速捏一下（或 ↓ 到底再 Enter）就收起來。
+//   最下面固定一顆小的「收起」（內建、不能刪、不佔 1～9）：用手捏著往下拉到底、快速捏一下（或 End 再 Enter）就收起來。
+//   狀態球點一下＝暫停／繼續手勢（鏡頭開著、或已經暫停的時候）；那一疊（鏡頭、手勢、最近）用左邊的小箭頭、右鍵、長按、
+//   鍵盤的 Enter 打開（settings-redesign.md §7）。狀態球的顏色與小字＝一個指示（nav.js 的 GTIndicator：選／滑鼠／捲／暫停中）。
 //
 // 跟 app.js 的約定（grid.js 也一樣）：window.GTLayouts.<名字> = function (core) { return layout }
 //   layout.mount() / unmount()       掛上／拿掉自己的事件
@@ -19,6 +21,12 @@
 //   layout.nav(op, arg) / navInfo() / navTarget()   用手操作（nav.js）：跟鍵盤同一套，見下面「用手操作」
 //   layout.show({status: true})      啟動時把狀態那一疊打開（[app] start_view = "status"）
 //   layout.nudge()                   已經開著又被叫一次（上滑）：球依序閃一下，表示「收到了」（可以不實作）
+//   （v0.4.0，P4；都可以不實作）
+//   layout.indicator(ind)            一個指示（nav.js 的 GTIndicator.of）：狀態球的顏色、小字（三個地方同一個值）
+//   layout.preselect(source)         叫出來的那一下：[launcher] open_at 決定焦點先放在哪、說為什麼（source＝誰叫的）
+//   layout.say(text)                 沒滑成的那一行字（1.5 秒）
+//   layout.ready()                   啟動器現在可以操作了嗎（焦點在、那一顆到位了、點得到）：量 A15 用
+//   layout.navList()                 現在捏著選的那一層（會捲的那個盒子）：捲軸旁邊的「第 n／N」
 //
 // 動畫：CSS transform ＋ 這裡算出來的彈簧曲線（CSS linear()，沒有函式庫）；prefers-reduced-motion 一律不播。
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
@@ -44,11 +52,14 @@
     return { easing: 'linear(' + pts.join(', ') + ')', ms: Math.round(dur * 1000) };
   }
   const HAS_LINEAR = window.CSS && CSS.supports('animation-timing-function', 'linear(0, 0.5, 1)');
-  // 升起來：叫出來的那一刻就要看得到（擁有者：「慢悠悠打開」）。以前 0.62 秒的彈簧＋每顆晚 52 ms，最後一顆約 0.8 秒才到；
-  // 現在約 0.24 秒到位（還是稍微衝過頭一點點），每顆晚 16 ms、最多晚 110 ms：全部 0.35 秒內到。
-  const RISE = HAS_LINEAR ? spring(0.36, 0.8, 48) : { easing: 'cubic-bezier(.2, 1.25, .3, 1)', ms: 420 };
-  const RISE_STAGGER = 16;   // 每顆球晚幾 ms
-  const RISE_STAGGER_MAX = 110;
+  // 升起來：叫出來的那一刻就要看得到（擁有者：「慢悠悠打開」）。以前 0.62 秒的彈簧＋每顆晚 52 ms，最後一顆約 0.8 秒才到。
+  // v0.4.0（6.4「球同時出現、150 ms 內，動畫可以繼續播但輸入馬上有效」）：每顆只晚 6 ms、最多 36 ms，起點近一點、亮一點，
+  // 焦點在叫出來的同一格就放好（不等動畫）——e2e 量「手勢 → 可以操作」（A15）。
+  const RISE = HAS_LINEAR ? spring(0.32, 0.82, 48) : { easing: 'cubic-bezier(.2, 1.25, .3, 1)', ms: 380 };
+  const RISE_STAGGER = 6;    // 每顆球晚幾 ms
+  const RISE_STAGGER_MAX = 36;
+  const RISE_DY = 90;        // 從下面多遠升上來（px，最多）
+  const HOLD_MS = 480;       // 長按狀態球多久＝打開那一疊（點一下是暫停）
   // 選項一排滑開、焦點移動（ROW）與打開一顆球的那一疊（SOFT）：同樣約 0.2 秒到位，彈的感覺不變
   const ROW = HAS_LINEAR ? spring(0.36, 0.76, 48) : { easing: 'cubic-bezier(.2, 1.2, .3, 1)', ms: 460 };
   const SOFT = HAS_LINEAR ? spring(0.4, 0.86, 40) : { easing: 'cubic-bezier(.16, 1, .3, 1)', ms: 440 };
@@ -88,11 +99,29 @@
       return '開著：食指移動游標 · Esc 停';
     }
     let kbd = false;        // 最近是用鍵盤（才畫焦點圈、移動時才跳名字）；一碰滑鼠就關掉
+    let ind = window.GTIndicator ? window.GTIndicator.current : { state: 'off', mode: '', word: '', edge: '', locked: false };
+    let lastSt = null;      // 最後一次的 core.status()（指示變了要重畫小字）
+    let why = null;         // 叫出來時預選的原因：{index, text, until}（球旁邊那個名字多一行小字）
+    let sayTimer = 0;
+    let holdTimer = 0;
+    let held = false;       // 這一下是長按（打開了那一疊）：放開時的 click 不算暫停
     // 狀態球下面那兩三個字（欄很窄）
     const RAIL_LABEL = {
       off: '鏡頭關', starting: '啟動中', watching: '偵測中', idle: '偵測中', arming: '停住…',
-      armed: '已武裝', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '鎖著',
+      armed: '已武裝', cooldown: '觸發！', fired: '觸發！', error: '錯誤', unavailable: '未安裝', locked: '暫停中',
+      waiting: '等鏡頭',
     };
+    const IND_ = () => window.GTIndicator || { camWaiting: () => false, pauseHow: () => '' };
+    // 鏡頭「關＋原因」＝在等安靜的重試（P13）：畫成「等鏡頭」（data-state="waiting"），不是關
+    const visState = (st) => (st.vs === 'off' && IND_().camWaiting(S.camera) ? 'waiting' : st.vs);
+    const oneHand = () => ((S.config || {}).camera || {}).num_hands === 1;
+    const MODE_GLYPH = { nav: 'pinch', mouse: 'cursor', scroll: 'arrow-down' };
+    // 上次用的那顆球（[launcher] open_at = smart｜last）：只記 id，在這個瀏覽器（或原生視窗）自己的 localStorage
+    const LAST_KEY = 'gesturetoy.lastOrb';
+    function rememberOrb(id) { try { if (id) localStorage.setItem(LAST_KEY, id); } catch (e) { /* 不能存就算了 */ } }
+    function lastOrbId() { try { return localStorage.getItem(LAST_KEY) || ''; } catch (e) { return ''; } }
+    // 點狀態球＝暫停／繼續：鏡頭開著（有手勢可以停）、或已經暫停了（要能從這裡繼續）
+    const canPause = () => core.camOn() || !!S.locked;
 
     const reduce = () => core.reduceMotion.matches;
     const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
@@ -184,7 +213,7 @@
     // - 位置沿著 offsetParent 一路加到 box（box 一定是 position: relative）：不受進場動畫的 transform 影響，也不怕中間
     //   有 position: relative 的 <li>（以前直接拿 offsetTop 減 box.offsetTop：選項的 <li> 是 relative，算出來永遠是負的，
     //   選單一長就一直捲回最上面，往下選的那一格跑到畫面外）。不用 scrollIntoView：它也會橫著捲，進場時選項還在右邊 38px
-    // - 上下各留大約半格，下一格、上一格會露出一截（知道還有）；跑出視窗的那一截不算看得到
+    // - 上下各留一格（6.3：「上下各留一項的邊」），下一格、上一格整個看得到（知道還有）；跑出視窗的那一截不算看得到
     // - 平滑地捲（prefers-reduced-motion 時直接跳）；連續好幾下時接著上一次的目標算，不被還在捲的位置騙
     const scrollGoal = new WeakMap();
     function reveal(box, node) {
@@ -200,7 +229,7 @@
       const view = box.clientHeight - clipTop - Math.max(0, r.bottom - window.innerHeight);
       const goal = scrollGoal.get(box);
       const cur = goal && performance.now() - goal.at < 600 ? goal.top : box.scrollTop;
-      const pad = Math.max(0, Math.min(Math.round(h * 0.6), Math.floor((view - h) / 2)));
+      const pad = Math.max(0, Math.min(h + 8, Math.floor((view - h) / 2)));
       let to = cur;
       if (top - pad < cur + clipTop) to = top - pad - clipTop;
       else if (top + h + pad > cur + clipTop + view) to = top + h + pad - clipTop - view;
@@ -250,13 +279,18 @@
       if (!v) showTip(null); // 換成滑鼠：鍵盤留下來的名字收掉（滑鼠停到球上會再跳出來）
     }
 
-    // 球的名字：浮在球的左邊。放在那一排外面，才不會被可以捲動的那一排裁掉
+    // 球的名字：浮在球的左邊。放在那一排外面，才不會被可以捲動的那一排裁掉。叫出來時預選的那一顆多一行為什麼（open_at）
     function showTip(i) {
       const tip = $('#o-tip');
       const o = i === null || i === undefined || open ? null : isHide(i) ? hideOrb && { a: { label: HIDE_TIP }, ...hideOrb } : orbs[i];
       if (!o) { tip.classList.remove('is-on'); return; }
       const r = o.btn.getBoundingClientRect();
       tip.textContent = o.a.label;
+      if (why && why.index === i && performance.now() < why.until) {
+        const sm = el('small', 'o-tip-why');
+        sm.textContent = why.text;
+        tip.append(sm);
+      }
       tip.style.setProperty('--c', getComputedStyle(o.slot).getPropertyValue('--c'));
       tip.style.setProperty('--ty', Math.round(r.top + r.height / 2) + 'px');
       tip.style.setProperty('--tx', Math.round(window.innerWidth - r.left + 12) + 'px');
@@ -274,6 +308,7 @@
         if (how !== 'mouse') { zone = 'stack'; setSel(0); }
       } else {
         if (open) close();
+        rememberOrb(o.a.id);
         core.run(o.a.id);
       }
     }
@@ -312,11 +347,13 @@
       st.classList.toggle('no-anim', !animate);
       const head = $('#o-stack-head');
       const list = $('#o-rows');
+      const foot = $('#o-stack-foot');
       head.textContent = '';
       list.textContent = '';
+      if (foot) foot.textContent = '';
       rows = [];
       if (open.kind === 'status') renderStatusPage(head, list);
-      else renderMenuPage(head, list);
+      else renderMenuPage(head, list, foot);
       if (animate) {
         st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop');
         list.scrollTop = 0; // 換了一頁（另一個選單、往下一層）：從最上面開始，不留上一頁捲到的位置
@@ -325,7 +362,7 @@
       setSel(Math.min(sel, rows.length - 1), false);
     }
 
-    function renderMenuPage(head, list) {
+    function renderMenuPage(head, list, foot) {
       const menu = currentMenu();
       const anchor = S.config.actions[open.page[0]];
       $('#o-stack').style.setProperty('--c', (anchor && anchor.color) || 'var(--violet)');
@@ -344,6 +381,8 @@
       const cat = menu.category && menu.category !== menu.label ? menu.category : '';
       sub.textContent = [cat, menu.hint, (menu.items || []).length + ' 項'].filter(Boolean).join(' · ');
       head.append(title, sub);
+      if (window.GTMedia) window.GTMedia.mount(core, menu, head); // 媒體球：最上面一張「正在播放」（media.js）
+      core.parts.call('stackHead', menu, head); // v0.4.0 的每一包：一疊的最上面（標題下面）
 
       let n = 0;
       (menu.items || []).forEach((id) => {
@@ -367,6 +406,8 @@
         }
         list.append(li);
       });
+      // v0.4.0 的每一包：一疊的最下面（選項外面、#o-stack-foot；不在 ↑ ↓／捏住選的順序裡——要能選的請跟 orbs.js 說）
+      if (foot) core.parts.call('stackFoot', menu, foot);
     }
 
     function rowShell(i, depth, color) {
@@ -422,6 +463,7 @@
           meta.append(tag);
         }
       }
+      if (a.attention) b.classList.add('is-attention'); // 擴充組：要用的程式沒在跑，「開它」那一項亮一點（packs.decorate）
       b.title = a.label + (a.detail ? '\n' + a.detail : '') + '\n右鍵或旁邊的筆：編輯';
       b.append(orb, text, meta);
       const row = { a, el: b, depth, parent: parentId || null };
@@ -475,6 +517,7 @@
         }
         return;
       }
+      if (open && open.kind === 'menu' && open.page) rememberOrb(open.page[0]);
       core.run(a.id);
     }
 
@@ -482,8 +525,12 @@
       $('#o-rows').querySelectorAll('.o-sub .o-row').forEach((r) => r.classList.add('enter'));
     }
 
+    // 到頭或尾還繼續往那邊：停在那裡（不繞回去），焦點那一格往那個方向輕輕彈一下（nav.js 的 GTIndicator.bump、nav.css 的 .nav-end）
+    function bump(node, dir) { if (window.GTIndicator) window.GTIndicator.bump(node, dir); }
+
     function setSel(i, domFocus) {
       if (!rows.length) { sel = 0; return; }
+      if (domFocus !== false && zone === 'stack' && rows[sel] && (i < 0 || i > rows.length - 1)) bump(rows[sel].el, i < 0 ? -1 : 1);
       sel = Math.max(0, Math.min(i, rows.length - 1));
       rows.forEach((r, k) => r.el.classList.toggle('is-sel', k === sel && zone === 'stack'));
       orbs.forEach((o) => o.slot.classList.remove('is-focus'));
@@ -580,7 +627,7 @@
       $('#o-stack').style.setProperty('--c', 'var(--state)');
       const cam = el('div', 'o-cam');
       cam.id = 'o-cam';
-      cam.dataset.state = st.vs;
+      cam.dataset.state = visState(st);
       cam.classList.toggle('has-hand', st.hand);
       const lens = el('div', 'o-cam-lens');
       const ring = ringSvg('o-cam-ring');
@@ -592,10 +639,10 @@
       const words = el('div', 'o-cam-words');
       const b = el('b');
       b.id = 'o-cam-label';
-      b.textContent = st.label;
+      b.textContent = statusText(st).label;
       const sm = el('small');
       sm.id = 'o-cam-sub';
-      sm.textContent = st.sub;
+      sm.textContent = statusText(st).sub;
       const priv = el('span', 'o-privacy');
       priv.id = 'o-cam-privacy';
       priv.textContent = '● 鏡頭開啟中 · 影像不存檔、不上傳';
@@ -634,10 +681,13 @@
       sw.setAttribute('aria-hidden', 'true');
       sw.dataset.on = st.on ? 'true' : 'false';
       sw.dataset.err = String(S.camera.state === 'error');
+      sw.dataset.wait = String(IND_().camWaiting(S.camera));
       sw.append(el('span', 'o-switch-knob'));
       const inst = (S.state || {}).camera_install || {};
-      // 鏡頭出錯停下來（重試用完了）：這一列就是「重試」（開關本來就是：error 算關著，按下去＝再開一次）
-      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : S.camera.state === 'error' ? '出錯了 · 按 C 或這裡重試' : '關著 · 按 C 或這裡打開')
+      // 鏡頭出錯停下來（重試用完了）：這一列就是「重試」（開關本來就是：error 算關著，按下去＝再開一次）；
+      // 在等安靜的重試（P13）：按下去＝現在就試（runtime 的 retry_now）
+      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : S.camera.state === 'error' ? '出錯了 · 按 C 或這裡重試'
+        : IND_().camWaiting(S.camera) ? '等一下會自己再試 · 按 C 或這裡現在就試' : '關著 · 按 C 或這裡打開')
         : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
       const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
       camRow.dataset.navGuard = 'camera'; // 用手捏「進入」關不了鏡頭（關了就沒有手勢能把它開回來）
@@ -660,13 +710,15 @@
             : (meta.glyph ? meta.glyph + ' ' : '') + '比出來停住就觸發';
           add(meta.icon, meta.text + ' → ' + bd.label, sub, t, () => core.simulate(bd.gesture), '#f472b6');
         });
+      // 暫停全部手勢（以前叫「手勢鎖」）：狀態球點一下也是它；暫停時狀態球、那條光都是琥珀色＋⏸
       lockShown = S.locked;
       const lk = el('span', 'o-switch');
       lk.setAttribute('aria-hidden', 'true');
       lk.dataset.on = S.locked ? 'true' : 'false';
       lk.append(el('span', 'o-switch-knob'));
-      const lockRow = add('lock', '手勢鎖', S.locked ? '鎖著：手勢不做任何事 · 雙手張開停住也能解開' : '開著：雙手張開停住 ' + (g.both_hold || 1) + ' 秒就鎖上',
-        lk, () => core.run('ui.lock'), '#fbbf24');
+      // 只看一隻手（[camera] num_hands = 1）時沒有「雙手張開停住」：說狀態球、快捷鍵（nav.js 的 pauseHow）
+      const lockRow = add('pause', '暫停手勢', S.locked ? '暫停中：手勢不做任何事 · ' + IND_().pauseHow(S.config, true)
+        : IND_().pauseHow(S.config, false), lk, () => core.run('ui.lock'), '#fbbf24');
       lockRow.setAttribute('role', 'switch');
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');
       // 用手操作工具列（nav.js）：在這裡說一次怎麼用；空中滑鼠（實驗室）打開了才出現，開關就在這裡
@@ -749,6 +801,8 @@
       const preview = ((S.config || {}).camera || {}).preview !== false;
       let count = '鏡頭關著';
       if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
+      // [camera] num_hands = 1（P13，比較省）：只看一隻手——不要說「兩隻手」
+      const handsSeen = oneHand() ? '一隻手（設定只看一隻）' : '兩隻手';
       // 鏡頭真的給的大小、寬高比、fps（camera.status_text：「整個畫面 1280×720（16:9，寬視野） · 30 fps · 提醒」）
       const parts = String(S.camera.message || '').split(' · ');
       const head = /(\d+×\d+)(?:（([^）]*)）)?/.exec(parts[0] || '');
@@ -756,7 +810,7 @@
       const warn = parts.slice(1).filter((x) => !/ fps$/.test(x)).join('；');
       const size = head ? '（' + [head[1], head[2], fps].filter(Boolean).join('，') + '）' : '';
       const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
-        : '偵測整個畫面、兩隻手' + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
+        : '偵測整個畫面、' + handsSeen + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
       setText($('#o-cover-count'), count);
       setText($('#o-cover-note'), note);
       map.parentNode.dataset.n = String(hands.length);
@@ -771,6 +825,7 @@
     }
 
     function renderFeedInto(ol, n) {
+      if (core.parts.claim('feedList', ol, n)) return; // v0.4.0（P11，log.js）：「最近」由紀錄那一包畫（刪一筆、清除、不顯示）
       ol.textContent = '';
       if (!S.feed.length) {
         const li = el('li', 'o-feed-empty');
@@ -788,7 +843,7 @@
     }
 
     function riseTargets() {
-      return [$('#o-status'), ...orbs.map((o) => o.slot), hideOrb && hideOrb.slot, $('#o-foot')].filter(Boolean);
+      return [$('#o-status'), statusMore, ...orbs.map((o) => o.slot), hideOrb && hideOrb.slot, $('#o-foot')].filter(Boolean);
     }
 
     function rise() {
@@ -799,9 +854,9 @@
       // 一開始就看得到（不從全透明、不從畫面最底下飛上來）：距離短、起點半透明，一出現就能點、能用鍵盤
       riseTargets().forEach((t, i) => {
         const r = t.getBoundingClientRect();
-        const dy = Math.min(220, vh - r.top + 40);
+        const dy = Math.min(RISE_DY, vh - r.top + 40);
         anims.push(t.animate([
-          { transform: 'translateY(' + dy + 'px) scale(.7)', opacity: 0.25 },
+          { transform: 'translateY(' + dy + 'px) scale(.82)', opacity: 0.55 },
           { transform: 'translateY(0) scale(1)', opacity: 1 },
         ], { duration: RISE.ms, delay: Math.min(RISE_STAGGER_MAX, i * RISE_STAGGER), easing: RISE.easing, fill: 'backwards' }));
       });
@@ -879,7 +934,71 @@
     function onPointer(e) { if (e.movementX || e.movementY || e.type === 'pointerdown') setKbd(false); }
     function onResize() { fitRail(); place(); showTip(null); }
     function onVeil() { close(); }
-    function onStatusClick() { openStatus('mouse'); }
+
+    // 狀態球：點一下＝暫停／繼續（settings-redesign.md §7 第 1 條）；長按、右鍵、左邊的小箭頭＝打開那一疊。
+    // 鏡頭關著（沒有手勢可以停）而且沒有暫停：點一下照舊是打開那一疊（開鏡頭的開關在裡面）
+    let statusMore = null;
+    function onStatusClick() {
+      if (held) { held = false; return; }
+      if (canPause()) { togglePause(); return; }
+      openStatus('mouse');
+    }
+    function togglePause() {
+      setOrbFocus(-1, false);
+      core.run('ui.lock'); // server 送 lock 事件：狀態球、那條光、紀錄一起變（叫出本身也一樣：只有人按才會執行）
+    }
+    function onStatusDown(e) {
+      if (e.button !== 0) return;
+      held = false;
+      clearTimeout(holdTimer);
+      holdTimer = setTimeout(() => { held = true; openStatus('hold'); }, HOLD_MS);
+    }
+    function onStatusUp() { clearTimeout(holdTimer); }
+    function onStatusMenu(e) { e.preventDefault(); clearTimeout(holdTimer); openStatus('hold'); }
+    function onStatusMore() { setOrbFocus(-1, false); openStatus('mouse'); }
+    function makeStatusMore() {
+      const b = el('button', 'o-status-more');
+      b.type = 'button';
+      b.id = 'o-status-more';
+      b.innerHTML = ICON('chevron');
+      b.setAttribute('aria-label', '鏡頭與手勢（打開）');
+      b.title = '鏡頭、手勢、最近（右鍵或長按狀態球也可以）';
+      b.addEventListener('click', onStatusMore);
+      return b;
+    }
+    // 狀態球的小字、圖示、說明：一個指示（暫停中／選／滑鼠／捲）優先，沒有的話是鏡頭的狀態
+    function paintStatus() {
+      const st = lastSt;
+      if (!st) return;
+      const s = $('#o-status');
+      const vs = visState(st);
+      const word = ind.state !== 'off' ? ind.word : RAIL_LABEL[vs] || vs;
+      setText($('#o-status-label'), word);
+      const how = canPause() ? (S.locked ? '點一下繼續' : '點一下暫停') : '點一下打開';
+      setAttr(s, 'aria-label', '鏡頭與手勢：' + (ind.state !== 'off' ? ind.word : st.label) + '（' + how + '；右鍵打開）');
+      setAttr(s, 'title', how + '手勢 · 右鍵、長按或左邊的箭頭：鏡頭與手勢');
+      if (!s.classList.contains('flash')) {
+        setGlyph(ind.state === 'paused' ? 'pause' : ind.state === 'engaged' ? MODE_GLYPH[ind.mode] || 'hand'
+          : st.vs === 'locked' ? 'pause' : st.on ? 'hand' : 'camera');
+      }
+      const hero = $('#o-hero-cam');
+      setData(hero, 'presence', ind.state);
+      const t = statusText(st);
+      setText($('#o-hero-cam-label'), t.label);
+      setText($('#o-hero-cam-sub'), t.sub);
+      const lbl = $('#o-cam-label');
+      if (lbl && open && open.kind === 'status') { setText(lbl, t.label); setText($('#o-cam-sub'), t.sub); }
+    }
+    // 時鐘下面那一列、狀態那一疊的標題：一個指示（暫停中／接手中）＞等鏡頭＞鏡頭的狀態
+    function statusText(st) {
+      if (ind.system) return { label: '暫停中', sub: ind.say + ' · 好了就自己繼續' }; // 鎖定、UAC、全螢幕遊戲（P3）
+      if (ind.state === 'paused') {
+        return { label: '暫停中', sub: ind.locked ? '手勢不做任何事 · ' + IND_().pauseHow(S.config, true) : '手回到鏡頭前就繼續' };
+      }
+      if (ind.state === 'engaged') return { label: '接手中：' + ind.word, sub: ind.edge ? '快出畫面了：往中間一點' : st.sub };
+      if (visState(st) === 'waiting') return { label: '等鏡頭', sub: S.camera.message + ' · 會自己再試，按 C 現在就試' };
+      return { label: st.label, sub: st.sub };
+    }
     function onOut() { core.reopenDrawer(); }
     function onGear() { close(); core.openSettings(); }
 
@@ -899,6 +1018,11 @@
         window.addEventListener('resize', onResize);
         $('#o-veil').addEventListener('click', onVeil);
         $('#o-status').addEventListener('click', onStatusClick);
+        $('#o-status').addEventListener('pointerdown', onStatusDown);
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => $('#o-status').addEventListener(t, onStatusUp));
+        $('#o-status').addEventListener('contextmenu', onStatusMenu);
+        if (!statusMore) statusMore = makeStatusMore();
+        $('#o-rail').insertBefore(statusMore, $('#o-orbs'));
         onHover($('#o-status'), () => setOrbFocus(-1, false));
         $('#o-out').addEventListener('click', onOut);
         $('#o-gear').addEventListener('click', onGear);
@@ -914,6 +1038,10 @@
         window.removeEventListener('resize', onResize);
         $('#o-veil').removeEventListener('click', onVeil);
         $('#o-status').removeEventListener('click', onStatusClick);
+        $('#o-status').removeEventListener('pointerdown', onStatusDown);
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((t) => $('#o-status').removeEventListener(t, onStatusUp));
+        $('#o-status').removeEventListener('contextmenu', onStatusMenu);
+        if (statusMore) statusMore.remove();
         $('#o-out').removeEventListener('click', onOut);
         $('#o-gear').removeEventListener('click', onGear);
         $('#o-rail').removeEventListener('mousemove', onRailMove);
@@ -945,10 +1073,14 @@
         if (opts.menu && S.config.actions[opts.menu]) openMenuById(opts.menu);
         else if (opts.status && !open) openStatus('boot'); // 啟動時：鏡頭狀態、手勢清單、「鏡頭開啟中」一眼看得到
         if (opts.animate) rise(); else { cancelAnims(); rootEl().classList.remove('is-sunk'); }
-        setTimeout(() => {
-          if (zone === 'stack' && rows[sel]) rows[sel].el.focus({ preventScroll: true });
-          else setOrbFocus(focusOrb);
-        }, 80);
+        // 焦點在叫出來的這一格就放好（輸入馬上有效，不等動畫）；原生視窗拿到焦點比較晚：下一格、80 ms 後再確認一次
+        const focusNow = () => {
+          const t = zone === 'stack' && rows[sel] ? rows[sel].el : railBtn(focusOrb);
+          if (t && document.activeElement !== t) t.focus({ preventScroll: true });
+        };
+        if (zone === 'stack' && rows[sel]) focusNow(); else setOrbFocus(focusOrb);
+        requestAnimationFrame(focusNow);
+        setTimeout(focusNow, 80);
       },
       hide() {
         close();
@@ -958,6 +1090,96 @@
       nudge() {
         if (reduce()) return;
         orbs.forEach((o, i) => setTimeout(() => pulse(o.slot, true), i * 45));
+      },
+
+      // ---------------------------------------------------------------- v0.4.0（P4）
+      // 一個指示（nav.js 的 part 'indicator' 叫）：狀態球的 data-presence＝那條光、橫幅的，同一個值
+      indicator(next) {
+        ind = next || ind;
+        const s = $('#o-status');
+        setData(s, 'presence', ind.state);
+        setData(s, 'mode', ind.mode);
+        setData(s, 'edge', ind.edge);
+        setData(s, 'locked', ind.locked ? 'true' : 'false');
+        paintStatus();
+      },
+
+      // 叫出來的那一下（[launcher] open_at）：焦點先放在哪一顆、說為什麼。叫出本身絕不執行任何東西；數字鍵照樣是第 N 顆。
+      // 用手叫出（source＝gesture｜simulate）：smart 遇到正在播＝媒體那一疊直接打開（焦點還在球上：捏住上下＝換一顆、往左＝進去）；
+      // 鍵盤（hotkey）：焦點圈、為什麼；滑鼠、系統匣、點那條光：只把焦點放過去（不打開、不跳字，免得點下去反而關掉）
+      preselect(source) {
+        const IND = window.GTIndicator;
+        if (!IND || !orbs.length) return null;
+        const hand = IND.HAND_SOURCES.includes(source);
+        const loud = hand || source === 'hotkey';
+        const opts = S.config.launcher_opts || {};
+        const ids = orbs.map((o) => o.a.id);
+        const media = orbs.filter((o) => o.slot.classList.contains('m-playing')).map((o) => o.a.id);
+        const pick = IND.pickOpenAt(opts.open_at || 'smart', { ids, last: lastOrbId(), media, hand,
+          playing: document.body.dataset.media === 'playing' });
+        why = pick.why && loud ? { index: pick.index, text: IND.WHY_TEXT[pick.why], until: performance.now() + 2600 } : null;
+        if (loud) setKbd(true);
+        if (pick.index === -1) {
+          openStatus('preview');
+          setOrbFocus(-1);
+          return pick;
+        }
+        if (open) close();
+        zone = 'rail';
+        if (pick.open) {
+          openStack({ kind: 'menu', orb: pick.index, page: [ids[pick.index]], expanded: null });
+          if (why) { // 那一疊的標題下面一行小字：為什麼是它
+            const chip = el('div', 'o-why');
+            chip.textContent = why.text;
+            const sub = $('#o-stack-head .o-stack-sub');
+            if (sub) sub.after(chip); else $('#o-stack-head').append(chip);
+          }
+        }
+        setOrbFocus(pick.index);
+        if (why && !open) showTip(pick.index);
+        return pick;
+      },
+
+      // 沒滑成的那一行字：狀態球左邊浮 1.5 秒（收成一條時由 nav.js 寫在那條光上）
+      say(text) {
+        let n = $('#o-say');
+        if (!n) {
+          n = el('div', 'o-say');
+          n.id = 'o-say';
+          n.setAttribute('role', 'status');
+          rootEl().append(n);
+        }
+        const r = $('#o-status-orb').getBoundingClientRect();
+        n.textContent = text;
+        n.style.setProperty('--ty', Math.round(r.top + r.height / 2) + 'px');
+        n.style.setProperty('--tx', Math.round(window.innerWidth - r.left + 12) + 'px');
+        n.classList.remove('is-on'); void n.offsetWidth; n.classList.add('is-on');
+        clearTimeout(sayTimer);
+        sayTimer = setTimeout(() => n.classList.remove('is-on'), 1500);
+        const s = $('#o-status');
+        s.classList.remove('is-miss'); void s.offsetWidth; s.classList.add('is-miss');
+        setTimeout(() => s.classList.remove('is-miss'), 900);
+      },
+
+      // 可以操作了嗎（A15）：焦點在那一格、看得到、點那裡點得到它（6.4：動畫可以繼續播，但輸入馬上有效）。
+      // settled＝還要那一顆的動畫走到只差一點點（< 12 px）：給「到位了沒」的量測
+      ready(settled) {
+        if (!S.visible || rootEl().classList.contains('is-sunk')) return false;
+        const t = zone === 'stack' && open && rows[sel] ? rows[sel].el : railBtn(focusOrb);
+        if (!t || document.activeElement !== t) return false;
+        const box = zone === 'stack' ? t : focusOrb === -1 ? $('#o-status') : railSlot(focusOrb);
+        const cs = getComputedStyle(box);
+        if (Number(cs.opacity) < 0.5) return false;
+        if (settled && cs.transform && cs.transform !== 'none' && Math.abs(new DOMMatrixReadOnly(cs.transform).m42) > 12) return false;
+        const r = t.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return !!hit && (hit === t || t.contains(hit));
+      },
+
+      // 現在捏著選的那一層（會捲的盒子）：選項那一疊、或球太多要捲的那一排
+      navList() {
+        if (zone === 'stack' && open) return $('#o-rows');
+        return $('#o-rail').classList.contains('is-crowded') ? $('#o-orbs') : null;
       },
 
       onKey(e) {
@@ -994,8 +1216,9 @@
           case 'ArrowDown':
           case 'ArrowUp': {
             e.preventDefault();
-            // 往下最後一站是「收起」（orbs.length）
+            // 往下最後一站是「收起」（orbs.length）；到頭再往那邊＝停在那裡、彈一下
             const next = k === 'ArrowDown' ? Math.min(orbs.length, focusOrb + 1) : Math.max(-1, focusOrb - 1);
+            if (next === focusOrb) { bump(focusOrb === -1 ? $('#o-status') : railSlot(focusOrb), k === 'ArrowDown' ? 1 : -1); break; }
             const was = !!open;
             setOrbFocus(next, !was);
             // 已經有一疊開著（像選單列）：移到別顆球就換成那顆的；不是選單的球（含「收起」）就把那一疊收起來
@@ -1008,7 +1231,7 @@
             break;
           }
           case 'Home': e.preventDefault(); setOrbFocus(0); break;
-          case 'End': e.preventDefault(); setOrbFocus(orbs.length - 1); break;
+          case 'End': e.preventDefault(); if (open) close(); setOrbFocus(orbs.length); break; // 最下面的「收起」：End → Enter
           case 'ArrowLeft':
           case 'Enter':
           case ' ': {
@@ -1037,26 +1260,26 @@
 
       status(st) {
         const s = $('#o-status');
-        setData(s, 'state', st.vs);
+        lastSt = st;
+        const vs = visState(st);
+        setData(s, 'state', vs);
         s.classList.toggle('has-hand', st.hand);
         s.classList.toggle('is-on', st.on);
-        setText($('#o-status-label'), RAIL_LABEL[st.vs] || st.vs);
-        setAttr(s, 'aria-label', '鏡頭與手勢：' + st.label);
-        if (!s.classList.contains('flash')) setGlyph(st.vs === 'locked' ? 'lock' : st.on ? 'hand' : 'camera');
-        setData($('#o-hero-cam'), 'state', st.vs);
-        setText($('#o-hero-cam-label'), st.label);
-        setText($('#o-hero-cam-sub'), st.sub);
+        setData($('#o-hero-cam'), 'state', vs);
+        paintStatus();
         if (open && open.kind === 'status') {
           const lbl = $('#o-cam-label');
           if (lbl) {
-            setData($('#o-cam'), 'state', st.vs);
+            setData($('#o-cam'), 'state', vs);
             $('#o-cam').classList.toggle('has-hand', st.hand);
-            setText(lbl, st.label);
-            setText($('#o-cam-sub'), st.sub);
+            const t = statusText(st);
+            setText(lbl, t.label);
+            setText($('#o-cam-sub'), t.sub);
             const priv = $('#o-cam-privacy');
             if (priv.hidden !== !st.privacy) priv.hidden = !st.privacy;
             const sw = $('#o-cam-switch');
             if (sw.dataset.on !== String(st.on) || sw.dataset.err !== String(S.camera.state === 'error')
+              || sw.dataset.wait !== String(IND_().camWaiting(S.camera))
               || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)
               || ((S.config.air_mouse || {}).enabled && airWord !== airSub(((S.config.air_mouse || {}).hotkey || []).join('+')))) renderStack(false);
           }

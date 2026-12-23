@@ -209,8 +209,13 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
 
 - **整張畫面**送進 MediaPipe：只有鏡像翻轉、換色彩順序，**沒有裁切、沒有只看某一塊、沒有縮小**；
   MediaPipe（VIDEO 模式）在整張畫面找手掌，再追蹤每隻手，跟丟了就回頭在整張畫面重找。
-- **永遠兩隻手**（`num_hands = 2`），不管有沒有開練習場。「只評估有綁的手勢」只是少算一些手勢規則，**兩隻手照樣追蹤**、
+- **預設兩隻手**（`num_hands = 2`），不管有沒有開練習場。「只評估有綁的手勢」只是少算一些手勢規則，**兩隻手照樣追蹤**、
   左右手照樣分好（`link.enabled_for` 只決定算哪些手勢，不決定看哪些手）。
+  比較慢的電腦可以寫 `[camera] num_hands = 1`（v0.4.0）：MediaPipe 只找一隻手，每一格的推論少三分之一左右
+  （開發機、真的 MediaPipe、兩隻手的照片：13 ms → 9.9 ms），代價是**雙手手勢比不出來**（`two.*`，包括預設的
+  「雙手張開停住＝手勢鎖」與空中滑鼠的「雙手張開停住＝停」）。不會默默失靈：設定的「手勢」頁最上面說哪幾個綁了動作、
+  現在不會有反應，每個雙手手勢標「只看一隻手：不會觸發」；練習場的雙手手勢也這樣說；狀態那一句多一段「只看一隻手」。
+  單手手勢、`left.`／`right.` 的綁定照常（那一隻手的左右照樣分得出來）。
 - 手有一部分出了畫面時，點照原樣送（可以在 0～1 外面），手勢庫才知道手正在滑出去。
 - **狀態球裡那顆圓只是畫面**：放大、跟著手走（看得清楚、快速滑動時看得出往哪衝），所以只畫一隻手。
   點開狀態球，下面的**小地圖**是整個鏡頭畫面：每隻手一個點（左／右），兩隻都看到時寫「看到 2 隻手」（截圖 `sidebar-coverage.jpg`）。
@@ -248,9 +253,17 @@ python -m gesture_toy.gestures.library --bench           # 每一格花多少時
 - **解析度是盡力而為**：鏡頭不接受指定的大小就用它自己的，狀態寫「整個畫面 1280×720（16:9，寬視野） · 這支鏡頭不支援 1024×768，
   已改用它預設的解析度」；已經是要的大小就不改（DirectShow 每改一次都要重建一次）。
 - **換後端**：先用 DirectShow，打不開或讀不到畫面就換 Media Foundation，再換 OpenCV 自己挑；log 寫用了哪一個。
-- **自動重試**：被別的程式佔用、還沒放開、沒畫面時，狀態寫「…，2 秒後自動重試（1/3）」；三次都不行才停下來（鏡頭錯誤），
-  寫原因和怎麼辦。關掉正在用鏡頭的程式（視訊會議、相機 App）之後，**按鏡頭開關（或 `C`）就是重試**；
-  一直這樣就換 `[camera] device` 的號碼。
+- **自動重試**：被別的程式佔用、還沒放開、沒畫面時，狀態寫「…，2 秒後自動重試（1/3）」。
+- **還是不行、或鏡頭執行緒丟了任何例外**（v0.4.0，`[camera] retry = true`，預設）：程式不掛，鏡頭**關著＋一句人話的原因**
+  （「鏡頭 #0 被別的程式用著（可能是視訊會議）…」；例外的英文只寫進 log），裝置放開（視訊會議用得到），
+  之後**每 30 秒安靜地再試一次**（狀態不閃）；視訊會議結束、睡眠回來就自己接上，跳一句「鏡頭開好了」。
+  **按鏡頭開關（或 `C`）＝馬上再試**。打開、設定解析度、讀取、放開、推論丟的例外都走這條（`test_camera_lifecycle.py` 的 A11）；
+  打得開但一推論就壞的，等第一格真的走完整條路才說「偵測中」（不會每 30 秒閃一次）。手部模型找不到、建不起來不自動重試
+  （要人處理）。`retry = false`＝0.3.0 的樣子：三次都不行就停下來（鏡頭錯誤），按鏡頭開關才重試；一直這樣就換 `[camera] device` 的號碼。
+- **太暗、太慢就說**（計畫 4.7）：鏡頭執行緒每秒算一次平均亮度（隔幾個像素取一個點、只留一個數字）、數送來的 fps；
+  太暗持續 3 秒，狀態那一句的最後多一段「太暗了：手會看不清楚，開個燈」，太慢（< 20 fps）則是「鏡頭有點慢（12 格／秒）：
+  滑慢一點、距離長一點」（打開時已經說過這支鏡頭慢就不再說）；好了 3 秒就拿掉，同一句 10 分鐘最多說一次（`capture.Hints`）。
+  門檻還沒在真鏡頭上量過。
 
 ## 怎麼判斷的
 
@@ -369,7 +382,7 @@ for ev in engine.update(frame):
 
 | 哪裡 | 做了什麼 | 測試 |
 |---|---|---|
-| `gestures/camera.py` | 整張畫面、永遠兩隻手（`num_hands=2`，`landmarker_options`）；每隻手的 21 個點**連深度 z**、左右手（已照 `[camera] mirror` 換成你的手）、信心分數，放在 `HandFrame`（`z`、`score`；`hands_from_result`） | `test_gesture_link.py::test_camera_frames_carry_depth_and_handedness_into_the_library`、`test_camera_coverage.py` |
+| `gestures/camera.py` | 整張畫面、預設兩隻手（`[camera] num_hands`，`landmarker_options`）；每隻手的 21 個點**連深度 z**、左右手（已照 `[camera] mirror` 換成你的手）、信心分數，放在 `HandFrame`（`z`、`score`；`hands_from_result`） | `test_gesture_link.py::test_camera_frames_carry_depth_and_handedness_into_the_library`、`test_camera_coverage.py` |
 | `gestures/link.py` | `to_frame()`：`HandTracker` 分好的左右手 → `Frame`（引擎 `mirrored=True`，所以練習場的「左手」跟引擎的 `left` 一定是同一隻）；`engine_config()`：`[gestures]` 的武裝、滑動數字＋`[gestures.params]`；`enabled_for()`：有綁的手勢（練習場＝全部） | `test_params_reach_the_engine`、`test_ok_needs_depth_and_gets_it_from_the_camera_path` |
 | `runtime.py` | 一個 runtime 一個 `GestureEngine`（自訂手勢的資料夾＝`paths.gestures_dir()`，`%APPDATA%\GestureToy\gestures\`）。鏡頭執行緒每一格先給 `HandTracker`（武裝動畫、沒滑成的原因、捏、指標、骨架），再給引擎；**只有引擎的 `fire` 會去執行動作**。兩個都在 `_det_lock` 裡（server 執行緒錄製、改設定也拿同一把）。綁定、參數、練習場開關一改就 `set_config`＋`set_enabled` | `test_one_swipe_fires_once`、`test_both_palms_lock_fires_once`、`test_enabled_set_follows_hot_reload_and_settings_save`、`test_practice_evaluates_everything_but_never_runs_anything` |
 | `gestures/registry.py` | 能綁的名字＝目錄的 id（連續的 `two.zoom`、`motion.pinch_drag` 不能綁）＋格式正確的 `custom.<id>`；舊名字對照（下表）與手指組合的 5 個別名；`left.`／`right.` 前綴（雙手的不行）；寫錯的手指組合有自己的錯誤訊息 | `test_registry_knows_every_catalog_gesture_and_the_old_names` |

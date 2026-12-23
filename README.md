@@ -1,6 +1,6 @@
 # GestureToy ✦ 生活啟動器
 
-> **測試版（Beta）· v0.3.0**：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
+> **測試版（Beta）· v0.4.0 開發中**（最近一個測試版是 v0.3.0）：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
 > 實驗室的空中滑鼠只用合成的手測過，還沒在真的 webcam 上試過**（門檻可能要依你的鏡頭與光線調：設定 → 手勢 → 滑動的靈敏度）。
 > 遇到問題請開 [issue](https://github.com/ChouYangEn/pc-gesture-toy/issues/new/choose)。 *Beta: works with mouse and keyboard;
 > webcam gestures are tested on synthetic hands only so far.*
@@ -14,8 +14,9 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
   CLI、網址（哪個瀏覽器、哪個帳號、無痕／有痕）、檔案、快捷鍵、媒體鍵與你自己的音樂都有表單；可以匯入匯出、每次存檔自動備份。
 - **一直都在，但不擋路**（Windows）：原生視窗永遠在最上層，收起時縮成螢幕右邊的一條光，滑鼠碰右邊停一下就展開、離開就收回；
   也可以整個藏到系統匣。
-- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝解鎖，之後 2.5 秒內往上滑叫出啟動器、左右揮切換虛擬桌面
-  （慢一點、短一點、滑出畫面上緣都算；靈敏度有「容易」（預設）、「一般」、「嚴格」）；
+- **鏡頭手勢**（選配，一鍵安裝）：張開手掌停 0.5 秒＝準備，之後 2.5 秒內往上滑叫出啟動器
+  （慢一點、短一點、滑出畫面上緣都算；靈敏度有「容易」（預設）、「一般」、「嚴格」）；預設只綁三個（兩種往上滑、雙手張開＝暫停），
+  其他照每一組工具的「建議的手勢」一個一個綁（例如左右揮＝切換虛擬桌面）；
   **70 個內建手勢**（讚、比 V、OK、握拳、畫圈、推、拉、揮手、雙手拉開，加上**伸出任幾根手指往上／左／右滑**…）
   都能綁任何動作，**也可以自己錄**（比 5 次就學會）；
   兩隻手各自綁不同的事、雙手張開停住＝手勢鎖；**練習場**看得到偵測到什麼，**手勢盒**用食指指、快速捏一下就執行。
@@ -23,6 +24,8 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
   選項很多時選到哪裡就捲到哪裡；往下拉到底是「收起」，快速捏一下就收起來。
 - **實驗室：空中滑鼠**（測試中、預設關）：食指尖移動電腦的游標，捏一下＝點。手離開鏡頭只是暫停，回來接著移；Esc、Ctrl+Alt+M、雙手張開停住才是停。
 - **一打開就能用**：啟動時側邊欄展開、狀態那一疊打開（鏡頭狀態、手勢），鏡頭套件與手部模型都在的話鏡頭直接打開（安裝版都包好了）。
+- **做好的工具組**（新裝的人）：首頁五顆球——媒體（含音量）、瀏覽器、視窗與桌面、截圖、我的；另外有給手勢用的「常用編輯」、選配的「簡報」。
+  每一項不用設定就能用，**預設開著的沒有一個會弄丟東西**（關分頁、關視窗、剪下都預設收起、要再按一次確認）；見下面「[預設的工具列](#預設的工具列新裝的人)」。
 - **全部是資料**：動作、選單、手勢綁定都在你自己的 `actions.toml`（`%APPDATA%\GestureToy\`），設定畫面寫的就是它，
   記事本改了存檔幾秒內也會自動套用。
 - **下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**：不用裝 Python、不用系統管理員；或從原始碼**雙擊 `start.bat`**，它會先檢查環境、缺什麼就說怎麼補。
@@ -44,6 +47,10 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 | 選單裡直接改（筆、右鍵） | 一鍵安裝鏡頭套件 | 安裝中 | 手勢盒：指＋捏 |
 |---|---|---|---|
 | ![筆](docs/screenshots/sidebar-pen.jpg) | ![要不要裝](docs/screenshots/camera-install.jpg) | ![安裝中](docs/screenshots/camera-install-progress.jpg) | ![手勢盒](docs/screenshots/gesture-box.jpg) |
+
+| 新增一個工具：一疊最下面「＋ 新增到這裡」 | ① 貼網址、按快捷鍵、選檔案 | ② 名字、放在哪裡 | ③ 推薦的手勢（還沒用掉、不容易誤觸） | ④ 試一次（不會真的開） |
+|---|---|---|---|---|
+| ![新增到這裡](docs/screenshots/wizard-entry.jpg) | ![第 1 步](docs/screenshots/wizard-1.jpg) | ![第 2 步](docs/screenshots/wizard-2.jpg) | ![第 3 步](docs/screenshots/wizard-3.jpg) | ![第 4 步](docs/screenshots/wizard-4.jpg) |
 
 | 設定 → 手勢：內建＋自己錄的 | 一個手勢：綁動作、分左右手、門檻 | 誤觸風險高的先問一次 |
 |---|---|---|
@@ -218,6 +225,7 @@ python run.py                          # 等於 python -m gesture_toy
 | 錄一個自己的手勢 | 「手勢」→「錄一個自己的手勢」：靜態姿勢或動作、取名、比 5 次（要開鏡頭）；完成後就跟內建的一樣能綁 |
 | 分享一整組、搬到另一台 | 「匯入／匯出、備份」：匯出全部（原樣，含註解）或一顆球（連同它裡面所有東西）；匯入 TOML 或 JSON，**先看差異**（新增、取代、首頁多了什麼、手勢、設定）再套用 |
 | 改壞了 | 同一頁的「備份」：每次存檔前自動備份，留最近 10 份，一鍵還原（還原前也會先備份） |
+| 一組現成的球（選配） | 「擴充組」：內建的（例如簡報遙控）或**匯入一個 .toml**（別人給的、自己寫的），先看預覽、按「加入這組」才加（你改過的不蓋）；寫法在 [docs/packs.md](docs/packs.md) |
 
 - **你的設定檔在 `%APPDATA%\GestureToy\actions.toml`**（macOS `~/Library/Application Support/GestureToy/`、Linux `~/.config/gesture-toy/`；
   `GESTURE_TOY_HOME` 或 `--config` 可以改）。旁邊是 `backups\`（備份）與 `icons\`（你上傳的圖）。
@@ -226,6 +234,10 @@ python run.py                          # 等於 python -m gesture_toy
 - 設定畫面寫回檔案時**保留你的註解與排版**（只改那一張表、那一個欄位），先寫暫存檔再換掉（不會留下半個檔案）。
   每次寫之前都用**跟讀檔同一個驗證器**檢查，有任何問題就整批不寫、把問題列給你。
 - 你同時用記事本改了檔案的話，設定畫面會說「在別的地方被改過了」並重新讀，不會蓋掉你手改的內容。
+
+### 整合別的程式（擴充組）
+
+- 另一個程式有自己的全域快速鍵？寫一個擴充組（開它＋送它的快速鍵，選配：讀它的按鍵檔、偵測它開著沒）匯入就好：[docs/packs.md](docs/packs.md)。
 
 ## 手改設定檔（進階）
 
@@ -337,8 +349,8 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
 
 - `type = "menu"` 的球：點了往左展開一疊選項（`items`）。選項裡又是 `menu` 的，會在原地**再往下展開一層**；
   再更深的會整疊換頁（上面有「‹ 返回」）。
-- 其他動作的球：點了直接執行（例如範例的「Windows 設定」、「截圖」）。
-- 球太多會自動縮小，再多就可以捲動；**4～7 顆最好看**——把相關的東西收進 `menu`，像範例那樣分成桌面、媒體、工具、網路。
+- 其他動作的球：點了直接執行（例如一顆只開記事本的球）。
+- 球太多會自動縮小，再多就可以捲動；**4～7 顆最好看**——把相關的東西收進 `menu`，像預設那樣分成媒體、瀏覽器、視窗與桌面、截圖、我的。
   選項（或球）多過畫面時，鍵盤、用手捏著選到哪裡就捲到哪裡：選到的那一列一定整個看得到，上一列、下一列露出一截，
   還有東西的那一邊淡出、旁邊的捲軸跟著動。
 - 球與選項的顏色是那個動作的 `color`，圖示是 `icon`。
@@ -468,7 +480,12 @@ window = "sidebar"   # sidebar＝右邊側邊欄 | app＝獨立小視窗 | fulls
 sidebar_width = 440
 layout = "orbs"      # orbs | grid
 open_on_start = true
-summon_hotkey = ["ctrl", "alt", "space"]   # [] 關掉
+# summon_hotkey = ["ctrl", "alt", "space"]   # 舊的寫法，照讀；現在寫在下面的 [hotkeys]
+
+[hotkeys]            # 全域快捷鍵集中在這裡（設定 →「操作與按鍵」會幫你寫、存之前先說撞到什麼）
+"ui.toggle" = ["ctrl", "alt", "space"]   # 叫出／收起；[] 關掉
+"ui.lock" = ["ctrl", "alt", "p"]         # 暫停全部手勢（預設不設）
+# "play-pause" = ["ctrl", "alt", "o"]    # 也可以給自己的動作；要有 Ctrl、Alt 或 Win
 
 [camera]
 enabled = true       # 啟動就開鏡頭（只在鏡頭套件與手部模型都在的時候；沒裝就照常啟動）。不要就寫 false
@@ -510,6 +527,31 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
   連網頁都拿不到影像——狀態球裡的骨架是用那 21 個點畫的。整個程式唯一會連網的是第一次下載模型。
   細節：[docs/security.md](docs/security.md)。
 
+### 預設的工具列（新裝的人）
+
+第一次啟動問一次要放哪幾組（之後在設定 →「內建工具組」隨時加、隨時拿掉）。內建工具組**不複製進你的設定檔**：
+新版本改了、加了項目你自動拿到，你收起、改名、排過的都留著；也可以「變成我自己的」（[docs/kits.md](docs/kits.md)）。
+
+| 球 | 預設開著的 | 預設收起（勾出來才有） |
+|---|---|---|
+| 🎵 媒體（含音量） | 播放／暫停、上下首、倒退快轉、按 YouTube 自己的「略過」、換控制的播放器、大小聲、靜音（[docs/media.md](docs/media.md)） | 播放速度 |
+| 🌐 瀏覽器 | 上一頁／下一頁（滑鼠側鍵，送到游標底下的視窗）、重新整理、新分頁、上／下一個分頁、重開分頁、放大／縮小／100%、網址列、找字、捲一頁 | ⚠ 關掉分頁、新視窗、無痕視窗、下載清單、全螢幕 |
+| 🖥 視窗與桌面 | 顯示桌面、所有視窗、切到上一個程式、靠左／靠右、最大化、還原／最小化、上／下一個桌面、搬到另一螢幕 | 新的桌面、⚠ 關掉這個桌面、⚠ 關閉視窗 |
+| ✂ 截圖 | 截一塊、整個螢幕到剪貼簿、整個螢幕存成檔案、這個視窗到剪貼簿 | 截圖的資料夾、錄影、錄下剛剛 30 秒、Game Bar（Xbox Game Bar） |
+| ⭐ 我的 | 你自己的：種子放了下載、文件、YouTube、搜尋當例子 | |
+| （不佔一顆球）常用編輯 | 複製、貼上、復原、重做、全選——給手勢用（「操作與按鍵」綁） | ⚠ 剪下、存檔 |
+| （選配，預設沒開）簡報 | 從頭放映、下一張、上一張、黑畫面、結束 | 從這一張放映、白畫面 |
+
+- **鍵送到你原本在用的那個視窗**：從啟動器按，它先收起、等自己真的不見、把焦點還給你原本的視窗才送（截圖裡不會有它）；用手勢觸發的直接送。
+- **瀏覽器、簡報的鍵只送給瀏覽器（簡報軟體）**：Ctrl+W、F5 在別的程式裡是別的意思。最前面不是 → 不送、說為什麼（「現在最前面的不是瀏覽器（是 notepad）」）。
+  用瀏覽器核心的 app 的人：`[kits.browser] any_app = true`。
+- ⚠＝有後果：預設收起；勾出來之後從啟動器按要 3 秒內再按一次，兩次之間至少 2 秒。
+- 每一組有「建議的手勢」（例如食指往左／右滑＝上一頁／下一頁、比 V 停住＝截一塊），**預設一個都不綁**：設定 → 內建工具組 → 那一組 →「綁上」。
+
+| 瀏覽器 | 視窗與桌面 | 截圖 | 常用編輯（拉到首頁） | 簡報（開了之後） |
+|---|---|---|---|---|
+| ![瀏覽器](docs/screenshots/kit-browser.jpg) | ![視窗與桌面](docs/screenshots/kit-windows.jpg) | ![截圖](docs/screenshots/kit-capture.jpg) | ![編輯](docs/screenshots/kit-edit.jpg) | ![簡報](docs/screenshots/kit-slides.jpg) |
+
 ## 手勢
 
 預設綁好的幾個（其他 60 多個與你錄的，在「設定 → 手勢」綁）：
@@ -518,7 +560,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 |---|---|---|
 | ✋ 武裝 | 對著鏡頭**張開手掌（五指打開）停住 0.5 秒**；狀態球的黃色圈會跑滿、變綠 | 之後 2.5 秒內的滑動才算數 |
 | ↑ 上滑 | 武裝後，手**由下往上**滑一段（大約一個手掌、9～10 公分，1 秒內；不用很快，滑出畫面上緣也算，手指可以放鬆） | 叫出選單（把視窗拉到最前面） |
-| ← → 左右揮 | 武裝後，手**往左／往右**揮一段（一個多手掌） | 切換到上一個／下一個虛擬桌面（Ctrl+Win+←／→） |
+| ← → 左右揮 | 武裝後，手**往左／往右**揮一段（一個多手掌） | **0.4.0 預設不綁**（伸懶腰就切桌面）；設定 → 內建工具組 → 視窗與桌面「綁上」＝上／下一個虛擬桌面（0.3.0 的預設） |
 | ✌️↑ 比 V 往上滑 | **比 V（食指＋中指）停一下（0.2 秒）**，快速往上滑；不必先張開手掌 | 叫出選單（跟上滑一樣） |
 | ✋✋ 雙手張開停住 | **兩隻手都張開、停住 1 秒** | 手勢鎖：鎖著時任何手勢都不做事（隱私、不想被誤觸），再比一次解開；狀態球會變成一把鎖 |
 | 🤏 捏 | 拇指尖碰食指尖再放開 | 只在**手勢盒**裡用：食指尖是指標，停在哪一格就亮哪一格，快速捏一下＝執行（捏住不放、捏著拖都不算） |
@@ -599,7 +641,7 @@ swipe_time = 0.45    # 而且要在幾秒內滑完
 - **虛擬桌面**：啟動器視窗在哪個桌面，叫出時 Windows 可能會跳回那個桌面。想讓它在每個桌面都出現：
   `Win + Tab` → 在 GestureToy 視窗上按右鍵 →「在所有桌面上顯示這個視窗」（視窗開著就一直有效）。
 - **送不到系統管理員權限的視窗**：前景是「以系統管理員身分執行」的程式時，Windows（UIPI）會擋掉模擬按鍵。
-- 全域快捷鍵如果被別的程式佔用，網頁會跳出提示；改 `[app] summon_hotkey`。
+- 全域快捷鍵如果被別的程式佔用，網頁會跳出一句中文（是哪一組、做什麼的）：設定 →「操作與按鍵」換一組，或關掉那個程式之後按「重試」。
 - **側邊欄貼齊在開發環境沒辦法實測**：位置用 `SystemParametersInfo(SPI_GETWORKAREA)`（暫時切成 per-monitor DPI）
   算、用 `SetWindowPos` 搬，並扣掉 Windows 10／11 視窗四周看不見的邊框；這些呼叫順序用假的 user32 測過，
   但真的螢幕、真的縮放（125%、150%）、Edge／Chrome app 視窗能縮到多窄，要在 Windows 上看。
@@ -626,9 +668,12 @@ gesture_toy/
   selftest.py        --selftest：檢查這一份程式本身（打包好的 exe 建完就跑它）
   config.py          設定檔讀取與驗證（一次列出所有錯誤）；手勢綁定只在 Config.resolve_binding 查
   settings.py        設定畫面的寫入：tomlkit 保留註解、同一個驗證器、樂觀鎖、備份、匯入匯出
+  packs.py           擴充組（內建的 config/packs、你匯入的 packs/）：讀、存、按鍵檔只讀對照表裡的 key、偵測只給畫面；「加入這組」寫檔在 settings.add_pack
   icons.py           自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
   camera_install.py  一鍵安裝鏡頭套件（固定的 pip argv、進度事件）
   actions.py         動作分派：只認 id（HTTP、手勢、快捷鍵共用）
+  kits.py            內建工具組（config/kits/：媒體、聲音、瀏覽器、視窗與桌面、截圖、編輯、簡報）與「執行之後」（docs/kits.md）
+  kitsend.py         工具組的鍵送給誰：從啟動器按先讓開、把焦點還回去；滑鼠側鍵（上一頁／下一頁）；只有一個桌面時說一聲
   runtime.py         把設定、平台、鏡頭、偵測器、事件、外殼綁在一起
   server.py          本機 server（Host／token／Origin 檢查、請求大小上限、SSE）
   events.py          事件匯流排（執行緒 → 網頁）
@@ -645,14 +690,18 @@ gesture_toy/
   web/               index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                      settings.js（設定）＋practice.js（練習場、手勢盒）＋fingers.js（手指組合的選擇器，兩邊共用）＋
                      nav.js（用手操作的焦點圈、空中滑鼠的橫幅）＋lab.js（設定裡的「用手操作工具列」「實驗室」）＋
-                     perf.js（設定裡的「效能」）、icons.js（原生，沒有 build）
+                     perf.js（設定裡的「效能」）＋packs.js（設定裡的「擴充組」）＋media.js（媒體球的「正在播放」與卡片）、
+                     icons.js（原生，沒有 build）
 config/actions.example.toml   範例（第一次啟動時複製成你的設定）
+config/kits/                  內建工具組（開著＝每次啟動從這裡讀，不複製進你的設定；docs/kits.md）
+config/packs/                 內建的擴充組（選配的一顆球，例如 slides.toml；設定 →「擴充組」→「加入這組」）
 tests/               pytest（不需要鏡頭、不送真的按鍵、不開真的視窗）
 tools/               start.ps1、autostart.ps1、screenshots.cjs、build-installer.bat（自己建 exe 與安裝程式）、perf_report.py（量哪裡花時間）
 start.bat            雙擊啟動（先檢查環境；沒有 Python 3.11～3.15 會問要不要裝 3.12）；start-camera.bat 連鏡頭一起
 packaging/           PyInstaller spec、瘦身規則、入口、圖示、授權清單；Inno Setup 安裝程式（gesture_toy.iss、build.ps1、smoke_test.ps1）（docs/build.md）
 .github/workflows/   windows.yml：Windows 上跑測試、start.bat check、建 exe 並自我檢查、包安裝程式並實際裝／升級／解除安裝、發 prerelease
-docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（安裝程式與 CI）、gestures.md（手勢目錄）、screenshots/
+docs/                research.md、security.md、trial-week.md、roadmap.md、build.md（安裝程式與 CI）、gestures.md（手勢目錄）、
+                     packs.md（擴充組的寫法與匯入）、screenshots/
 ```
 
 ## 開發
@@ -690,7 +739,7 @@ Click an orb and its items fan out to the left: hotkeys, CLI tools, URLs (in a c
 folders and programs. Everything is data in your own `actions.toml`, editable from a built-in settings screen.
 Optionally, a webcam lets you trigger the same actions with hand gestures (70 built-in gestures including finger-combination
 swipes, two hands with per-hand bindings, plus gestures you record yourself), pinch to move through the orbs, and a
-practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.3.0)**: mouse, keyboard and
+practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.4.0 in development; the latest test build is v0.3.0)**: mouse, keyboard and
 settings are well tested; the webcam features are tested on synthetic hands only so far. Mouse and keyboard work fully without a
 camera. It is an experiment: success means it is still running a week later.
 

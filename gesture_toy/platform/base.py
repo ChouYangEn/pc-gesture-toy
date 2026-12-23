@@ -35,6 +35,24 @@ class PlatformError(RuntimeError):
     """平台層做不到的事（找不到程式、Win32 呼叫失敗…）。訊息要能直接給人看。"""
 
 
+FULLSCREEN_STATES = ("none", "video", "game")      # fullscreen_state()：一般｜全螢幕的影片、簡報｜獨佔全螢幕（遊戲）
+SESSION_EVENTS = ("lock", "unlock", "sleep", "resume")  # listen_session() 的 callback 收到的
+
+
+@dataclass(frozen=True)
+class Foreground:
+    """啟動器出現之前在最前面的那個視窗（v0.4.0，P3；docs/plans/v040-contract.md）。
+
+    **只在需要時讀、不記錄、不寫檔、不進 log**（標題、路徑是隱私）：瀏覽器組的「最前面是不是瀏覽器」（P5／P6）、
+    「加我剛剛在用的程式」（P8）、執行完把焦點還回去（S-A）。"""
+
+    exe: str                       # 執行檔名，小寫（"chrome.exe"）；讀不到＝""
+    title: str = ""                # 視窗標題（只給畫面當下顯示）
+    path: str = ""                 # 執行檔的完整路徑（「加我剛剛在用的程式」）；讀不到（系統管理員、商店 app）＝""
+    elevated: bool | None = None   # 權限比 GestureToy 高（送鍵會被 Windows 默默丟掉）；不知道＝None
+    handle: int = 0                # 平台自己認得的視窗代號（restore_foreground 用）；dry-run 是 0
+
+
 class Platform(ABC):
     name = "abstract"
     dry_run = False
@@ -75,6 +93,46 @@ class Platform(ABC):
 
     def is_window_foreground(self, title: str) -> bool:
         return False
+
+    # ---- v0.4.0：系統與前景（P3 實作 Windows；docs/plans/v040-contract.md「P3」）----
+    # 預設＝「不支援／不知道」：回 None 或 False，呼叫的人一定要處理（說「讀不到」、不送出），不能當成成功。
+    def last_foreground(self) -> Foreground | None:
+        """啟動器出現之前在最前面的視窗（不是 GestureToy 自己的）。不知道回 None。"""
+        return None
+
+    def restore_foreground(self, fg: Foreground) -> bool:
+        """把 ``fg`` 叫回前景（送快捷鍵給原本的視窗之前；3.3）。做到了回 True。"""
+        return False
+
+    def show_without_focus(self, title: str) -> bool:
+        """顯示標題是 ``title`` 的視窗但不搶焦點（手勢、碰邊叫出時；3.3）。做到了回 True。"""
+        return False
+
+    def elevated_at(self, x: int, y: int) -> bool | None:
+        """實體像素 (x, y) 底下的視窗權限比我們高嗎（空中滑鼠按下前問；4.10）。不知道回 None。"""
+        return None
+
+    def fullscreen_state(self) -> str | None:
+        """前景是不是全螢幕：:data:`FULLSCREEN_STATES` 之一；不知道回 None。"""
+        return None
+
+    def secure_desktop(self) -> bool | None:
+        """現在是不是安全桌面（UAC 的確認畫面、鎖定畫面）：是的話空中滑鼠暫停。不知道回 None。"""
+        return None
+
+    def listen_session(self, callback: Callable[[str], None]) -> Callable[[], None] | None:
+        """工作階段的通知：鎖定／解鎖、睡眠／喚醒（:data:`SESSION_EVENTS`），在別的執行緒呼叫 ``callback``。
+        回傳停止用的函式；不支援回 None。"""
+        return None
+
+    def desktop_count(self) -> int | None:
+        """有幾個虛擬桌面（視窗與桌面組「只有一個桌面」的說明；1.6 ⟂）。不知道回 None。"""
+        return None
+
+    # ---- 別的程式開著嗎（擴充組的偵測，gesture_toy/packs.py）----
+    def has_window(self, titles: Sequence[str]) -> bool | None:
+        """有沒有一個最上層視窗，標題**完全是** ``titles`` 其中一個。只看標題，不碰那個程式。不支援回 None（不知道）。"""
+        return None
 
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
                        sidebar_width: int = 440) -> str:

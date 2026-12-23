@@ -1,0 +1,49 @@
+# GestureToy 內建工具組：媒體（kit.media）
+#
+# 內建工具組＝一顆做好的球。跟擴充組（config/packs）同一種寫法、同一個驗證器，差別是：**不複製進你的設定**——
+# 你的設定只記開了哪幾組（[kits] enabled）、你改了什麼（[kits.media]、[kits.item."<id>"]），內容每次啟動從這個檔讀，
+# 所以新版本改了、加了項目你自動拿到，你改過的地方不會被蓋掉。寫法與規矩：docs/kits.md。
+#
+# 這一組的項目直接收 GestureToy 內建的媒體動作（media.*，docs/media.md）：控制正在播的那一個（YouTube、Spotify…），
+# 不必切過去；同一件事只有一個 id（契約 7.2）。音量、麥克風是「聲音」那一組（kit.sound），開著的話放在這一顆的最後面。
+# 打開這一顆：最上面是「正在播放」的卡片（縮圖、標題、時間軸、控制誰、YouTube 的「略過」），聲音開著的話卡片最下面多兩列
+# （音量滑桿、麥克風）；都在 web/media.js。播放器不支援的按鈕是灰的、按了說為什麼（沒送出，不是錯誤）。
+# 這一組自己的選項：[kits.media] thumbnail = false＝卡片不顯示縮圖（只顯示程式的名字）。
+# 控制誰、倒退快轉幾秒、退回快捷鍵、「略過」：設定 →「媒體與聲音」（[media]）。
+
+[pack]
+id = "media"
+name = "媒體"
+summary = "播放、上下首、倒退快轉、略過、換播放器（＋音量）"
+menu = "kit.media"
+
+[pack.suggested_bindings]
+# 建議的手勢（預設一個都不綁；設定 → 內建工具組 → 媒體，一個一個按「綁上」）
+"pose.thumbs_up" = "media.play_pause"           # 比讚：播放／暫停
+"fingers.1000.swipe_right" = "media.next"       # 食指向右滑：下一首
+"fingers.1000.swipe_left" = "media.prev"        # 食指向左滑：上一首
+"motion.circle_cw" = "media.seek_forward"       # 順時針畫圈：快轉
+"motion.circle_ccw" = "media.seek_back"         # 逆時針畫圈：倒退
+
+[kit]
+order = 10
+home = true                 # 開的時候放在首頁
+default = true              # 新使用者預設開著（第一次啟動的選擇預設打勾）
+version = "0.4.0"
+# 改播放速度：多數播放器不支援（支援的卡片才顯示那一列），預設收起（設定裡勾出來）
+hidden = ["media.faster", "media.slower", "media.speed_reset"]
+
+[launcher]
+items = ["kit.media"]
+
+[[actions]]
+id = "kit.media"
+type = "menu"
+label = "媒體"
+icon = "music"
+color = "#f472b6"
+category = "媒體"
+hint = "控制正在播的那一個（YouTube、Spotify…），不必切過去"
+items = ["media.play_pause", "media.prev", "media.next", "media.seek_back", "media.seek_forward",
+         "media.press_skip", "media.target_next", "media.faster", "media.slower", "media.speed_reset",
+         "kit.sound"]

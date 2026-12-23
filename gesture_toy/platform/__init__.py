@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import os
 
-from .base import CommandResult, Platform, PlatformError
+from .base import CommandResult, Foreground, Platform, PlatformError
 from .dryrun import DryRunPlatform
 
 log = logging.getLogger(__name__)
 
-__all__ = ["CommandResult", "Platform", "PlatformError", "DryRunPlatform", "get_platform"]
+__all__ = ["CommandResult", "Foreground", "Platform", "PlatformError", "DryRunPlatform", "get_platform"]
 
 
 def get_platform(dry_run: bool = False) -> Platform:

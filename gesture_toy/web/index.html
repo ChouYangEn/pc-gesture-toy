@@ -12,6 +12,14 @@
   <link rel="stylesheet" href="/static/settings.css">
   <link rel="stylesheet" href="/static/practice.css">
   <link rel="stylesheet" href="/static/nav.css">
+  <link rel="stylesheet" href="/static/media.css">
+  <!-- v0.4.0 的每一包自己的樣式（P0 先放空殼；docs/plans/v040-contract.md「網頁的掛載點」） -->
+  <link rel="stylesheet" href="/static/kits.css">
+  <link rel="stylesheet" href="/static/controls.css">
+  <link rel="stylesheet" href="/static/wizard.css">
+  <link rel="stylesheet" href="/static/myfiles.css">
+  <link rel="stylesheet" href="/static/guide.css">
+  <link rel="stylesheet" href="/static/calibrate.css">
   <!-- 順序有意義：layout 先登記，app.js 最後跑（defer 會照順序） -->
   <script src="/static/icons.js" defer></script>
   <script src="/static/grid.js" defer></script>
@@ -22,6 +30,17 @@
   <script src="/static/nav.js" defer></script>
   <script src="/static/lab.js" defer></script>
   <script src="/static/perf.js" defer></script>
+  <script src="/static/packs.js" defer></script>
+  <script src="/static/media.js" defer></script>
+  <!-- v0.4.0 的每一包（window.GTParts；app.js 叫它們）：P0 先放空殼，各包只改自己的檔 -->
+  <script src="/static/kits.js" defer></script>
+  <script src="/static/controls.js" defer></script>
+  <script src="/static/wizard.js" defer></script>
+  <script src="/static/myfiles.js" defer></script>
+  <script src="/static/onboarding.js" defer></script>
+  <script src="/static/log.js" defer></script>
+  <script src="/static/help.js" defer></script>
+  <script src="/static/calibrate.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body class="is-shown is-booting" data-layout="orbs">
@@ -65,6 +84,7 @@
     <section class="o-stack" id="o-stack" aria-label="選項">
       <header class="o-stack-head" id="o-stack-head"></header>
       <ol class="o-rows" id="o-rows"></ol>
+      <footer class="o-stack-foot" id="o-stack-foot"></footer>
     </section>
 
     <nav class="o-rail" id="o-rail" aria-label="啟動器">
@@ -212,6 +232,9 @@
 
   <!-- 原生視窗收起來時：右邊中間的一小條光。點它（或滑鼠碰螢幕右邊停一下）就展開 -->
   <button class="edge-strip" id="edge-strip" type="button" aria-label="展開 GestureToy" title="GestureToy"><span></span></button>
+
+  <!-- v0.4.0 的每一包自己的畫面（精靈、導覽、小抄、校正…）：疊在設定、練習場上面，toast、對話框下面 -->
+  <div class="parts-layer" id="parts-layer"></div>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 

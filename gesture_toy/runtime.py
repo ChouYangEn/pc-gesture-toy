@@ -17,8 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import __version__, paths
+from . import __version__, hooks, paths
 from . import config as configmod
+from . import packs as packmod
 from .actions import ActionResult, Dispatcher
 from .config import Config, ConfigError
 from .events import EventHub
@@ -59,6 +60,7 @@ SKIP_WHY = {
     "nav": "這隻手正在操作工具列",
     "cooldown": "剛觸發過，還在冷卻",
 }
+PACK_POLL = 2.0                  # 擴充組的程式開著嗎：最多每幾秒問一次（只問視窗標題）
 MISS_FIELDS = ("direction", "distance", "palms", "need", "seconds", "limit", "max_time", "short_cm", "held")  # miss 事件帶給網頁的數字
 
 
@@ -107,6 +109,13 @@ class Runtime:
         self.hub = EventHub()
         self.dispatcher = Dispatcher(platform, self, lambda: self.config)
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="action")
+        # 媒體控制（gesture_toy/media）：第一次用到才連 Windows 的媒體控制；有變化（換歌、暫停）推 media 事件
+        from . import media as mediamod
+
+        self.media = mediamod.make(platform, cfg.media, publish=self.hub.publish,
+                                   listening=lambda: self.hub.client_count > 0,
+                                   media_menus=lambda: mediamod.media_orbs(self.config))
+        self.dispatcher.media = self.media
 
         self.perf = PerfMonitor()  # 每一段花多久（設定的「效能」頁、--perf；gesture_toy/perf.py）
         # 鏡頭一次只有一個：開、關、重開都拿著這把鎖做完（關＝叫停＋等它放開裝置），中間不會有別人插進來開第二個
@@ -155,6 +164,11 @@ class Runtime:
             model_path=lambda: self.config.camera.model_path, on_done=self.camera_on,
         )
 
+        # 擴充組（內建的 config/packs＋你匯入的 packs/；匯入、拿掉時 reload_packs）與偵測的結果（只給畫面用）
+        self.packs = packmod.load_all()
+        self.pack_status: dict[str, bool | None] = {}
+        self._pack_polled = float("-inf")
+
         self.shell = None    # 原生視窗的外殼（shell/webview.py）；None＝瀏覽器視窗（下面的老路）
         self.panel = "none"  # 網頁現在開著哪個大畫面：none｜settings｜practice｜box（外殼看這個決定要不要自動收起）
 
@@ -163,6 +177,9 @@ class Runtime:
         self._hotkey_stop = None
         self.hotkey_error = ""
         self._config_mtime = self._mtime()
+
+        # v0.4.0 的每一包（gesture_toy/hooks.py；docs/plans/v040-contract.md「掛載點」）：放在最後，它們拿得到上面的全部
+        self.ext = hooks.load(self)
 
     # ------------------------------------------------------------ 基本
 
@@ -179,7 +196,7 @@ class Runtime:
         return {
             "version": __version__,
             "title": WINDOW_TITLE,
-            "config": self.config.public(),
+            "config": self.config_public(),
             "camera": self.camera_state,
             "camera_supported": ok,
             "camera_unsupported_reason": why,
@@ -197,7 +214,36 @@ class Runtime:
             "locked": self.locked,
             "panel": self.panel,
             "air_mouse": self.air_public(),
+            # v0.4.0：每一包自己的狀態放在最上層，key＝它的名字（presence、system…；hooks.CORE_KEYS 擋撞名）
+            **self.ext.public(),
         }
+
+    # ------------------------------------------------------------ 擴充組（gesture_toy/packs.py）
+
+    def config_public(self) -> dict[str, Any]:
+        """給網頁的設定＋擴充組偵測的結果（球的說明寫「執行中」、沒在跑時「開它」標亮）。設定本身不動。"""
+        return packmod.decorate(self.config.public(), self.packs, self.pack_status)
+
+    def poll_packs(self, now: float | None = None) -> bool:
+        """server 的監看迴圈每秒叫一次；最多每 PACK_POLL 秒真的問一次平台。變了才推 ``packs`` 事件給網頁。"""
+        now = time.monotonic() if now is None else now
+        if now - self._pack_polled < PACK_POLL:
+            return False
+        self._pack_polled = now
+        status = packmod.status_of(self.packs, self.config, self.platform)
+        if status == self.pack_status:
+            return False
+        self.pack_status = status
+        self.hub.publish({"type": "packs", "packs": status, "config": self.config_public()})
+        return True
+
+    def packs_public(self) -> list[dict[str, Any]]:
+        return packmod.listing(self.packs, self.config, self.pack_status)
+
+    def reload_packs(self) -> None:
+        """匯入或拿掉一組之後：重讀內建＋你匯入的擴充組（偵測下一輪就跟上）。"""
+        self.packs = packmod.load_all()
+        self._pack_polled = float("-inf")
 
     def start(self) -> None:
         self._register_hotkey()
@@ -210,6 +256,11 @@ class Runtime:
                 self.camera_on()
             else:  # 照常啟動：狀態球說「未安裝」，按鏡頭開關一鍵安裝（跟以前一樣）
                 log.info("啟動時不開鏡頭：%s", why)
+        self.ext.call("start")
+
+    def poll_extensions(self, now: float | None = None) -> None:
+        """server 的監看迴圈每秒叫一次：每一包自己決定多久真的做一次（hooks.Extension.poll）。"""
+        self.ext.call("poll", time.monotonic() if now is None else now)
 
     def camera_ready(self) -> tuple[bool, str]:
         """啟動就開鏡頭的條件：鏡頭套件裝好了、手部模型已經在本機（安裝版包在裡面）。啟動時不會為了它連網下載。"""
@@ -223,7 +274,9 @@ class Runtime:
         return True, ""
 
     def shutdown(self) -> None:
+        self.ext.call("shutdown")  # 先讓每一包收尾（放開按著的鍵、停掉自己的執行緒），再關空中滑鼠、鏡頭
         self.air_mouse_stop("shutdown")
+        self.media.close()
         self.camera_off()
         if self._hotkey_stop:
             self._hotkey_stop()
@@ -269,6 +322,7 @@ class Runtime:
             time.sleep(step)
 
     def ui_show(self, menu: str | None = None, source: str = "ui") -> None:
+        self.ext.call("on_ui", "show", source)  # 還沒搶焦點：P3 在這裡記下 last_foreground
         # 手勢叫的、可是已經開著（例如上滑）：畫面不會變，網頁要另外給一個「收到了」（球閃一下、紀錄說「選單已經開著」）
         already = menu is None and source == "gesture" and self._showing()
         was = self.ui_visible
@@ -311,6 +365,7 @@ class Runtime:
         return self.ui_visible and self.hub.client_count > 0
 
     def ui_hide(self, source: str = "ui") -> None:
+        self.ext.call("on_ui", "hide", source)
         was = self.ui_visible
         self.ui_visible = False
         if was:
@@ -338,14 +393,23 @@ class Runtime:
         if self.panel != "none":
             self._sync_engine()  # 練習場收起來了：回到只評估有綁的；叫出來：又是全部
 
-    def _skip_reason(self, action_id: str | None, source: str = "gesture") -> str | None:
-        """這個綁定現在為什麼不執行（None＝照常執行）。設定畫面自己的「試試」（source＝simulate）照舊會執行。"""
+    def _skip_reason(self, action_id: str | None, source: str = "gesture", hand: str | None = None) -> str | None:
+        """這個綁定現在為什麼不執行（None＝照常執行）。設定畫面自己的「試試」（source＝simulate）照舊會執行。
+        核心的原因先查；再問每一包（手在忙、遊戲中…；hooks.Extension.skip_reason）。"""
         panel = self.panel_shown()
         if panel == "practice" or (panel == "settings" and source != "simulate"):
             return panel
         if self.locked and action_id != "ui.lock":
             return "lock"
+        if action_id:
+            return self.ext.first("skip_reason", action_id, source, hand)
         return None
+
+    def skip_text(self, code: str | None) -> str:
+        """不執行的原因的人話：核心的 SKIP_WHY，再來是每一包自己的（比 code 不比字）。"""
+        if not code:
+            return ""
+        return SKIP_WHY.get(code) or self.ext.skip_text(code)
 
     def ui_toggle(self, source: str = "ui") -> None:
         if self.shell is not None:
@@ -378,15 +442,24 @@ class Runtime:
     # ------------------------------------------------------------ 動作
 
     def run_action(self, action_id: str, source: str = "ui", fire_id: int | None = None) -> ActionResult:
-        result = self.dispatcher.run(action_id, source)
+        action = self.config.action(action_id)
+        # v0.4.0：每一包可以在執行之前說「這次不送」（最前面不是瀏覽器、系統管理員的視窗…）＝沒送出，不是錯誤
+        why = self.ext.first("before_action", action, source) if action is not None else None
+        if why:
+            result = ActionResult(ok=False, action_id=action.id, label=action.label, action_type=action.type,
+                                  source=source, message=str(why), dry_run=self.platform.dry_run, skipped=True)
+        else:
+            result = self.dispatcher.run(action_id, source)
         if fire_id is not None:
             self.perf.action_done(fire_id)  # 手勢觸發的：判完 → 動作做完花多久
         if not result.ok:
-            log.info("動作 %s 沒做成（來源 %s）：%s", action_id, source, result.message)
+            log.info("動作 %s %s（來源 %s）：%s", action_id, "沒送出" if result.skipped else "沒做成", source,
+                     result.message)
         ev = result.public()
         if ev.get("output") and len(ev["output"]) > 4000:
             ev["output"] = ev["output"][:4000] + "\n…"
         self.hub.publish({"type": "action", **ev})
+        self.ext.call("after_action", result, source)
         return result
 
     def handle_gesture(self, gesture: str, source: str = "gesture", blur: bool = False,
@@ -402,20 +475,20 @@ class Runtime:
         gesture = registry.canonical(gesture)
         action_id = self.config.resolve_binding(gesture, hand)
         action = self.config.action(action_id) if action_id else None
-        why = skip or self._skip_reason(action_id, source)
+        why = skip or self._skip_reason(action_id, source, hand)
         practice = why == "practice"
         locked = self.locked and action_id != "ui.lock"
         name = self.gesture_name(gesture)
         self.hub.publish({
             "type": "gesture", "gesture": gesture, "name": name, "hand": hand,
             "action": action_id, "label": action.label if action else "", "source": source, "blur": blur,
-            "practice": practice, "locked": locked, "suppressed": why, "why": SKIP_WHY.get(why or "", ""),
+            "practice": practice, "locked": locked, "suppressed": why, "why": self.skip_text(why),
         })
         if not action_id:
             return action_id
         if why:
             log.info("%s%s被略過：%s（綁的是 %s）", {"left": "左手", "right": "右手"}.get(hand or "", ""), name,
-                     SKIP_WHY.get(why, why), action_id)
+                     self.skip_text(why) or why, action_id)
         else:
             self.executor.submit(self.run_action, action_id, source, fire_id)
         return action_id
@@ -463,6 +536,8 @@ class Runtime:
     def _start_camera(self) -> dict[str, Any]:
         """呼叫的人拿著 ``_cam_lock``。還活著（開著、重試中）就不開第二個。"""
         if self._camera is not None and self._camera.is_alive():
+            # P13：在等「每 30 秒安靜地再試」的那一個（狀態是關＋原因）：按鏡頭開關＝現在就試（camera.CameraWorker.retry_now）
+            getattr(self._camera, "retry_now", lambda: False)()
             return self.camera_state
         if not self.fake_camera:
             ok, why = camera_support()
@@ -553,7 +628,13 @@ class Runtime:
             samples = samples_from(self.detector) if self.config.navigation.enabled or self.air.active else {}
             palms = {h: (f.palm_center, f.palm_size) for h, f in self.detector.last.items()} if samples else {}
             recording = self.engine.recorder is not None
+            seen = dict(self.detector.last) if self.ext.wants("on_frame") else None
         self.perf.gesture_events(lib_events)  # 武裝的漏斗、沒滑成的原因（「要試好幾次」先看這裡）
+        # v0.4.0：每一包看這一格（手的狀態 P1…），再決定哪些手給用手選與空中滑鼠（手在忙、暫停的手拿掉）
+        if seen is not None:
+            self.ext.call("on_frame", t, seen, self._ui_visible())
+        if samples or self.air.active:  # 空中滑鼠開著時沒有手也問（P1：跟丟的那幾格補上凍住的手＝拖曳寬限）
+            samples = self.ext.pipe("filter_samples", samples, t)
         both = any(e.kind == "gesture" and e.gesture == "both_palms" for e in events)
         fired, skipped = self._hands_ui(t, samples, both, fired, recording, palms, tried)
         for ev in fired:
@@ -856,6 +937,7 @@ class Runtime:
         with self._det_lock:
             self.navigator.set_config(new.navigation)
         self.air.set_config(new.air_mouse)
+        self.media.set_config(new.media)
         if new.air_mouse != old.air_mouse:
             if not new.air_mouse.enabled:
                 self.air_mouse_stop("disabled")
@@ -874,8 +956,9 @@ class Runtime:
             (self.camera_on if new.camera.enabled else self.camera_off)()
         elif needs_restart(old.camera, new.camera):
             self.camera_restart()  # 只有鏡頭真的會用到的欄位改了才重開（而且先等舊的放開）
+        self.ext.call("on_config", new, old)  # v0.4.0：每一包跟著新的設定（全域快捷鍵、[presence]…）
         log.info("設定檔已重新載入（%d 個動作）", len(new.actions))
-        self.hub.publish({"type": "config", "config": new.public()})
+        self.hub.publish({"type": "config", "config": self.config_public()})
 
     # ------------------------------------------------------------ 手勢庫：綁定同步、目錄、自訂手勢
 

@@ -1,0 +1,116 @@
+# GestureToy 內建工具組：常用編輯（kit.edit）
+#
+# 內建工具組＝一顆做好的球（寫法與規矩：docs/kits.md；這一組每一項：docs/kits.md「常用編輯」；設計：
+# docs/plans/v040-experience.md 1.8）。
+#
+# - **預設不放在首頁**（home = false）：它是**給手勢用的**——手勢觸發時鍵直接送到你正在用的視窗（「操作與按鍵」、
+#   精靈的「常用的」）。從啟動器點也可以：先收起、把焦點還給原本的視窗才送（gesture_toy/kitsend.py），選取的東西還在。
+#   想要一顆球的人自己拉到首頁。
+# - 貼上、復原會改東西，但都能復原、而且是對你自己正在做的事 → 開著；建議的手勢只給「要先準備」的（不容易誤觸）。
+# - 剪下（Ctrl+X）有後果：預設收起、從啟動器按要再按一次確認（[kit] danger，1.9）。存檔（Ctrl+S）預設收起。
+# - 鍵送到哪個程式就照那個程式的意思：多數程式的重做是 Ctrl+Y，有些（繪圖、部分編輯器）是 Ctrl+Shift+Z。
+
+[pack]
+id = "edit"
+name = "常用編輯"
+summary = "複製、貼上、復原、重做、全選（給手勢用）"
+menu = "kit.edit"
+
+[pack.suggested_bindings]
+# 建議的手勢：預設一個都不綁。貼上、復原只建議「要先準備」的（張開手掌停一下才算，1.8／2.2 第 4 條）；
+# 不建議向下滑（放下手的動作很像下滑）
+"pose.l_shape" = "kit.edit.copy"          # L 形停住：複製
+"motion.push" = "kit.edit.paste"          # 準備後往前推：貼上（放進去）
+"motion.pull" = "kit.edit.undo"           # 準備後往回拉：復原（拉回來）
+
+[kit]
+order = 60
+home = false                # 開著但不佔一顆球（給手勢用）
+default = true
+version = "0.4.0"
+hidden = ["kit.edit.save"]
+danger = ["kit.edit.cut"]   # 剪下：預設收起＋從啟動器按要再按一次確認＋兩次之間 2 秒
+
+[launcher]
+items = ["kit.edit"]
+
+[[actions]]
+id = "kit.edit"
+type = "menu"
+label = "編輯"
+icon = "pencil"
+color = "#a3e635"
+category = "編輯"
+hint = "給手勢用：送到你原本在用的視窗"
+items = ["kit.edit.copy", "kit.edit.paste", "kit.edit.undo", "kit.edit.redo", "kit.edit.select_all",
+         "kit.edit.cut", "kit.edit.save"]
+
+[[actions]]
+id = "kit.edit.copy"
+type = "hotkey"
+label = "複製"
+icon = "copy"
+color = "#a3e635"
+category = "編輯"
+hint = "複製選取的東西"
+keys = ["ctrl", "c"]
+
+[[actions]]
+id = "kit.edit.paste"
+type = "hotkey"
+label = "貼上"
+icon = "paste"
+color = "#a3e635"
+category = "編輯"
+hint = "貼上剪貼簿裡的東西（貼錯了用「復原」）"
+keys = ["ctrl", "v"]
+
+[[actions]]
+id = "kit.edit.undo"
+type = "hotkey"
+label = "復原"
+icon = "undo"
+color = "#a3e635"
+category = "編輯"
+hint = "回到上一步"
+keys = ["ctrl", "z"]
+
+[[actions]]
+id = "kit.edit.redo"
+type = "hotkey"
+label = "重做"
+icon = "redo"
+color = "#a3e635"
+category = "編輯"
+hint = "把剛剛復原的做回來（有些程式是 Ctrl+Shift+Z）"
+keys = ["ctrl", "y"]
+
+[[actions]]
+id = "kit.edit.select_all"
+type = "hotkey"
+label = "全選"
+icon = "select-all"
+color = "#a3e635"
+category = "編輯"
+hint = "選取全部"
+keys = ["ctrl", "a"]
+
+[[actions]]
+id = "kit.edit.cut"
+type = "hotkey"
+label = "剪下"
+icon = "scissors"
+color = "#f87171"
+category = "編輯"
+hint = "剪下選取的東西（沒貼上之前用「復原」拿回來）；從啟動器按要再按一次確認"
+keys = ["ctrl", "x"]
+
+[[actions]]
+id = "kit.edit.save"
+type = "hotkey"
+label = "存檔"
+icon = "save"
+color = "#a3e635"
+category = "編輯"
+hint = "存檔（第一次存會問存在哪裡）"
+keys = ["ctrl", "s"]

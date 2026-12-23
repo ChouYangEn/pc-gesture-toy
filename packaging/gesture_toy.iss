@@ -82,7 +82,7 @@ zhtw.LaunchApp=啟動 GestureToy
 zhtw.ShortcutComment=GestureToy：貼在螢幕右邊的生活啟動器（滑鼠、鍵盤、選配的鏡頭手勢）
 zhtw.StartupGroup=開機
 zhtw.AutostartTask=登入 Windows 時自動啟動 GestureToy
-zhtw.AskDeleteUserData=要一併刪除你的 GestureToy 設定與資料嗎？%n%n設定（動作、手勢、自己的圖示、自動備份）：%n%1%n%n本機資料（log、視窗用的瀏覽器資料夾）：%n%2%n%n建議選「否」保留：之後重新安裝（或改用原始碼的 start.bat）會直接沿用。
+zhtw.AskDeleteUserData=要一併刪除你的 GestureToy 設定與資料嗎？%n%n設定（動作、手勢、自己的圖示、匯入的擴充組、自動備份）：%n%1%n%n本機資料（log、視窗用的瀏覽器資料夾）：%n%2%n%n建議選「否」保留：之後重新安裝（或改用原始碼的 start.bat）會直接沿用。
 zhtw.UserDataKept=你的設定與資料仍保留在：%n%1%n%2
 
 [Tasks]
@@ -255,6 +255,8 @@ begin
   RemoveTree(D + '\backups');
   RemoveTree(D + '\icons');
   RemoveTree(D + '\gestures');
+  RemoveTree(D + '\packs');
+  RemoveTree(D + '\files');
   RemoveDir(D);
 end;
 
@@ -266,6 +268,12 @@ begin
   RemoveTree(D + '\browser-profile');
   RemoveTree(D + '\models');
   RemoveTree(D + '\run');
+  DeleteFile(D + '\usage.json');
+  DeleteFile(D + '\usage.json.tmp');
+  DeleteFile(D + '\history.jsonl');
+  DeleteFile(D + '\history.jsonl.tmp');
+  DeleteFile(D + '\onboarding.json');
+  DeleteFile(D + '\onboarding.json.tmp');
   RemoveDir(D);
 end;
 

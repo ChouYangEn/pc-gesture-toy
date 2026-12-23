@@ -125,13 +125,17 @@ def test_request_body_cannot_smuggle_a_command(client, platform):
     assert kind == "command" and argv == ("git", "status", "--short", "--branch")
 
 
-def test_there_is_no_arbitrary_command_endpoint(client):
-    # 白名單：多一個端點這個測試就會失敗，逼你回頭想安全
+def test_there_is_no_arbitrary_command_endpoint(client, runtime):
+    # 白名單：多一個端點這個測試就會失敗，逼你回頭想安全。
+    # v0.4.0 各包的路由（/api/<prefix>/…，gesture_toy/hooks.py）的白名單是那一包自己的 ROUTES：
+    # 每一條要寫「為什麼安全」、要在 docs/security.md 寫一行（tests/test_contract.py 比對真的掛上去的）
     from gesture_toy.server import create_app
 
     app = client.app.app  # GuardMiddleware 包著的 FastAPI
     routes = {(tuple(sorted(getattr(r, "methods", None) or [])), r.path) for r in app.routes}
-    assert routes == {
+    ext_routes = {(tuple(sorted(m)), f"/api/{e.prefix}{path}") for e in runtime.ext.values() for m, path, _why in e.ROUTES}
+    assert ext_routes <= routes
+    assert routes - ext_routes == {
         (("GET",), "/"),
         (("GET",), "/api/state"),
         (("POST",), "/api/actions/{action_id}"),
@@ -166,6 +170,20 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/settings/import/apply"),
         (("POST",), "/api/settings/backups/restore"),
         (("POST",), "/api/settings/browse"),
+        # 媒體控制：只收固定的 op／數字、清單上的播放器；縮圖只從記憶體送（→ docs/security.md「媒體控制」）
+        (("GET",), "/api/media"),
+        (("POST",), "/api/media/command"),
+        (("POST",), "/api/media/target"),
+        (("GET",), "/api/media/thumbnail"),
+        # YouTube 的「略過」：只看有沒有（按是 /api/media/command 的 press_skip，或內建動作 media.press_skip）
+        (("GET",), "/api/media/skip"),
+        # 擴充組：只收 id（已經載入的那一組）或人選的 .toml 的內容（沒有路徑）；只寫設定檔與 packs/<id>.toml、不執行
+        # （→ docs/security.md「擴充組」）
+        (("GET",), "/api/settings/packs"),
+        (("POST",), "/api/settings/packs/import/preview"),
+        (("POST",), "/api/settings/packs/import/apply"),
+        (("POST",), "/api/settings/packs/{pack_id}/add"),
+        (("POST",), "/api/settings/packs/{pack_id}/forget"),
         ((), "/static"),
     }
     for path in ("/docs", "/redoc", "/openapi.json", "/api/run", "/api/exec", "/api/open"):

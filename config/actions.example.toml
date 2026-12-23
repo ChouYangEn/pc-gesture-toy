@@ -60,21 +60,19 @@ cooldown = 0.8              # 觸發後冷卻幾秒
 #        停住 0.2 秒再快速滑；例如 fingers.1100.swipe_up＝比 V 往上滑、fingers.1001.swipe_left＝食指＋小指往左滑
 #   雙手 two.spread together both_open both_fists
 # 只有綁了的手勢會被偵測（比較不會誤觸）。舊名字 swipe_up、both_palms…也還認得。
-# 只綁某一隻手：名字前面加 left. 或 right.，例如 "right.motion.swipe_left" = "media"（沒加＝哪隻手都可以）
-# 內建動作：ui.show（叫出選單）、ui.hide（收起）、ui.toggle
-"motion.swipe_up" = "ui.show"
-"motion.swipe_left" = "desktop-prev"
-"motion.swipe_right" = "desktop-next"
-# "motion.swipe_down" = "media"   # 綁到 menu＝叫出啟動器並直接打開那一顆球（放下手也很像下滑，預設不綁）
-"two.both_open" = "ui.lock"     # 雙手張開停住 1 秒（both_hold）＝手勢鎖：暫停所有手勢，再比一次解開
-# "pose.thumbs_up" = "play-pause"   # 比讚停住 0.6 秒：播放／暫停
-# "right.motion.swipe_up" = "media" # 只綁右手（左手的上滑還是叫出選單）
-"fingers.1100.swipe_up" = "ui.show"   # 比 V（食指＋中指）停一下、往上滑：也叫出選單（不必先張開手掌）
-# 同一個手指組合，左右手做不同的事：前面加 right. 或 left.（沒加＝哪隻手都可以；有加的那隻手優先）
-# "right.fingers.1000.swipe_right" = "next-track"   # 右手比食指往右滑：下一首
-# "left.fingers.1000.swipe_left" = "desktop-prev"   # 左手比食指往左滑：左邊的虛擬桌面
-# "fingers.1001.swipe_up" = "play-pause"            # 食指＋小指（搖滾）往上滑：播放／暫停
-# 其他內建：ui.box（手勢盒：用食指指、快速捏一下）、ui.practice（練習場）
+# 只綁某一隻手：名字前面加 left. 或 right.，例如 "right.motion.swipe_left" = "kit.media"（沒加＝哪隻手都可以）
+#
+# 預設只綁三個（陌生人的第一個小時不能被嚇到）：兩種往上滑＝叫出啟動器、雙手張開停住＝暫停手勢。
+# 其他的照自己的習慣加：每一組內建工具都有「建議的手勢」（設定 → 內建工具組 → 一組 →「綁上」），例如
+#   "pose.thumbs_up" = "media.play_pause"                    # 比讚停住：播放／暫停
+#   "motion.swipe_left" = "kit.windows.desktop_prev"         # 準備後向左滑：上一個虛擬桌面（0.3.0 的預設）
+#   "motion.swipe_right" = "kit.windows.desktop_next"        # 準備後向右滑：下一個虛擬桌面
+#   "right.fingers.1000.swipe_right" = "media.next"          # 右手比食指往右滑：下一首
+# 內建動作：ui.show（叫出選單）、ui.hide（收起）、ui.toggle、ui.lock（暫停手勢）、ui.box（手勢盒）、ui.practice（練習場）
+"motion.swipe_up" = "ui.show"         # 張開手掌停一下（準備好），往上滑：叫出啟動器
+"fingers.1100.swipe_up" = "ui.show"   # 比 V（食指＋中指）停一下、往上滑：也叫出啟動器（不必先張開手掌）
+"two.both_open" = "ui.lock"           # 雙手張開停住 1 秒（both_hold）＝暫停手勢：手勢都不做事，再比一次繼續
+# "motion.swipe_down" = "kit.media"   # 綁到一顆球＝叫出啟動器並直接打開它（放下手也很像下滑，預設不綁）
 
 [navigation]
 # 用手操作右邊那一排球（開著鏡頭、啟動器展開的時候）：
@@ -108,17 +106,54 @@ scroll = false              # 食指＋中指上下移動＝捲動（還不穩�
 idle_off = 0                # 手不見幾「分鐘」就自動關掉；0＝不關（手不見只是暫停）
 hotkey = ["ctrl", "alt", "m"]   # 開始／停止
 
+[media]
+# 媒體控制：控制正在播的 YouTube（Chrome／Edge）、Spotify、媒體播放器……不必切過去，視窗在背景也行（docs/media.md）。
+# 用的是 Windows 的媒體控制（工作列音量旁邊那張「正在播放」）。內建工具組「媒體」（kit.media）就是這些；也可以放進你的選單、綁到手勢：
+#   media.play_pause  media.next  media.prev  media.seek_back  media.seek_forward
+#   media.faster  media.slower  media.speed_reset  media.target_next（換控制的播放器：自動 → Chrome → Spotify → …）
+# 媒體球（選項裡有這些動作或媒體鍵的選單）在播的時候會有一個跳動的小等化器。**不做跳過或擋廣告。**
+target = "auto"             # auto＝正在播的那一個 | 播放器的 app id（例如 "Spotify.exe"）| chrome | msedge | spotify | vlc | wmp
+seek_seconds = 10           # 倒退／快轉一次幾秒（1～300）
+speed_step = 0.25           # 加速／減速一次多少倍（0.05～1）
+fallback_keys = false       # Windows 做不到的（YouTube 改速度、沒有註冊的 VLC 3）改按那個程式自己的快捷鍵：
+                            # 會短暫切到那個視窗、按完再切回來。true＝全部 | false | 只開某幾個，例如
+                            # ["faster", "slower", "speed_reset"]
+# YouTube 的「略過」：內建動作 media.press_skip（綁手勢、放進選單）＝YouTube 自己出現「略過」按鈕時替你按一下。
+# 廣告照樣先播；不擋、不提早跳過、不靜音、不改速度——只透過 Windows 的無障礙功能（UI Automation）按那一顆按鈕。
+auto_press_skip = false     # 只會按 YouTube 自己出現的『略過』按鈕；廣告一定先播到 YouTube 允許略過為止。
+                            # 自動按可能不符合 YouTube 的使用條款，預設關閉。
+# skip_names = ["略過", "Skip"]   # 「略過」按鈕上的字（不寫＝內建的中英日韓等常見語言）
+
 [gesture_box]
-menu = "media"              # 手勢盒裡放哪一顆球的項目（要是 type = "menu" 的 id）
+menu = "kit.media"          # 手勢盒裡放哪一顆球的項目（要是 type = "menu" 的 id；內建工具組的球也可以）
 
 [launcher]
 # 首頁的順序（動作 id）。layout = "orbs" 時每一個是右邊的一顆球：menu 的球點了往左展開選項，
-# 其他的球點了直接執行。球少一點比較好看（4～7 顆）；把相關的東西收進 menu。
+# 其他的球點了直接執行。kit.<組> 是內建工具組的球（下面 [kits]）；my 是你自己的（最下面的 [[actions]]）。
 # 不寫的話＝所有「不在選單裡」的動作，照下面的順序。
-items = ["desktop", "media", "tools", "web", "settings", "snip"]
+items = ["kit.media", "kit.browser", "kit.windows", "kit.capture", "my"]
+# after_run = "auto"        # 執行之後啟動器做什麼：auto＝照類型（開網址、開檔案、送給別的視窗的快捷鍵＝收起；
+#                           # 媒體、顯示輸出的指令＝留著）| collapse | stay（一律留著，0.3.0 的樣子）| hide
+#                           # 每個動作也可以自己寫 after_run（覆蓋這裡）
+
+[kits]
+# 內建工具組（docs/kits.md）：一組做好的球，**不複製進這個檔**——每次啟動從 GestureToy 出貨的檔讀
+# （config/kits/<組>.toml），所以新版本改了、加了項目你自動拿到；你改過的（下面的 [kits.<組>]、
+# [kits.item."<id>"]）永遠贏。設定 → 內建工具組：收起／放回一項、接上自己的工具、回到內建的樣子、變成我自己的。
+#   media 媒體  browser 瀏覽器  windows 視窗與桌面  capture 截圖  sound 聲音（放在媒體那一顆的最後面）  edit 編輯（給手勢用）
+# 不要內建的、全部自己配：enabled = []（就是一個空的啟動器＋你自己的 [[actions]]，跟 0.3.0 一樣）
+enabled = ["media", "browser", "windows", "capture", "sound", "edit"]
+choose = true               # 第一次啟動時問一次要放哪幾組（選完這一行就會拿掉）
+# 例子：收起「媒體」的一項、接上自己的工具、排順序；改一項的名字或執行之後（只能改外觀，不能改它送什麼）
+# [kits.media]
+# hide = ["media.target_next"]
+# extra = ["my.youtube"]
+# [kits.item."kit.windows.show_desktop"]
+# label = "回到桌面"
 
 # ---------------------------------------------------------------- 動作
 # 共通欄位：id（小寫英數）、type、label（UI 上的名字）、icon、color（#rrggbb）、category、hint
+#           after_run = "auto" | "collapse" | "stay" | "hide"（執行之後；不寫＝照類型）
 # icon：內建圖示名稱（desktop-next、terminal、globe、folder、note、play、music、gear、git…）或一個 emoji
 #
 # type = "hotkey"   keys = ["ctrl", "win", "right"]        送出快捷鍵（hide_first = true：先收起選單再送）
@@ -131,244 +166,54 @@ items = ["desktop", "media", "tools", "web", "settings", "snip"]
 #                   private = true                           無痕／InPrivate／私密視窗（不帶登入、不留紀錄）
 # type = "open"     path = "C:/work"                        開檔案／資料夾／程式（~ 與 %USERPROFILE% 會展開）
 # type = "menu"     items = ["id1", "id2"]                  子選單（選單裡的選單會再往下展開一層）
+# 內建的動作（ui.*、media.*、內建工具組的 kit.*）可以直接放進你的選單、綁到手勢；你自己的 id 不能用這幾個開頭。
 
-# ---- 首頁的球 ----
+# ---- 我的：你自己的東西（例子；隨便改、刪。設定 → 我的 → 新增）----
 
 [[actions]]
-id = "desktop"
+id = "my"
 type = "menu"
-label = "桌面"
-icon = "desktop"
-color = "#7c5cff"
-category = "桌面"
-hint = "虛擬桌面與工作檢視"
-items = ["desktop-prev", "desktop-next", "task-view"]
+label = "我的"
+icon = "star"
+color = "#fbbf24"
+category = "我的"
+hint = "你自己的資料夾、網站、程式"
+items = ["my.downloads", "my.documents", "my.youtube", "my.search"]
 
 [[actions]]
-id = "tools"
-type = "menu"
-label = "工具"
-icon = "toolbox"
-color = "#34d399"
-category = "工具"
-items = ["notepad", "explorer", "terminal", "dev"]
-
-[[actions]]
-id = "dev"
-type = "menu"
-label = "開發"
-icon = "git"
-color = "#f97316"
-category = "開發"
-hint = "git 指令，輸出顯示在抽屜裡"
-items = ["repo-status", "repo-log"]
-
-[[actions]]
-id = "web"
-type = "menu"
-label = "網路"
-icon = "globe"
-color = "#60a5fa"
-category = "網路"
-items = ["wiki", "lofi", "search-private", "youtube-main"]
-
-# ---- 桌面 ----
-
-[[actions]]
-id = "desktop-prev"
-type = "hotkey"
-label = "上一個桌面"
-icon = "desktop-prev"
-color = "#7c5cff"
-category = "桌面"
-keys = ["ctrl", "win", "left"]
-
-[[actions]]
-id = "desktop-next"
-type = "hotkey"
-label = "下一個桌面"
-icon = "desktop-next"
-color = "#7c5cff"
-category = "桌面"
-keys = ["ctrl", "win", "right"]
-
-[[actions]]
-id = "task-view"
-type = "hotkey"
-label = "工作檢視"
-icon = "grid"
-color = "#22d3ee"
-category = "桌面"
-keys = ["win", "tab"]
-hide_first = true
-
-[[actions]]
-id = "media"
-type = "menu"
-label = "媒體"
-icon = "music"
-color = "#f472b6"
-category = "媒體"
-items = ["play-pause", "next-track", "vol-up", "vol-down", "mute"]
-
-[[actions]]
-id = "play-pause"
-type = "hotkey"
-label = "播放／暫停"
-icon = "play-pause"
-color = "#f472b6"
-category = "媒體"
-keys = ["playpause"]
-
-[[actions]]
-id = "next-track"
-type = "hotkey"
-label = "下一首"
-icon = "next"
-color = "#f472b6"
-category = "媒體"
-keys = ["nexttrack"]
-
-[[actions]]
-id = "vol-up"
-type = "hotkey"
-label = "大聲一點"
-icon = "volume-up"
-color = "#fb923c"
-category = "媒體"
-keys = ["volumeup"]
-
-[[actions]]
-id = "vol-down"
-type = "hotkey"
-label = "小聲一點"
-icon = "volume-down"
-color = "#fb923c"
-category = "媒體"
-keys = ["volumedown"]
-
-[[actions]]
-id = "mute"
-type = "hotkey"
-label = "靜音"
-icon = "mute"
-color = "#fb923c"
-category = "媒體"
-keys = ["mute"]
-
-[[actions]]
-id = "notepad"
-type = "command"
-label = "記事本"
-icon = "note"
-color = "#34d399"
-category = "工具"
-argv = ["notepad.exe"]
-mode = "detach"
-
-[[actions]]
-id = "explorer"
+id = "my.downloads"
 type = "open"
-label = "我的資料夾"
+label = "下載"
+icon = "download"
+color = "#fbbf24"
+category = "我的"
+path = "~/Downloads"
+
+[[actions]]
+id = "my.documents"
+type = "open"
+label = "文件"
 icon = "folder"
 color = "#fbbf24"
-category = "工具"
-path = "~"
+category = "我的"
+path = "~/Documents"
 
 [[actions]]
-id = "terminal"
-type = "command"
-label = "終端機"
-icon = "terminal"
-color = "#a3e635"
-category = "工具"
-hint = "Windows Terminal"
-argv = ["wt.exe"]
-mode = "detach"
-
-[[actions]]
-id = "repo-status"
-type = "command"
-label = "專案 git status"
-icon = "git"
-color = "#f97316"
-category = "開發"
-hint = "改 cwd 成你自己的專案資料夾"
-argv = ["git", "status", "--short", "--branch"]
-cwd = "C:/work/sandbox-app"
-mode = "capture"
-timeout = 10
-
-[[actions]]
-id = "repo-log"
-type = "command"
-label = "最近的 commit"
-icon = "clock"
-color = "#f97316"
-category = "開發"
-argv = ["git", "log", "--oneline", "-15"]
-cwd = "C:/work/sandbox-app"
-mode = "capture"
-timeout = 10
-
-[[actions]]
-id = "wiki"
+id = "my.youtube"
 type = "url"
-label = "維基百科"
-icon = "globe"
-color = "#60a5fa"
-category = "網路"
-url = "https://zh.wikipedia.org/"
-
-[[actions]]
-id = "lofi"
-type = "url"
-label = "Lo-fi 音樂"
-icon = "play"
-color = "#e879f9"
-category = "網路"
-hint = "影片連結也是一個 url 動作"
-url = "https://www.youtube.com/results?search_query=lofi+hip+hop"
-
-[[actions]]
-id = "search-private"
-type = "url"
-label = "無痕查資料"
-icon = "search"
-color = "#94a3b8"
-category = "網路"
-hint = "Edge InPrivate：不帶登入、不留紀錄"
-url = "https://duckduckgo.com/"
-browser = "edge"
-private = true
-
-[[actions]]
-id = "youtube-main"
-type = "url"
-label = "YouTube（主帳號）"
+label = "YouTube"
 icon = "play"
 color = "#ef4444"
-category = "網路"
-hint = "用 Edge 的 Default 帳號開（登入狀態）"
+category = "我的"
+hint = "用系統預設的瀏覽器開"
 url = "https://www.youtube.com/"
-browser = "edge"
-profile = "Default"
 
 [[actions]]
-id = "settings"
+id = "my.search"
 type = "url"
-label = "Windows 設定"
-icon = "gear"
-color = "#94a3b8"
-category = "系統"
-url = "ms-settings:"
-
-[[actions]]
-id = "snip"
-type = "hotkey"
-label = "截圖"
-icon = "scissors"
-color = "#38bdf8"
-category = "系統"
-keys = ["win", "shift", "s"]
-hide_first = true
+label = "搜尋"
+icon = "search"
+color = "#60a5fa"
+category = "我的"
+hint = "用系統預設的瀏覽器開"
+url = "https://www.google.com/"

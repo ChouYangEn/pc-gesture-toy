@@ -140,8 +140,8 @@ if (-not $Version) {
   }
   $Version = $m.Groups[1].Value
 }
-# Windows version resources take only numbers: 0.3.0-beta.1 -> 0.3.0
-$NumVersion = ($Version -split '[-+]')[0]
+# Windows version resources take only numbers: 0.3.0-beta.1 -> 0.3.0, 0.4.0.dev0 -> 0.4.0, 0.4.0rc1 -> 0.4.0
+$NumVersion = [regex]::Match($Version, '^\d+(\.\d+){1,3}(?=$|[^\d.]|\.[^\d])').Value
 if ($NumVersion -notmatch '^\d+(\.\d+){1,3}$') { Fail "version $Version does not start with X.Y.Z" }
 Say "OK" "Version $Version"
 

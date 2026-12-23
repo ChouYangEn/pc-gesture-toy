@@ -94,6 +94,7 @@ _DISPLAY = {
     "backspace": "Backspace", "delete": "Del", "playpause": "Play/Pause", "nexttrack": "Next",
     "prevtrack": "Prev", "mediastop": "Stop", "mute": "Mute", "volumeup": "Vol +",
     "volumedown": "Vol −", "printscreen": "PrtSc", "pageup": "PgUp", "pagedown": "PgDn",
+    "equal": "=", "minus": "-",  # 瀏覽器的放大／縮小（P6）：鍵帽寫符號，不寫 Equal、Minus
 }
 
 

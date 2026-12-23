@@ -12,7 +12,7 @@ from typing import Callable, Sequence
 
 from . import browsers
 from . import keys as keymod
-from .base import COMMAND_MODES, CommandResult, Platform
+from .base import COMMAND_MODES, FULLSCREEN_STATES, SESSION_EVENTS, CommandResult, Foreground, Platform
 
 # dry-run 不去找真的執行檔：argv 的第一格放這個名字，其他格跟 Windows 上一模一樣
 FAKE_EXE = {"chrome": "chrome.exe", "edge": "msedge.exe", "firefox": "firefox.exe"}
@@ -36,6 +36,14 @@ class DryRunPlatform(Platform):
         self.cursor: tuple[int, int] | None = None  # 測試可以改它（假的滑鼠）
         self.screen = (browsers.Rect(0, 0, 1920, 1080), browsers.Rect(0, 0, 1920, 1040), 96)
         self.rects: dict[str, browsers.Rect] = {}
+        self.windows: set[str] = set()  # 假的「開著的視窗」標題（has_window）：測試可以放東西進去
+        # v0.4.0 的系統與前景（P3）：測試可以改這些；dry-run 的示範是「記事本在最前面」
+        self.foreground: Foreground | None = Foreground("notepad.exe", "未命名 - 記事本")
+        self.elevated: bool | None = False
+        self.fullscreen: str | None = "none"
+        self.secure: bool | None = False
+        self.desktops: int | None = None
+        self._session_listeners: list[Callable[[str], None]] = []
 
     def _record(self, *call) -> None:
         self.calls.append(call)
@@ -93,6 +101,58 @@ class DryRunPlatform(Platform):
 
     def is_window_foreground(self, title: str) -> bool:
         return self.window_visible
+
+    # ---- v0.4.0：系統與前景（假的；測試用 emit_session 模擬鎖定、睡眠）----
+    def last_foreground(self) -> Foreground | None:
+        return self.foreground
+
+    def restore_foreground(self, fg: Foreground) -> bool:
+        self._record("restore_foreground", fg.exe)
+        self.foreground = fg
+        return True
+
+    def show_without_focus(self, title: str) -> bool:
+        self._record("show_without_focus", title)
+        self.window_visible = True
+        return True
+
+    def elevated_at(self, x: int, y: int) -> bool | None:
+        return self.elevated
+
+    def fullscreen_state(self) -> str | None:
+        return self.fullscreen if self.fullscreen in FULLSCREEN_STATES else None
+
+    def secure_desktop(self) -> bool | None:
+        return self.secure
+
+    def listen_session(self, callback: Callable[[str], None]) -> Callable[[], None] | None:
+        # 聽不是「本來會做的事」：不記進 calls（每個 Runtime 一起來就聽，記了會干擾斷言 calls 的測試）；
+        # 有誰在聽看 session_listeners
+        self._session_listeners.append(callback)
+
+        def stop() -> None:
+            if callback in self._session_listeners:
+                self._session_listeners.remove(callback)
+
+        return stop
+
+    @property
+    def session_listeners(self) -> int:
+        """現在有幾個在聽工作階段的通知（測試用）。"""
+        return len(self._session_listeners)
+
+    def emit_session(self, kind: str) -> None:
+        """測試用：假裝 Windows 送來一個工作階段的通知。"""
+        if kind not in SESSION_EVENTS:
+            raise ValueError(f"不認得的工作階段通知：{kind}")
+        for cb in list(self._session_listeners):
+            cb(kind)
+
+    def desktop_count(self) -> int | None:
+        return self.desktops
+
+    def has_window(self, titles: Sequence[str]) -> bool | None:
+        return any(t in self.windows for t in titles)
 
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
                        sidebar_width: int = 440) -> str:

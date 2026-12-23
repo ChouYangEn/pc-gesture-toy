@@ -2,6 +2,9 @@
 
 這是 HTTP、手勢、全域快捷鍵三個入口共用的唯一一條路。它只認 id，
 指令、網址、路徑永遠從設定檔來，不從呼叫端來。
+
+v0.4.0（P5）：結果多一種「沒送出」（``ActionResult.skipped``；執行路上丟 :class:`NotSent`）；送給別的視窗的快捷鍵
+照「執行之後」（``kits.after_run``）先收起啟動器再送。做完要不要收起不在這裡：``kits.KitsExt.after_action``。
 """
 
 from __future__ import annotations
@@ -26,6 +29,14 @@ class UnknownAction(KeyError):
     pass
 
 
+class NotSent(Exception):
+    """「沒送出」（v0.4.0）：執行的路上發現這次**故意不送**（不支援、不是那個程式、要先確認…）——不是錯誤。
+
+    在一個動作的執行路上任何地方丟它（平台層、媒體控制、之後的工具組），:meth:`Dispatcher.run` 就回
+    ``ActionResult(ok=False, skipped=True, message=原因)``：網頁畫成黃色、啟動器不收、空中滑鼠不接手（契約 4.3）。
+    執行**之前**就知道不送的，用 ``hooks.Extension.before_action`` 回一句話（runtime 建同一種結果）。"""
+
+
 class UiController(Protocol):
     def ui_show(self, menu: str | None = None, source: str = "ui") -> None: ...
     def ui_hide(self, source: str = "ui") -> None: ...
@@ -46,6 +57,9 @@ class ActionResult:
     exit_code: int | None = None
     ui: dict[str, Any] | None = None
     dry_run: bool = False
+    # v0.4.0（P0 的契約）：**沒送出**——不是錯誤，是故意不送（最前面不是瀏覽器、系統管理員的視窗、播放器不支援…；3.6）。
+    # 一定跟 ok=False 一起；message 說為什麼。網頁畫成黃色（data-state="skipped"），啟動器不收、空中滑鼠不接手。
+    skipped: bool = False
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -60,6 +74,7 @@ class Dispatcher:
         self.hide_delay = hide_delay
         self._lock = threading.Lock()
         self._running: set[str] = set()
+        self.media = None  # 媒體控制（gesture_toy/media.MediaController）；runtime 接上，type = "media" 的內建動作用它
 
     def run(self, action_id: str, source: str = "ui") -> ActionResult:
         action = self.get_config().action(action_id)
@@ -71,6 +86,8 @@ class Dispatcher:
             self._running.add(action_id)
         try:
             return self._run(action, source)
+        except NotSent as exc:
+            return self._result(action, source, False, str(exc), skipped=True)
         except PlatformError as exc:
             return self._result(action, source, False, str(exc))
         except Exception as exc:  # noqa: BLE001 — 一個動作壞掉不能拖垮整個程式
@@ -80,6 +97,15 @@ class Dispatcher:
             with self._lock:
                 self._running.discard(action_id)
 
+    def _hide_first(self, a: Action) -> bool:
+        """送鍵之前要不要先收起啟動器（3.2）：舊的 ``hide_first = true`` 照舊一定先收；其他的照「執行之後」——
+        會收起的快捷鍵（送給別的視窗的）先收再送，前提是啟動器真的看得到、沒開著設定（kits.launcher_showing）。"""
+        if a.hide_first:
+            return True
+        from . import kits
+
+        return kits.after_run(a, self.get_config()) in ("collapse", "hide") and kits.launcher_showing(self.ui)
+
     def _result(self, a: Action, source: str, ok: bool, message: str = "", **kw: Any) -> ActionResult:
         return ActionResult(ok=ok, action_id=a.id, label=a.label, action_type=a.type, source=source,
                             message=message, dry_run=self.platform.dry_run, **kw)
@@ -87,13 +113,22 @@ class Dispatcher:
     def _run(self, a: Action, source: str) -> ActionResult:
         log.info("動作 %s（%s，來源 %s）", a.id, a.type, source)
         if a.type == "hotkey":
-            if a.hide_first and source == "ui":
-                # 從選單按的：先把選單收起來，快捷鍵才會送到你原本的視窗
+            from . import kitsend  # P6：讓開、還焦點、只有一個桌面（gesture_toy/kitsend.py）
+
+            if source == "ui" and self._hide_first(a):
+                # 從選單按的：先把選單收起來、等它真的不見、把焦點還給你原本的視窗，快捷鍵才會送到那裡
                 self.ui.ui_hide(source)
                 time.sleep(self.hide_delay)
+                kitsend.hand_back(self.ui, self.platform, keys=a.keys)
             self.platform.send_hotkey(list(a.keys))
             shown = " + ".join(keymod.display(k) for k in a.keys)
-            return self._result(a, source, True, f"已送出 {shown}")
+            return self._result(a, source, True, f"已送出 {shown}" + kitsend.note(self.platform, a.keys))
+
+        if a.type == "mouse":
+            # 內建的 mouse.*（P6）：滑鼠的側鍵，送到游標底下的視窗（gesture_toy/kitsend.py）
+            from . import kitsend
+
+            return self._result(a, source, True, kitsend.click(self, a, source))
 
         if a.type == "command":
             cwd = expand_path(a.cwd) if a.cwd else None
@@ -117,6 +152,14 @@ class Dispatcher:
             if source != "ui":
                 self.ui.ui_show(menu=a.id, source=source)
             return self._result(a, source, True, "", ui={"open_menu": a.id})
+
+        if a.type == "media":
+            # 內建的 media.*：控制正在播的 YouTube／Spotify…（先用 Windows 的媒體控制，做不到才退；→ media/controller.py）
+            if self.media is None:
+                return self._result(a, source, False, "媒體控制沒有接上")
+            r = self.media.run(a.op, source=source)
+            # 播放器不支援之類的「沒送出」（媒體控制的結果有 skipped 就照搬；沒有＝一般的成功／失敗）
+            return self._result(a, source, r.ok, r.message, skipped=bool(getattr(r, "skipped", False)) and not r.ok)
 
         if a.type == "ui":
             if a.op == "show":

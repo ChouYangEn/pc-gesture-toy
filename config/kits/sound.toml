@@ -1,0 +1,65 @@
+# GestureToy 內建工具組：聲音（kit.sound）
+#
+# 內建工具組＝一顆做好的球，跟擴充組（config/packs）同一種寫法、同一個驗證器，差別是**不複製進你的設定**：
+# 內容每次啟動從這個檔讀，你的設定只記開了哪幾組、你改了什麼。寫法與規矩：docs/kits.md。
+#
+# 這一組的項目是 GestureToy 內建的聲音動作（sound.*，docs/media.md「聲音」）：用 Windows 的音訊控制（Core Audio）
+# 調系統音量、喇叭靜音、**麥克風靜音**（預設的錄音裝置：每個程式都聽不到，不靠各家會議軟體的快捷鍵）。
+# 讀不到音量的電腦，大聲、小聲、靜音退回鍵盤的音量鍵；麥克風讀不到就說為什麼（沒送出），不猜。
+#
+# 不單獨佔一顆球（home = false）：開著的時候放在「媒體」那一顆的最後面，媒體卡片最下面多兩列（音量滑桿、麥克風）。
+# 想要獨立一顆球的人在設定把 kit.sound 拉到首頁（那一疊最上面是只有音量與麥克風的小卡片）。
+
+[pack]
+id = "sound"
+name = "聲音"
+summary = "音量、靜音、麥克風靜音（每個程式都有效）"
+menu = "kit.sound"
+
+[pack.suggested_bindings]
+# 建議的手勢（預設一個都不綁；設定 → 內建工具組 → 聲音，按「綁上」）
+"pose.fist" = "sound.mic_mute"                  # 握拳停住：麥克風靜音（開會時最想用手做的事）
+
+[kit]
+order = 50
+home = false
+default = true
+version = "0.4.0"
+# 換喇叭／耳機、每個程式的音量：打開 Windows 的設定頁（用得到的人自己勾出來）
+hidden = ["kit.sound.output", "kit.sound.mixer"]
+# 0.4.0 開發中的空殼用的是送媒體鍵的 kit.sound.*：綁在舊 id 上的手勢、選單自己跟過去
+renamed = { "kit.sound.volume_up" = "sound.volume_up", "kit.sound.volume_down" = "sound.volume_down", "kit.sound.mute" = "sound.volume_mute" }
+
+[launcher]
+items = ["kit.sound"]
+
+[[actions]]
+id = "kit.sound"
+type = "menu"
+label = "聲音"
+icon = "volume-up"
+color = "#fb923c"
+category = "聲音"
+hint = "音量、靜音、麥克風"
+items = ["sound.volume_up", "sound.volume_down", "sound.volume_mute", "sound.mic_mute",
+         "kit.sound.output", "kit.sound.mixer"]
+
+[[actions]]
+id = "kit.sound.output"
+type = "url"
+label = "換喇叭／耳機"
+icon = "headphones"
+color = "#fb923c"
+category = "聲音"
+hint = "打開 Windows 的「音效」設定：選要從哪裡出聲、用哪支麥克風"
+url = "ms-settings:sound"
+
+[[actions]]
+id = "kit.sound.mixer"
+type = "url"
+label = "每個程式的音量"
+icon = "gear"
+color = "#fb923c"
+category = "聲音"
+hint = "打開 Windows 的「音量混合程式」：個別調每個程式（Chrome、Spotify…）的音量"
+url = "ms-settings:apps-volume"

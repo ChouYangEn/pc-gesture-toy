@@ -278,12 +278,16 @@ class Track:
     roll: object = 0.0
     yaw: object = 0.0
     pitch: object = 0.0
+    score: object = None   # 模型的信心分數（暗、被擋住、拿著東西時低）；None＝make_hand 的預設
 
     def at(self, k: float) -> dict:
         pose = self.pose(k) if callable(self.pose) and not isinstance(self.pose, Pose) else self.pose
         pos = self.pos(k) if callable(self.pos) else self.pos
-        return {"pose": pose, "center": pos, "size": _val(self.size, k), "hand": self.hand,
+        spec = {"pose": pose, "center": pos, "size": _val(self.size, k), "hand": self.hand,
                 "roll": _val(self.roll, k), "yaw": _val(self.yaw, k), "pitch": _val(self.pitch, k)}
+        if self.score is not None:
+            spec["score"] = _val(self.score, k)
+        return spec
 
 
 def still(pose="open_palm", at=(0.5, 0.5), **kw) -> Track:
@@ -410,6 +414,98 @@ def glitch(frames: Sequence[Frame], prob: float, amount: float = 0.6, seed: int 
 
 def shift_time(frames: Iterable[Frame], dt: float) -> list[Frame]:
     return [replace(f, t=f.t + dt) for f in frames]
+
+
+def drop_every(frames: Sequence[Frame], every: int = 3, offset: int = 0) -> list[Frame]:
+    """有手的格子每 ``every`` 格掉一格（便宜鏡頭在暗的地方、電腦很忙的時候；v0.4.0 驗收 A2「每 3 格掉 1 格」）。"""
+    out = []
+    n = offset
+    for f in frames:
+        if f.hands:
+            n += 1
+            if n % every == 0:
+                out.append(replace(f, hands=()))
+                continue
+        out.append(f)
+    return out
+
+
+def drop_bursts(frames: Sequence[Frame], per_second: float = 0.5, length: tuple[int, int] = (3, 10),
+                seed: int = 3) -> list[Frame]:
+    """追蹤一陣一陣地掉（被擋住、轉手、太暗）：有手的時候平均每秒 ``per_second`` 次、每次連續 ``length`` 格看不到手。"""
+    rng = random.Random(seed)
+    out = []
+    left = 0
+    prev_t = frames[0].t if frames else 0.0
+    for f in frames:
+        dt, prev_t = f.t - prev_t, f.t
+        if left == 0 and f.hands and rng.random() < per_second * dt:
+            left = rng.randint(*length)
+        if left > 0:
+            left -= 1
+            out.append(replace(f, hands=()))
+            continue
+        out.append(f)
+    return out
+
+
+def pan(frames: Sequence[Frame], t0: float, t1: float, dx: float, dy: float) -> list[Frame]:
+    """鏡頭（或筆電螢幕）在動：``t0``～``t1`` 之間所有的點一起平移到 (``dx``, ``dy``)（正規化座標；之後保持）。"""
+    def k_at(t: float) -> float:
+        if t <= t0:
+            return 0.0
+        if t >= t1:
+            return 1.0
+        return smoothstep((t - t0) / (t1 - t0))
+
+    out = []
+    for f in frames:
+        k = k_at(f.t)
+        if not k or not f.hands:
+            out.append(f)
+            continue
+        hands = tuple(Hand(tuple((x + dx * k, y + dy * k, z) for x, y, z in h.landmarks), h.handedness, h.score)
+                      for h in f.hands)
+        out.append(replace(f, hands=hands))
+    return out
+
+
+def mirror(frames: Iterable[Frame]) -> list[Frame]:
+    """左右鏡像、換手：右撇子的一段動作 → 左撇子做同一件事（滑動的方向 left／right 也跟著對調）。"""
+    swap = {"Left": "Right", "Right": "Left"}
+    return [replace(f, hands=tuple(Hand(tuple((1.0 - x, y, z) for x, y, z in h.landmarks),
+                                        swap.get(h.handedness, h.handedness), h.score) for h in f.hands))
+            for f in frames]
+
+
+def dim(frames: Sequence[Frame], noise: float = 0.025, score: float = 0.8, seed: int = 4) -> list[Frame]:
+    """暗、背光、反光：每個點再加 ``noise`` 個手掌的雜訊（z 兩倍），信心分數乘上 ``score``（模型比較沒把握）。"""
+    rng = random.Random(seed)
+    out = []
+    for f in frames:
+        hands = []
+        for h in f.hands:
+            lm = h.landmarks
+            palm = math.hypot((lm[9][0] - lm[0][0]) * f.aspect, lm[9][1] - lm[0][1]) or 1e-6
+            s = noise * palm
+            hands.append(Hand(tuple((x + rng.gauss(0.0, s) / f.aspect, y + rng.gauss(0.0, s), z + rng.gauss(0.0, 2 * s))
+                                    for x, y, z in lm), h.handedness, h.score * score))
+        out.append(replace(f, hands=tuple(hands)))
+    return out
+
+
+def concat(clips: Iterable[Sequence[Frame]], gap: float = 0.0, t0: float = 0.0) -> list[Frame]:
+    """幾段 Frame 接成一段：每一段從上一段的最後一格之後 ``gap`` 秒開始（時間一定遞增），各段的 fps 照舊。"""
+    out: list[Frame] = []
+    t = t0
+    for clip in clips:
+        if not clip:
+            continue
+        dt = (clip[1].t - clip[0].t) if len(clip) > 1 else 1 / 30
+        shift = t - clip[0].t
+        out.extend(replace(f, t=f.t + shift) for f in clip)
+        t = out[-1].t + dt + gap
+    return out
 
 
 # ---------------------------------------------------------------- 播放（測試與 demo 用）

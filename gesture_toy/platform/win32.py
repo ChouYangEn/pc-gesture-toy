@@ -1,5 +1,10 @@
 """Windows 平台：SendInput 送快捷鍵、os.startfile 開東西、找／聚焦／最小化啟動器視窗、全域快捷鍵。
 
+v0.4.0（P3）：前景視窗（``last_foreground``、``restore_foreground``、``show_without_focus``）、系統管理員的視窗
+（``elevated_at``：權限等級，UIPI）、全螢幕（``SHQueryUserNotificationState``）、安全桌面（``OpenInputDesktop``）、
+鎖定／睡眠的通知（``WTSRegisterSessionNotification``、``WM_POWERBROADCAST``，在 :class:`MessageWindow` 自己的執行緒上）、
+虛擬桌面有幾個。字串一律走 ``…W``（路徑、標題可能有中文；契約 1.2）。這些的邏輯用假的 DLL 測（tests/test_win32.py）。
+
 只用 ctypes，不用 pywin32。
 
 這支檔案在 Linux 上也要能 import（測試會檢查結構大小）：所有 ``ctypes.WinDLL`` 都延後到真的要用時才碰。
@@ -13,6 +18,7 @@ import contextlib
 import ctypes
 import logging
 import os
+import queue
 import subprocess
 import threading
 import time
@@ -21,7 +27,7 @@ from typing import Callable, Sequence
 
 from . import browsers
 from . import keys as keymod
-from .base import Platform, PlatformError, run_subprocess, same_path
+from .base import Foreground, Platform, PlatformError, run_subprocess, same_path
 from .browsers import find_browser  # noqa: F401 — 舊的匯入位置（tests、其他模組）
 
 log = logging.getLogger(__name__)
@@ -73,6 +79,124 @@ PROCESS_TERMINATE = 0x0001
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 WAIT_OBJECT_0 = 0x00000000
 WAIT_TIMEOUT = 0x00000102
+
+# ---- v0.4.0（P3）：前景視窗、系統管理員（UIPI）、全螢幕、安全桌面、工作階段、自己的小視窗 ----
+GA_ROOT = 2
+GW_HWNDNEXT = 2
+WS_POPUP = 0x80000000
+WS_EX_TOPMOST = 0x00000008
+WS_EX_TRANSPARENT = 0x00000020
+WS_EX_LAYERED = 0x00080000
+WS_EX_NOACTIVATE = 0x08000000
+SWP_SHOWWINDOW = 0x0040
+ASFW_ANY = 0xFFFFFFFF            # AllowSetForegroundWindow：任何行程（我們開的網址、檔案的那個程式）都可以搶前景
+TOKEN_QUERY = 0x0008
+TOKEN_INTEGRITY_LEVEL = 25       # TOKEN_INFORMATION_CLASS 的 TokenIntegrityLevel
+# 權限等級（mandatory integrity level 的 RID）：UIPI 不讓低的送輸入給高的
+INTEGRITY_LOW, INTEGRITY_MEDIUM, INTEGRITY_HIGH, INTEGRITY_SYSTEM = 0x1000, 0x2000, 0x3000, 0x4000
+# SHQueryUserNotificationState
+QUNS_NOT_PRESENT = 1             # 螢幕保護、鎖定、切換使用者
+QUNS_BUSY = 2                    # 一般的全螢幕視窗（影片、F11 的瀏覽器）
+QUNS_RUNNING_D3D_FULL_SCREEN = 3  # 獨佔全螢幕的 Direct3D（遊戲）
+QUNS_PRESENTATION_MODE = 4       # 簡報模式
+QUNS_ACCEPTS_NOTIFICATIONS = 5
+QUNS_QUIET_TIME = 6
+QUNS_APP = 7                     # Windows 市集的 app 在跑（要再看前景視窗是不是蓋滿螢幕）
+DESKTOP_READOBJECTS = 0x0001
+UOI_NAME = 2
+ERROR_ACCESS_DENIED = 5
+MONITOR_DEFAULTTONEAREST = 2
+SHELL_CLASSES = frozenset({"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"})  # 桌面、工作列：蓋滿螢幕也不是全螢幕
+# 工作階段（listen_session）
+WM_WTSSESSION_CHANGE = 0x02B1
+WTS_SESSION_LOCK = 0x7
+WTS_SESSION_UNLOCK = 0x8
+NOTIFY_FOR_THIS_SESSION = 0
+WM_POWERBROADCAST = 0x0218
+PBT_APMSUSPEND = 0x4
+PBT_APMRESUMESUSPEND = 0x7
+PBT_APMRESUMEAUTOMATIC = 0x12
+LEVEL_TTL = 5.0                  # 一個行程的權限等級記幾秒（pid 會被重用，所以不永久記）
+
+
+class RECT32(Structure):
+    """固定寬度的 RECT（``wintypes.RECT`` 在 Linux 上是 8 bytes 的 long，量到的大小跟 Windows 對不上）。"""
+    _fields_ = [("left", c_int32), ("top", c_int32), ("right", c_int32), ("bottom", c_int32)]
+
+
+class MONITORINFO(Structure):
+    _fields_ = [("cbSize", c_uint32), ("rcMonitor", RECT32), ("rcWork", RECT32), ("dwFlags", c_uint32)]
+
+
+class WNDCLASSEXW(Structure):
+    """自己的小視窗（工作階段的通知、游標旁的光圈）。WNDPROC 放成指標，Windows 上用 ``ctypes.cast`` 填。"""
+    _fields_ = [
+        ("cbSize", c_uint32), ("style", c_uint32), ("lpfnWndProc", ctypes.c_void_p),
+        ("cbClsExtra", c_int32), ("cbWndExtra", c_int32), ("hInstance", ctypes.c_void_p),
+        ("hIcon", ctypes.c_void_p), ("hCursor", ctypes.c_void_p), ("hbrBackground", ctypes.c_void_p),
+        ("lpszMenuName", ctypes.c_wchar_p), ("lpszClassName", ctypes.c_wchar_p), ("hIconSm", ctypes.c_void_p),
+    ]
+
+
+def session_kind(msg: int, wparam: int) -> str | None:
+    """視窗收到的訊息 → ``listen_session`` 的 callback 收到的（:data:`base.SESSION_EVENTS`）；不相干的回 None。
+
+    只認鎖定／解鎖（切換使用者時 Windows 也是先鎖定）與睡眠／喚醒；喚醒有兩種（自動、使用者）都算 ``resume``，
+    重複的由收的人當成同一件事（``system.py`` 的狀態是冪等的）。"""
+    if msg == WM_WTSSESSION_CHANGE:
+        return {WTS_SESSION_LOCK: "lock", WTS_SESSION_UNLOCK: "unlock"}.get(int(wparam))
+    if msg == WM_POWERBROADCAST:
+        return {PBT_APMSUSPEND: "sleep", PBT_APMRESUMESUSPEND: "resume", PBT_APMRESUMEAUTOMATIC: "resume"}.get(int(wparam))
+    return None
+
+
+def fullscreen_from_quns(state: int | None) -> str | None:
+    """``SHQueryUserNotificationState`` → ``none``｜``video``｜``game``；None＝這個值說不準，要看前景視窗蓋不蓋滿螢幕。
+
+    「遊戲」只認**獨佔全螢幕的 Direct3D**（v040-experience.md 4.10）；無邊框視窗的遊戲 Windows 回報成一般的全螢幕，
+    這裡分不出來，當成「影片」（手勢照常）——要在 Windows 上驗。"""
+    if state == QUNS_RUNNING_D3D_FULL_SCREEN:
+        return "game"
+    if state in (QUNS_BUSY, QUNS_PRESENTATION_MODE):
+        return "video"
+    if state in (QUNS_NOT_PRESENT, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_QUIET_TIME):
+        return "none"
+    return None
+
+
+def integrity_from_label(buf) -> int | None:
+    """``GetTokenInformation(TokenIntegrityLevel)`` 填好的緩衝區 → 權限等級的 RID（``INTEGRITY_*``）。
+
+    TOKEN_MANDATORY_LABEL＝{ PSID Sid; DWORD Attributes }，SID 本身也在同一塊緩衝區裡：只讀**這塊緩衝區之內**的位元組
+    （指標指到外面＝讀不到，回 None），不呼叫 GetSidSubAuthority（不碰任意的指標）。SID＝版本(1)、幾個子授權(1)、
+    授權(6)、子授權 4 bytes 一個；最後一個就是等級。"""
+    size = ctypes.sizeof(buf)
+    base = ctypes.addressof(buf)
+    if size < ctypes.sizeof(ctypes.c_void_p):
+        return None
+    sid = ctypes.c_void_p.from_buffer(buf).value
+    if not sid or not base <= sid < base + size - 8:
+        return None
+    raw = bytes(memoryview(buf).cast("B"))
+    off = sid - base
+    count = raw[off + 1]
+    end = off + 8 + 4 * count
+    if count == 0 or end > size:
+        return None
+    return int.from_bytes(raw[end - 4:end], "little")
+
+
+def last_error() -> int:
+    """``GetLastError``（``use_last_error=True`` 的那一份）；Linux 上沒有 ``ctypes.get_last_error``＝0（測試用假的 DLL）。"""
+    fn = getattr(ctypes, "get_last_error", None)
+    return fn() if fn else 0
+
+
+def desktops_from_ids(blob) -> int | None:
+    """``VirtualDesktopIDs``（每個虛擬桌面一個 16 bytes 的 GUID）→ 有幾個；不是這個形狀＝不知道。"""
+    if not isinstance(blob, (bytes, bytearray)) or not blob or len(blob) % 16:
+        return None
+    return len(blob) // 16
 
 
 class MOUSEINPUT(Structure):
@@ -254,6 +378,82 @@ class _Win32Api:
             pass
         self.user32 = u
         self.kernel32 = k
+        self._p3(u, k, w)
+
+    def _p3(self, u, k, w) -> None:
+        """v0.4.0（P3）：前景視窗、權限等級、全螢幕、安全桌面、工作階段的通知、自己的小視窗。
+        字串一律 ``…W``（路徑、標題可能有中文；契約 1.2）。少了哪個 DLL（不該發生）＝那一項回「不知道」。"""
+        LRESULT = ctypes.c_ssize_t
+        self.WNDPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+        u.GetAncestor.argtypes = (w.HWND, w.UINT)
+        u.GetAncestor.restype = w.HWND
+        u.WindowFromPoint.argtypes = (w.POINT,)
+        u.WindowFromPoint.restype = w.HWND
+        u.GetWindow.argtypes = (w.HWND, w.UINT)
+        u.GetWindow.restype = w.HWND
+        u.IsWindow.argtypes = (w.HWND,)
+        u.IsWindow.restype = w.BOOL
+        u.GetClassNameW.argtypes = (w.HWND, w.LPWSTR, ctypes.c_int)
+        u.GetClassNameW.restype = ctypes.c_int
+        u.MonitorFromWindow.argtypes = (w.HWND, w.DWORD)
+        u.MonitorFromWindow.restype = w.HMONITOR
+        u.GetMonitorInfoW.argtypes = (w.HMONITOR, POINTER(MONITORINFO))
+        u.GetMonitorInfoW.restype = w.BOOL
+        u.AllowSetForegroundWindow.argtypes = (w.DWORD,)
+        u.AllowSetForegroundWindow.restype = w.BOOL
+        u.OpenInputDesktop.argtypes = (w.DWORD, w.BOOL, w.DWORD)
+        u.OpenInputDesktop.restype = w.HANDLE
+        u.CloseDesktop.argtypes = (w.HANDLE,)
+        u.CloseDesktop.restype = w.BOOL
+        u.GetUserObjectInformationW.argtypes = (w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, POINTER(w.DWORD))
+        u.GetUserObjectInformationW.restype = w.BOOL
+        u.RegisterClassExW.argtypes = (POINTER(WNDCLASSEXW),)
+        u.RegisterClassExW.restype = w.ATOM
+        u.UnregisterClassW.argtypes = (w.LPCWSTR, w.HINSTANCE)
+        u.UnregisterClassW.restype = w.BOOL
+        u.CreateWindowExW.argtypes = (w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID)
+        u.CreateWindowExW.restype = w.HWND
+        u.DestroyWindow.argtypes = (w.HWND,)
+        u.DestroyWindow.restype = w.BOOL
+        u.DefWindowProcW.argtypes = (w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+        u.DefWindowProcW.restype = LRESULT
+        u.EnumChildWindows.argtypes = (w.HWND, self.WNDENUMPROC, w.LPARAM)
+        u.EnumChildWindows.restype = w.BOOL
+        u.TranslateMessage.argtypes = (POINTER(w.MSG),)
+        u.TranslateMessage.restype = w.BOOL
+        u.DispatchMessageW.argtypes = (POINTER(w.MSG),)
+        u.DispatchMessageW.restype = LRESULT
+        k.GetModuleHandleW.argtypes = (w.LPCWSTR,)
+        k.GetModuleHandleW.restype = w.HMODULE
+        k.GetCurrentProcess.argtypes = ()
+        k.GetCurrentProcess.restype = w.HANDLE
+        self.advapi32 = self.shell32 = self.wtsapi32 = None
+        try:
+            a = ctypes.WinDLL("advapi32", use_last_error=True)
+            a.OpenProcessToken.argtypes = (w.HANDLE, w.DWORD, POINTER(w.HANDLE))
+            a.OpenProcessToken.restype = w.BOOL
+            a.GetTokenInformation.argtypes = (w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, POINTER(w.DWORD))
+            a.GetTokenInformation.restype = w.BOOL
+            self.advapi32 = a
+        except OSError:
+            log.warning("讀不到 advapi32：系統管理員的視窗偵測不了")
+        try:
+            s = ctypes.WinDLL("shell32", use_last_error=True)
+            s.SHQueryUserNotificationState.argtypes = (POINTER(ctypes.c_int),)
+            s.SHQueryUserNotificationState.restype = ctypes.c_long
+            self.shell32 = s
+        except (OSError, AttributeError):
+            log.warning("讀不到 SHQueryUserNotificationState：全螢幕只看前景視窗的大小")
+        try:
+            t = ctypes.WinDLL("wtsapi32", use_last_error=True)
+            t.WTSRegisterSessionNotification.argtypes = (w.HWND, w.DWORD)
+            t.WTSRegisterSessionNotification.restype = w.BOOL
+            t.WTSUnRegisterSessionNotification.argtypes = (w.HWND,)
+            t.WTSUnRegisterSessionNotification.restype = w.BOOL
+            self.wtsapi32 = t
+        except (OSError, AttributeError):
+            log.warning("讀不到 wtsapi32：鎖定、解鎖的通知收不到（睡眠、喚醒照樣收得到）")
 
 
 def _optional(dll, name: str, restype, argtypes):
@@ -266,6 +466,121 @@ def _optional(dll, name: str, restype, argtypes):
     return fn
 
 
+class MessageWindow:
+    """一條自己的執行緒＋一個自己的小視窗＋訊息迴圈（工作階段的通知、游標旁的光圈）。
+
+    視窗在這條執行緒建、在這條執行緒拆（Win32 的規矩）。不顯示的最上層視窗（不是 message-only：
+    ``WM_POWERBROADCAST`` 只送給最上層視窗）。
+
+    - ``handle(hwnd, msg, wparam, lparam)``：自己處理的訊息回傳結果；回 None＝交給 ``DefWindowProcW``。
+    - ``on_thread(msg, wparam, lparam)``：別的執行緒用 :meth:`post` 送來的（光圈用它叫醒畫圖）。
+    - ``setup(hwnd)``／``teardown(hwnd)``：視窗建好之後、拆之前（在這條執行緒上）。
+    - ``dpi_aware``：這條執行緒（與它建的視窗）用每個螢幕各自的 DPI，座標一律是實體像素。
+    """
+
+    def __init__(self, api, name: str, *, ex_style: int = WS_EX_TOOLWINDOW, style: int = WS_POPUP,
+                 handle: Callable | None = None, on_thread: Callable | None = None,
+                 setup: Callable | None = None, teardown: Callable | None = None, dpi_aware: bool = False) -> None:
+        self.api = api
+        self.name = name
+        self.ex_style, self.style = ex_style, style
+        self.handle, self.on_thread, self.setup, self.teardown = handle, on_thread, setup, teardown
+        self.dpi_aware = dpi_aware
+        self.hwnd = 0
+        self.tid = 0
+        self.error = ""
+        self._ready = threading.Event()
+        self._closing = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._proc = None  # WNDPROC 一定要留著參照，不然被回收後 Windows 叫到的是空的
+
+    def start(self, timeout: float = 2.0) -> bool:
+        self._thread = threading.Thread(target=self._run, name=f"win32-{self.name}", daemon=True)
+        self._thread.start()
+        self._ready.wait(timeout)
+        return bool(self.hwnd)
+
+    def post(self, msg: int, wparam: int = 0, lparam: int = 0) -> bool:
+        """從別的執行緒叫它（不會等）。"""
+        return bool(self.tid) and bool(self.api.user32.PostThreadMessageW(self.tid, msg, wparam, lparam))
+
+    def close(self, timeout: float = 2.0) -> None:
+        self._closing.set()  # 還在建視窗的話：建好就直接拆，不進訊息迴圈
+        if self.tid:
+            self.api.user32.PostThreadMessageW(self.tid, WM_QUIT, 0, 0)
+        t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout)
+
+    def _wndproc(self, hwnd, msg, wparam, lparam):
+        if self.handle is not None:
+            try:
+                got = self.handle(hwnd, msg, wparam, lparam)
+            except Exception:  # noqa: BLE001 — 例外不能穿過 Windows 的回呼
+                log.exception("視窗 %s 處理訊息 0x%04x 失敗", self.name, msg)
+                got = None
+            if got is not None:
+                return got
+        return self.api.user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def _run(self) -> None:
+        api, u, k, w = self.api, self.api.user32, self.api.kernel32, self.api.w
+        cls = f"GestureToy.{self.name}.{id(self):x}"
+        hinst = k.GetModuleHandleW(None)
+        registered = False
+        try:
+            if self.dpi_aware and getattr(api, "set_thread_dpi_context", None):
+                api.set_thread_dpi_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)  # 這條執行緒一直用它
+            self._proc = api.WNDPROC(self._wndproc)
+            wc = WNDCLASSEXW()
+            wc.cbSize = sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = ctypes.cast(self._proc, ctypes.c_void_p)
+            wc.hInstance = hinst
+            wc.lpszClassName = cls
+            if not u.RegisterClassExW(ctypes.byref(wc)):
+                self.error = f"RegisterClassExW 失敗（錯誤碼 {last_error()}）"
+                return
+            registered = True
+            self.hwnd = u.CreateWindowExW(self.ex_style, cls, "GestureToy " + self.name, self.style,
+                                          0, 0, 0, 0, None, None, hinst, None) or 0
+            if not self.hwnd:
+                self.error = f"CreateWindowExW 失敗（錯誤碼 {last_error()}）"
+                return
+            # 視窗建好了＝這條執行緒的訊息佇列也在了：從這一刻起 post 才送得到
+            self.tid = k.GetCurrentThreadId()
+            if self.setup is not None:
+                self.setup(self.hwnd)
+            self._ready.set()
+            msg = w.MSG()
+            while not self._closing.is_set() and u.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if not msg.hWnd and self.on_thread is not None:
+                    try:
+                        self.on_thread(msg.message, msg.wParam, msg.lParam)
+                    except Exception:  # noqa: BLE001 — 這條執行緒不能死
+                        log.exception("視窗 %s 處理叫醒失敗", self.name)
+                    continue
+                u.TranslateMessage(ctypes.byref(msg))
+                u.DispatchMessageW(ctypes.byref(msg))
+        except Exception as exc:  # noqa: BLE001
+            self.error = str(exc)
+            log.exception("視窗 %s 的執行緒出錯", self.name)
+        finally:
+            self._ready.set()
+            hwnd, self.hwnd = self.hwnd, 0
+            self.tid = 0
+            try:
+                if hwnd and self.teardown is not None:
+                    self.teardown(hwnd)
+            except Exception:  # noqa: BLE001
+                log.exception("視窗 %s 收尾失敗", self.name)
+            if hwnd:
+                u.DestroyWindow(hwnd)
+            if registered:
+                u.UnregisterClassW(cls, hinst)
+            if self.error:
+                log.warning("視窗 %s 開不起來：%s", self.name, self.error)
+
+
 class WindowsPlatform(Platform):
     name = "windows"
     dry_run = False
@@ -275,6 +590,14 @@ class WindowsPlatform(Platform):
         if os.name != "nt":
             raise PlatformError("WindowsPlatform 只能在 Windows 上用")
         self.api = _Win32Api()
+        self._init_system()
+
+    def _init_system(self) -> None:
+        """v0.4.0（P3）只放在記憶體裡的東西：最後一個不是我們的前景視窗、行程的權限等級（記幾秒）。不寫檔、不進 log。"""
+        self._last_fg = None
+        self._levels: dict[int, tuple[float, int | None]] = {}
+        self._own_level: int | None = None
+        self._levels_lock = threading.Lock()
 
     # ---- 鍵盤 ----
     def _send(self, events: Sequence[tuple[int, int]]) -> None:
@@ -282,7 +605,7 @@ class WindowsPlatform(Platform):
         arr = make_inputs(events, scan=lambda vk: u.MapVirtualKeyW(vk, 0))
         sent = u.SendInput(len(arr), arr, sizeof(INPUT))
         if sent != len(arr):
-            err = ctypes.get_last_error()
+            err = last_error()
             raise PlatformError(
                 f"SendInput 只送出 {sent}/{len(arr)} 個事件（錯誤碼 {err}）。"
                 "前景是系統管理員權限的視窗時會被 UIPI 擋下。"
@@ -293,6 +616,7 @@ class WindowsPlatform(Platform):
 
     # ---- 開東西 ----
     def open_url(self, url: str, *, browser: str = "default", profile: str = "", private: bool = False) -> None:
+        self._let_it_come_forward()
         if browser == "default":
             try:
                 os.startfile(url)  # type: ignore[attr-defined]  # 交給預設瀏覽器／協定處理程式
@@ -317,18 +641,30 @@ class WindowsPlatform(Platform):
     def open_path(self, path: str) -> None:
         if not os.path.exists(path):
             raise PlatformError(f"找不到：{path}")
+        self._let_it_come_forward()
         try:
             os.startfile(path)  # type: ignore[attr-defined]
         except OSError as exc:
             raise PlatformError(f"開不了：{exc}") from exc
 
+    def _let_it_come_forward(self) -> None:
+        """開網址、檔案之前：讓接手的那個程式可以搶前景（v040-experience.md 3.3：開了什麼，焦點就在那個新視窗）。
+
+        瀏覽器常常是「已經開著的那一份」接手，不是我們開的行程，Windows 的前景鎖會讓它只在工作列閃。
+        我們自己在前景時（用快捷鍵叫出、點了啟動器）才有這個權利可以給；不在前景時這一下什麼都不做。"""
+        try:
+            self.api.user32.AllowSetForegroundWindow(ASFW_ANY)
+        except Exception:  # noqa: BLE001 — 給不了只是焦點留在原地，不能擋住開東西
+            log.debug("AllowSetForegroundWindow 失敗", exc_info=True)
+
     # ---- 視窗 ----
-    def find_window(self, title: str) -> int | None:
+    def find_window(self, title: str, visible: bool = True) -> int | None:
+        """標題是 ``title``（或「``title`` - …」）的最上層視窗。``visible=False`` 連藏起來的也找（系統匣模式收起來的外殼）。"""
         u = self.api.user32
         found: list[int] = []
 
         def visit(hwnd, _lparam):
-            if not u.IsWindowVisible(hwnd):
+            if visible and not u.IsWindowVisible(hwnd):
                 return True
             n = u.GetWindowTextLengthW(hwnd)
             if n <= 0:
@@ -351,6 +687,13 @@ class WindowsPlatform(Platform):
         if hwnd is None:
             return False
         u.ShowWindow(hwnd, SW_RESTORE if u.IsIconic(hwnd) else SW_SHOW)
+        if not self._force_foreground(hwnd):
+            log.warning("視窗找到了但搶不到前景（Windows 的前景鎖）；它會在工作列閃爍")
+        return True
+
+    def _force_foreground(self, hwnd: int) -> bool:
+        """把 ``hwnd`` 叫到前景（啟動器自己、還焦點給原本的視窗）；真的到前景了回 True。"""
+        u = self.api.user32
         if self._try_foreground(hwnd):
             return True
         # Windows 只讓「剛收到使用者輸入」的行程搶前景；按一下 Alt 會解鎖（LockSetForegroundWindow 文件）。
@@ -371,10 +714,7 @@ class WindowsPlatform(Platform):
                     self._try_foreground(hwnd)
                 finally:
                     u.AttachThreadInput(mine, theirs, False)
-        ok = u.GetForegroundWindow() == hwnd
-        if not ok:
-            log.warning("視窗找到了但搶不到前景（Windows 的前景鎖）；它會在工作列閃爍")
-        return True
+        return u.GetForegroundWindow() == hwnd
 
     def _try_foreground(self, hwnd: int) -> bool:
         u = self.api.user32
@@ -393,6 +733,27 @@ class WindowsPlatform(Platform):
     def is_window_foreground(self, title: str) -> bool:
         hwnd = self.find_window(title)
         return hwnd is not None and self.api.user32.GetForegroundWindow() == hwnd
+
+    def has_window(self, titles: Sequence[str]) -> bool | None:
+        """擴充組的偵測：有沒有標題完全是其中一個的最上層視窗（縮小、藏起來的也算：程式還開著）。"""
+        u = self.api.user32
+        want = set(titles)
+        longest = max((len(t) for t in want), default=0)
+        found: list[bool] = []
+
+        def visit(hwnd, _lparam):
+            n = u.GetWindowTextLengthW(hwnd)
+            if n <= 0 or n > longest:
+                return True
+            buf = ctypes.create_unicode_buffer(n + 1)
+            u.GetWindowTextW(hwnd, buf, n + 1)
+            if buf.value in want:
+                found.append(True)
+                return False
+            return True
+
+        u.EnumWindows(self.api.WNDENUMPROC(visit), 0)
+        return bool(found)
 
     def launch_browser(self, url: str, *, browser: str, window: str, profile_dir: str,
                        sidebar_width: int = 440) -> str:
@@ -442,7 +803,7 @@ class WindowsPlatform(Platform):
         w, u = self.api.w, self.api.user32
         r = w.RECT()
         if not u.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(r), 0):
-            raise PlatformError(f"SystemParametersInfo 失敗（錯誤碼 {ctypes.get_last_error()}）")
+            raise PlatformError(f"SystemParametersInfo 失敗（錯誤碼 {last_error()}）")
         dpi = 96
         if aware and self.api.get_dpi_for_monitor:
             hmon = u.MonitorFromPoint(w.POINT(0, 0), MONITOR_DEFAULTTOPRIMARY)
@@ -534,6 +895,312 @@ class WindowsPlatform(Platform):
         api.user32.SetWindowPos(hwnd, None, 0, 0, 0, 0,
                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
         return True
+
+    # ---- v0.4.0（P3）：前景視窗、系統管理員（UIPI）、全螢幕、安全桌面、工作階段 ----
+    # 標題、路徑是隱私：只在被問的時候讀、只放在記憶體（_last_fg），不寫 log、不寫檔（docs/security.md「P3」）。
+
+    def _window_pid(self, hwnd) -> int:
+        pid = self.api.w.DWORD(0)
+        self.api.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value or 0)
+
+    def _window_text(self, hwnd) -> str:
+        u = self.api.user32
+        n = u.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value
+
+    def _class_name(self, hwnd) -> str:
+        buf = ctypes.create_unicode_buffer(256)
+        self.api.user32.GetClassNameW(hwnd, buf, 256)
+        return buf.value
+
+    def _token_level(self, process) -> int | None:
+        """行程 handle → 權限等級（``INTEGRITY_*``）；讀不到回 None。"""
+        a, k, w = self.api.advapi32, self.api.kernel32, self.api.w
+        if a is None:
+            return None
+        token = w.HANDLE()
+        if not a.OpenProcessToken(process, TOKEN_QUERY, ctypes.byref(token)):
+            return None
+        try:
+            need = w.DWORD(0)
+            buf = ctypes.create_string_buffer(64)  # TOKEN_MANDATORY_LABEL＋一個 SID：64 位元上 28 bytes
+            if not a.GetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, buf, sizeof(buf), ctypes.byref(need)):
+                if not 64 < need.value <= 4096:
+                    return None
+                buf = ctypes.create_string_buffer(need.value)
+                if not a.GetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, buf, sizeof(buf), ctypes.byref(need)):
+                    return None
+            return integrity_from_label(buf)
+        finally:
+            k.CloseHandle(token)
+
+    def _process(self, pid: int) -> tuple[str, int | None]:
+        """（執行檔的完整路徑, 權限等級）；打不開＝("", None)。只開「查有限資訊」的權利，不碰那個程式。"""
+        k, w = self.api.kernel32, self.api.w
+        handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return "", None
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            size = w.DWORD(len(buf))
+            path = buf.value if k.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) else ""
+            return path, self._token_level(handle)
+        finally:
+            k.CloseHandle(handle)
+
+    def _my_level(self) -> int | None:
+        if self._own_level is None:
+            self._own_level = self._token_level(self.api.kernel32.GetCurrentProcess())  # 假的 handle，不用關
+        return self._own_level
+
+    def _level_of(self, pid: int) -> int | None:
+        """``pid`` 的權限等級，記 :data:`LEVEL_TTL` 秒（空中滑鼠每次按下前都會問；pid 會被重用，所以不永久記）。"""
+        now = time.monotonic()
+        with self._levels_lock:
+            got = self._levels.get(pid)
+            if got is not None and got[0] > now:
+                return got[1]
+        _path, level = self._process(pid)
+        with self._levels_lock:
+            if len(self._levels) > 64:
+                self._levels.clear()
+            self._levels[pid] = (now + LEVEL_TTL, level)
+        return level
+
+    def _higher_than_me(self, pid: int, level: int | None) -> bool | None:
+        """UIPI：權限比 GestureToy 高的視窗收不到我們送的鍵與滑鼠，而且 SendInput 不會說（研究 4.10 第 7 條）。
+        打不開、讀不到它的權限＝當成較高；連自己的都讀不到＝不知道（None）。"""
+        if pid == os.getpid():
+            return False
+        mine = self._my_level()
+        if mine is None:
+            return None
+        if level is None:
+            return True
+        return level > mine
+
+    def _uwp_inner_pid(self, frame, frame_pid: int) -> int:
+        """市集 app 的外框（ApplicationFrameHost.exe）：真的程式是裡面不同行程的子視窗。找不到回 0。"""
+        u = self.api.user32
+        found: list[int] = []
+
+        def visit(child, _lparam):
+            pid = self._window_pid(child)
+            if pid and pid != frame_pid:
+                found.append(pid)
+                return False
+            return True
+
+        u.EnumChildWindows(frame, self.api.WNDENUMPROC(visit), 0)
+        return found[0] if found else 0
+
+    def _describe(self, hwnd, pid: int) -> Foreground:
+        path, level = self._process(pid)
+        exe = os.path.basename(path).lower() if path else ""
+        if exe == "applicationframehost.exe":
+            inner = self._uwp_inner_pid(hwnd, pid)
+            if inner:
+                pid = inner
+                path, level = self._process(inner)
+                exe = os.path.basename(path).lower() if path else ""
+        return Foreground(exe, self._window_text(hwnd), path, self._higher_than_me(pid, level), int(hwnd))
+
+    def last_foreground(self) -> Foreground | None:
+        """現在的前景視窗；是 GestureToy 自己的（外殼的視窗在這個行程裡）就回最後一個不是我們的。"""
+        u = self.api.user32
+        hwnd = u.GetForegroundWindow()
+        if hwnd:
+            pid = self._window_pid(hwnd)
+            if pid and pid != os.getpid():
+                fg = self._describe(hwnd, pid)
+                self._last_fg = fg
+                return fg
+        last = self._last_fg
+        if last is not None and u.IsWindow(last.handle):
+            return last
+        return None
+
+    def restore_foreground(self, fg: Foreground) -> bool:
+        """把原本的視窗叫回前景（送快捷鍵給它之前；3.3）。handle 已經不在、或換成別的程式的視窗＝不叫，回 False。"""
+        u = self.api.user32
+        hwnd = int(fg.handle or 0)
+        if not hwnd or not u.IsWindow(hwnd):
+            return False
+        pid = self._window_pid(hwnd)
+        if not pid or pid == os.getpid():
+            return False
+        if fg.exe and self._describe(hwnd, pid).exe != fg.exe:
+            return False
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, SW_RESTORE)
+        return self._force_foreground(hwnd)
+
+    def show_without_focus(self, title: str) -> bool:
+        """顯示（藏起來、縮到工作列的也叫回來）、放到最上層，**不**搶焦點：手勢、滑鼠碰邊叫出時（3.3）。"""
+        hwnd = self.find_window(title, visible=False)
+        if hwnd is None:
+            return False
+        u = self.api.user32
+        with self._per_monitor_dpi():
+            u.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+            u.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                           SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+        return bool(u.IsWindowVisible(hwnd))
+
+    def _click_through(self, hwnd) -> bool:
+        """分層＋穿透的視窗（游標旁的光圈）：點擊會穿過它，要看它下面那一個。"""
+        get = self.api.get_window_long
+        if not get:
+            return False
+        both = WS_EX_LAYERED | WS_EX_TRANSPARENT
+        return (int(get(hwnd, GWL_EXSTYLE)) & both) == both
+
+    def _next_below(self, hwnd, x: int, y: int):
+        u, w = self.api.user32, self.api.w
+        h = u.GetWindow(hwnd, GW_HWNDNEXT)
+        for _ in range(1024):
+            if not h:
+                return None
+            if u.IsWindowVisible(h):
+                r = w.RECT()
+                if u.GetWindowRect(h, ctypes.byref(r)) and r.left <= x < r.right and r.top <= y < r.bottom:
+                    return h
+            h = u.GetWindow(h, GW_HWNDNEXT)
+        return None
+
+    def elevated_at(self, x: int, y: int) -> bool | None:
+        """實體像素 (x, y) 底下的視窗權限比我們高嗎（空中滑鼠按下前問；研究 4.10 第 7 條）。不知道回 None。"""
+        u, w = self.api.user32, self.api.w
+        x, y = int(x), int(y)
+        with self._per_monitor_dpi():
+            hwnd = u.WindowFromPoint(w.POINT(x, y))
+            if not hwnd:
+                return None
+            root = u.GetAncestor(hwnd, GA_ROOT) or hwnd
+            for _ in range(32):
+                if not self._click_through(root):
+                    break
+                root = self._next_below(root, x, y)
+                if not root:
+                    return None
+        pid = self._window_pid(root)
+        if not pid:
+            return None
+        if pid == os.getpid():
+            return False
+        return self._higher_than_me(pid, self._level_of(pid))
+
+    def _fills_its_monitor(self) -> str:
+        """前景視窗蓋滿它所在的整個螢幕（連工作列）＝一般的全螢幕；桌面、工作列、我們自己的不算。"""
+        u, w = self.api.user32, self.api.w
+        hwnd = u.GetForegroundWindow()
+        if not hwnd or self._window_pid(hwnd) == os.getpid() or self._class_name(hwnd) in SHELL_CLASSES:
+            return "none"
+        with self._per_monitor_dpi():
+            r = w.RECT()
+            if not u.GetWindowRect(hwnd, ctypes.byref(r)):
+                return "none"
+            mon = u.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            info = MONITORINFO()
+            info.cbSize = sizeof(MONITORINFO)
+            if not mon or not u.GetMonitorInfoW(mon, ctypes.byref(info)):
+                return "none"
+        m = info.rcMonitor
+        full = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
+        return "video" if full else "none"
+
+    def fullscreen_state(self) -> str | None:
+        sh = self.api.shell32
+        quns = None
+        if sh is not None:
+            state = ctypes.c_int(0)
+            if sh.SHQueryUserNotificationState(ctypes.byref(state)) == 0:
+                quns = state.value
+        kind = fullscreen_from_quns(quns)
+        if kind is not None:
+            return kind
+        try:
+            return self._fills_its_monitor()
+        except Exception:  # noqa: BLE001 — 讀不到就是不知道
+            log.debug("前景視窗的大小讀不到", exc_info=True)
+            return None
+
+    def secure_desktop(self) -> bool | None:
+        """輸入的桌面不是 ``Default``＝安全桌面（UAC 的確認、Ctrl+Alt+Del、鎖定畫面）：送不進去，空中滑鼠要暫停。"""
+        u, w = self.api.user32, self.api.w
+        desk = u.OpenInputDesktop(0, False, DESKTOP_READOBJECTS)
+        if not desk:
+            # 安全桌面（Winlogon）連開都不讓開；其他錯誤＝不知道
+            return True if last_error() in (ERROR_ACCESS_DENIED, 0) else None
+        try:
+            buf = ctypes.create_unicode_buffer(256)
+            need = w.DWORD(0)
+            if not u.GetUserObjectInformationW(desk, UOI_NAME, buf, ctypes.sizeof(buf), ctypes.byref(need)):
+                return None
+            return buf.value.lower() != "default"
+        finally:
+            u.CloseDesktop(desk)
+
+    def listen_session(self, callback: Callable[[str], None]) -> Callable[[], None] | None:
+        """鎖定／解鎖（``WTSRegisterSessionNotification``）、睡眠／喚醒（``WM_POWERBROADCAST``）。
+
+        一個不顯示的小視窗收通知；callback 在**另一條**執行緒、照順序叫（關鏡頭要等鏡頭放開，不能卡住視窗的訊息）。"""
+        api = self.api
+        events: queue.Queue = queue.Queue()
+
+        def deliver() -> None:
+            while True:
+                kind = events.get()
+                if kind is None:
+                    return
+                try:
+                    callback(kind)
+                except Exception:  # noqa: BLE001 — 這條執行緒不能死
+                    log.exception("工作階段的通知（%s）處理失敗", kind)
+
+        def handle(hwnd, msg, wparam, lparam):
+            kind = session_kind(msg, wparam)
+            if kind is not None:
+                events.put(kind)
+            return 1 if msg == WM_POWERBROADCAST else None
+
+        def setup(hwnd) -> None:
+            t = api.wtsapi32
+            if t is None or not t.WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION):
+                log.warning("收不到鎖定、解鎖的通知（錯誤碼 %s）：鎖定時鏡頭不會自己關", last_error())
+
+        def teardown(hwnd) -> None:
+            if api.wtsapi32 is not None:
+                api.wtsapi32.WTSUnRegisterSessionNotification(hwnd)
+
+        win = MessageWindow(api, "session", handle=handle, setup=setup, teardown=teardown)
+        if not win.start():
+            log.warning("工作階段的通知收不到：%s", win.error or "視窗建不起來")
+            return None
+        threading.Thread(target=deliver, name="session-events", daemon=True).start()
+
+        def stop() -> None:
+            win.close()
+            events.put(None)
+
+        return stop
+
+    def desktop_count(self) -> int | None:
+        """有幾個虛擬桌面：Windows 沒有公開的 API，讀 Explorer 記在登錄的清單（每個桌面一個 GUID）。讀不到＝不知道。"""
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops") as key:
+                blob, _kind = winreg.QueryValueEx(key, "VirtualDesktopIDs")
+        except (ImportError, OSError):
+            return None
+        return desktops_from_ids(blob)
 
     # ---- 全域快捷鍵 ----
     def start_hotkey_listener(

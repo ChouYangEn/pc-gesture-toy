@@ -5,6 +5,15 @@
 // 畫面長什麼樣是「layout」的事：orbs.js（右邊一排球，預設）與 grid.js（舊的方塊格），
 // 由設定檔 [app] layout 決定。這支只管：token、API、事件、鏡頭狀態、動態紀錄、toast、輸出抽屜、
 // 顯示／收起、鍵盤的共用鍵，然後把畫面的事交給 layout。
+//
+// v0.4.0 的每一包（parts，docs/plans/v040-contract.md「網頁的掛載點」）從自己的檔案接進來，不改這支：
+//   (window.GTParts = window.GTParts || []).push({ name, make(core) { return { …可選的方法 } } });
+//   applyState(st)、onEvent(ev)（每一個事件都會收到，自己挑 type）、frame(now)、onKey(e)（回 true＝這一下是我的）、
+//   settings(h)（設定畫面：{links, views, homeTop, menuTop, editExtra, onEvent, frame}，settings.js 叫）、
+//   stackHead(menu, el)／stackFoot(menu, el)／railEnd(el)（orbs.js 畫一疊、一排球的時候叫）、
+//   panel()（疊在最上面的大畫面：'settings'｜'practice'｜''，currentPanel() 先問它；開關時叫 core.syncPanel()）；
+//   claim 的兩個（回 true＝這一包接手）：feedList(ol, n)（orbs.js 畫「最近」之前）、quietAction(ev)（動作做完、說一聲之前）。
+//   自己的畫面放在 core.layer()（#parts-layer：疊在設定、練習場上面，toast、對話框下面）。
 'use strict';
 // 畫面上顯示的數字：最多兩位小數、去掉尾巴的 0（0.9774999999999999 → 0.98）。只管顯示，不改存的值。
 window.GTNum = function (v) {
@@ -25,7 +34,7 @@ window.GTNum = function (v) {
   }
   const token = sessionStorage.getItem(TOKEN_KEY) || '';
 
-  const TYPE_LABEL = { hotkey: '快捷鍵', command: '指令', url: '網址', open: '開啟', menu: '選單', ui: 'GestureToy' };
+  const TYPE_LABEL = { hotkey: '快捷鍵', command: '指令', url: '網址', open: '開啟', menu: '選單', ui: 'GestureToy', media: '媒體' };
   // 手勢的名字與圖示：正式名稱＝手勢庫目錄的 id（motion.swipe_up、pose.thumbs_up、custom.<id>），
   // 名字從 server 來（/api/state 的 gesture_meta）；這裡只是還沒連上時的備用
   const GESTURE_META = {
@@ -63,6 +72,8 @@ window.GTNum = function (v) {
     aspect: 4 / 3,
     lastOutput: null,   // 最後一次指令輸出（抽屜關掉之後還叫得回來）
     replayUntil: 0,
+    presence: null,     // v0.4.0：手的狀態（presence 事件、/api/state 的 presence；P1 送、P4 畫）
+    system: null,       // v0.4.0：工作階段、全螢幕（system 事件；P3）
   };
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -175,10 +186,13 @@ window.GTNum = function (v) {
   function camSupported() { const st = S.state || {}; return !!(st.camera_supported || st.fake_camera); }
 
   function setCamera(c) {
+    // P13（[camera] retry）：「關＋原因」是在等安靜的重試；直接變成偵測中＝自己接上了（視訊會議結束、睡眠回來），說一聲
+    const back = S.camera.state === 'off' && !!S.camera.message && c.state === 'watching';
     S.camera = c;
     document.body.dataset.cam = ['off', 'error', 'unavailable'].includes(c.state) ? 'off' : 'on';
     if (!camOn()) { S.points = null; }
     if (c.state === 'error' && c.message) toast('err', '鏡頭：' + c.message);
+    if (back) toast('ok', '鏡頭開好了');
     renderStatus();
   }
 
@@ -217,12 +231,12 @@ window.GTNum = function (v) {
       label = '已武裝 ' + left.toFixed(1) + 's';
     }
     let sub = '';
-    if (vs === 'off') sub = '滑鼠鍵盤照樣能用';
+    if (vs === 'off') sub = S.camera.message || '滑鼠鍵盤照樣能用'; // 有原因＝開不到、在等重試（P13）
     else if (vs === 'unavailable') sub = ((S.state || {}).camera_install || {}).available ? '還沒安裝 · 按 C 一鍵安裝' : '不能用 · 按 C 看原因';
     else if (vs === 'watching') sub = S.points ? (poseNow() ? '看到：' + poseNow() : '張開手掌停住') : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
-    else if (vs === 'locked') sub = '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
+    else if (vs === 'locked') sub = unlockHow(); // 只看一隻手（num_hands = 1）時不能叫人雙手張開（P4：nav.js 的 GTIndicator.pauseHow）
     else if (vs === 'starting') sub = S.camera.message || '';
     else if (vs === 'error') sub = S.camera.message || '看訊息';
     if ((S.state || {}).fake_camera && camOn()) sub = sub + '（模擬）';
@@ -234,6 +248,12 @@ window.GTNum = function (v) {
     else if (vs === 'fired') p = 1;
     return { vs, label, sub, progress: p, on: camOn(), supported: camSupported(),
       privacy: camOn() && !(S.state || {}).fake_camera, hand: !!S.points && vs !== 'fired' };
+  }
+
+  // 暫停（手勢鎖）怎麼解開：一句話只在 nav.js 的 GTIndicator.pauseHow（狀態球、[hotkeys] 的 ui.lock、兩隻手時才說雙手張開）
+  function unlockHow() {
+    if (window.GTIndicator) return window.GTIndicator.pauseHow(S.config, true);
+    return '雙手張開停住 ' + window.GTNum(((S.config || {}).gestures || {}).both_hold || 1) + ' 秒解開';
   }
 
   function renderStatus() {
@@ -673,6 +693,8 @@ window.GTNum = function (v) {
   let panelSent = null;
   let panelChain = Promise.resolve();
   function currentPanel() {
+    const own = partPanel(); // v0.4.0：疊在最上面的一包（精靈）說自己是哪一種（'settings'＝只顯示、'practice'＝試一次）
+    if (own) return own;
     if (settings && settings.isOpen()) return 'settings';
     if (practice && practice.isOpen()) return practice.mode ? practice.mode() : 'practice';
     return 'none';
@@ -778,6 +800,7 @@ window.GTNum = function (v) {
   function onAction(ev) {
     // 選單／顯示收起本身就看得到；沒做成的（例如上一次還在執行）照樣要說
     if ((ev.action_type === 'menu' || ev.action_type === 'ui') && ev.ok) return;
+    if (claimParts('quietAction', ev)) return; // v0.4.0（P11，log.js）：「不要記下我用過這個」——提示不說名字、不進紀錄
     const ok = !!ev.ok;
     if (replaying()) {
       if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');
@@ -819,6 +842,10 @@ window.GTNum = function (v) {
     S.locked = !!st.locked;
     if (st.panel && st.panel !== currentPanel()) { panelSent = st.panel; syncPanel(); }
     if (nav) nav.applyState(st);
+    if (st.presence) S.presence = st.presence;
+    if (st.system) S.system = st.system;
+    callParts('applyState', st);
+    if (window.GTMedia) window.GTMedia.start(core); // 媒體球的「正在播放」：拿一次，之後跟著 media 事件
     if (st.hotkey_error) toast('err', st.hotkey_error);
     if (st.notice && !sessionStorage.getItem('gesturetoy.notice')) {
       sessionStorage.setItem('gesturetoy.notice', '1');
@@ -843,7 +870,7 @@ window.GTNum = function (v) {
       case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
       case 'lock':
         S.locked = !!ev.locked;
-        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（雙手張開停住解開）' : '手勢鎖解開了');
+        toast(S.locked ? 'info' : 'ok', S.locked ? '手勢鎖上了：手勢不會做任何事（' + unlockHow() + '）' : '手勢鎖解開了');
         pushFeed('info', 'lock', S.locked ? '手勢鎖上了' : '手勢鎖解開了');
         renderStatus();
         if (layout && layout.render) { layout.render(); }
@@ -856,6 +883,7 @@ window.GTNum = function (v) {
         if (settings && settings.onEvent) settings.onEvent(ev);
         break;
       case 'camera_install': onCameraInstall(ev); break;
+      case 'media': if (window.GTMedia) window.GTMedia.onEvent(ev, core); break; // 媒體控制（media.js）
       case 'ui':
         if (ev.op === 'show') {
           const was = S.visible;
@@ -879,6 +907,18 @@ window.GTNum = function (v) {
         if (practice && practice.isOpen()) practice.refresh();
         pushFeed('info', 'spark', '設定已重新載入');
         break;
+      case 'packs': applyConfig(ev.config); break; // 擴充組的程式開了／關了：球的說明、「開它」標亮（不是設定改了）
+      // v0.4.0：手的狀態（P1）、工作階段（P3）——狀態球、那條光、橫幅（nav.js、layout，P4）都從這裡拿
+      case 'presence':
+        S.presence = ev;
+        if (nav) nav.onEvent(ev);
+        if (layout && layout.onEvent) layout.onEvent(ev);
+        break;
+      case 'system':
+        S.system = ev;
+        if (nav) nav.onEvent(ev);
+        if (layout && layout.onEvent) layout.onEvent(ev);
+        break;
       case 'config_error': {
         const ul = $('#banner-list');
         ul.textContent = '';
@@ -888,6 +928,7 @@ window.GTNum = function (v) {
       }
       default: break;
     }
+    callParts('onEvent', ev); // v0.4.0 的每一包：每一個事件都給（自己挑 type）
   }
 
   function setConn(ok) {
@@ -921,6 +962,7 @@ window.GTNum = function (v) {
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
     if (onModalKey(e)) return;
+    if (claimParts('onKey', e)) return; // v0.4.0 的每一包（精靈、導覽、小抄…開著的時候先拿鍵）
     // 抽屜疊在設定、練習場上面（在那裡試跑的指令）：Esc 先關它，不要退回上一頁
     if (e.key === 'Escape' && drawerOpen() && ((settings && settings.isOpen()) || (practice && practice.isOpen()))) {
       e.preventDefault();
@@ -964,6 +1006,7 @@ window.GTNum = function (v) {
     if (practice) practice.frame(now);
     if (settings && settings.frame) settings.frame(now);
     if (nav) nav.frame(now);
+    callParts('frame', now);
     requestAnimationFrame(frame);
   }
 
@@ -988,6 +1031,37 @@ window.GTNum = function (v) {
   // 設定畫面存檔後：server 會推 config 事件（畫面重畫），這裡只是把新的狀態補上
   function settingsSaved(cfg) { if (cfg) applyConfig(cfg); }
 
+  // ---------------------------------------------------------------- v0.4.0 的每一包（parts；檔頭的說明）
+  const parts = [];
+  function startParts() {
+    (window.GTParts || []).forEach((p) => {
+      try {
+        const inst = p.make(core);
+        if (inst) parts.push(Object.assign({ name: p.name }, inst));
+      } catch (e) { console.error('part ' + p.name + ' failed to start', e); }
+    });
+  }
+  function partPanel() {
+    for (const p of parts) {
+      if (typeof p.panel !== 'function') continue;
+      try { const v = p.panel(); if (v) return v; } catch (e) { console.error('part ' + p.name + ' panel', e); }
+    }
+    return '';
+  }
+  // 一包壞掉不能拖垮別包：記在主控台（端到端測試會抓到），照常往下
+  function callParts(hook, ...args) {
+    parts.forEach((p) => {
+      if (typeof p[hook] !== 'function') return;
+      try { p[hook](...args); } catch (e) { console.error('part ' + p.name + ' ' + hook, e); }
+    });
+  }
+  function claimParts(hook, ...args) {
+    return parts.some((p) => {
+      if (typeof p[hook] !== 'function') return false;
+      try { return p[hook](...args) === true; } catch (e) { console.error('part ' + p.name + ' ' + hook, e); return false; }
+    });
+  }
+
   const core = {
     num: window.GTNum,
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
@@ -996,6 +1070,8 @@ window.GTNum = function (v) {
     openSettings, settingsSaved, iconImg, token, openPanel, syncPanel,
     TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion,
     layout: () => layout,
+    parts: { call: callParts, claim: claimParts, list: () => parts.slice() },  // v0.4.0 的掛載點
+    layer: () => $('#parts-layer'),
   };
 
   // ---------------------------------------------------------------- 開始
@@ -1009,6 +1085,7 @@ window.GTNum = function (v) {
     $('#banner-close').addEventListener('click', () => { $('#banner').hidden = true; });
     document.addEventListener('keydown', onKey);
     if (window.GTNav) nav = window.GTNav(core);
+    startParts();
     api('/api/state').then((st) => {
       applyState(st);
       document.body.classList.remove('is-booting');

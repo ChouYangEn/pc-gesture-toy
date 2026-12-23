@@ -87,6 +87,9 @@ def test_the_seed_and_the_model_sit_where_the_spec_puts_them(frozen):
     assert selftest.bundled_model_path(modelmod.MODEL_NAME) == frozen / "models" / modelmod.MODEL_NAME
     spec = SPEC.read_text(encoding="utf-8")
     assert '"actions.example.toml"), "config")' in spec and '(str(model), "models")' in spec
+    # 擴充組（config/packs/*.toml）整個資料夾帶進去，放在 paths.packs_dir() 找得到的地方
+    assert paths.packs_dir() == frozen / "config" / "packs"
+    assert '(str(ROOT / "config" / "packs"), "config/packs")' in spec
 
 
 # ---------------------------------------------------------------- --selftest
@@ -702,6 +705,14 @@ def test_release_notes_say_internal_only_for_drafts(ci, tmp_path, eol):
         assert ("內部測試版（不公開）" in text) is internal, ver
         assert "<!--" not in text and "測試版（Beta）" in text  # 標記一律拿掉；Beta 的說明一律在
         assert ("第一個公開的版本是 v0.4.0" in text) is internal
+        assert "P13" not in text and "媒體控制" in text  # 給維護的人的位置註解拿掉，內容留著
+
+
+def test_release_notes_template_has_a_slot_for_every_v040_package():
+    """0.4.0 的說明一包一包補：每一包（P1～P13、S-A、S-B）在範本裡有自己的位置（註解，不進 Release）。"""
+    text = (PACKAGING / "release-notes.md").read_text(encoding="utf-8")
+    for pkg in [f"P{i}" for i in range(1, 14)] + ["S-A", "S-B"]:
+        assert re.search(rf"^<!-- (.*[ ；])?{pkg} ", text, re.M), pkg
 
 
 def test_workflow_publishes_a_prerelease_only_when_everything_passed():
@@ -794,10 +805,23 @@ def test_iss_version_and_file_name_come_from_one_place():
         assert want in ps1, want
 
 
-def test_installer_version_is_0_3_0():
+def test_installer_version_is_0_4_0_dev():
+    """0.4.0 的開發中版本（發版時才改成 0.4.0）：PEP 440 的預發行，CI 照樣建成 draft（ci_report.release-kind）。"""
     import gesture_toy
 
-    assert gesture_toy.__version__ == "0.3.0"
+    assert gesture_toy.__version__ == "0.4.0.dev0"
+
+
+def test_build_ps1_derives_a_numeric_windows_version_from_pep440():
+    """Windows 的版本資源只收數字：build.ps1 取開頭的 X.Y.Z，0.4.0.dev0、0.4.0rc1、0.3.0-beta.1 都要變成 X.Y.Z。"""
+    ps1 = BUILD_PS1.read_text(encoding="utf-8")
+    m = re.search(r"\$NumVersion = \[regex\]::Match\(\$Version, '([^']+)'\)\.Value", ps1)
+    assert m, "build.ps1 must take the leading X.Y.Z with a regex"
+    pat = re.compile(m.group(1))
+    for ver, num in (("0.4.0.dev0", "0.4.0"), ("0.4.0rc1", "0.4.0"), ("0.3.0-beta.1", "0.3.0"), ("0.4.0", "0.4.0"),
+                     ("1.2.3.4", "1.2.3.4"), ("0.4.0+local", "0.4.0")):
+        got = pat.match(ver)
+        assert got and got.group(0) == num, (ver, got and got.group(0))
 
 
 def test_build_ps1_pins_inno_setup_like_the_reference_projects():
@@ -850,8 +874,10 @@ def test_iss_deletes_only_what_gesturetoy_writes():
     got_settings = set(re.findall(r"D \+ '\\([^']+)'", settings))
     got_local = set(re.findall(r"D \+ '\\([^']+)'", local))
     assert got_settings == {paths.CONFIG_NAME, paths.CONFIG_NAME + ".tmp", "actions.tmp", "backups", "icons",
-                            paths.GESTURES_NAME}
-    assert got_local == {"logs", "browser-profile", "models", instance.RUN_DIR}
+                            paths.GESTURES_NAME, paths.PACKS_NAME, paths.FILES_NAME}
+    v040_state = {paths.USAGE_NAME, paths.HISTORY_NAME, paths.ONBOARDING_NAME}  # v0.4.0 的本機狀態（寫入時先寫 .tmp 再換）
+    assert got_local == {"logs", "browser-profile", "models", instance.RUN_DIR} | v040_state | {
+        n + ".tmp" for n in v040_state}
     assert "IsOurFolder(D)" in settings and "IsOurFolder(D)" in local  # 只刪叫 GestureToy 的資料夾
     assert "'GestureToy'" in code[code.index("function IsOurFolder"):]
     # 跟 paths.py 同一條規則：GESTURE_TOY_HOME → APPDATA／LOCALAPPDATA 環境變數 → 已知資料夾

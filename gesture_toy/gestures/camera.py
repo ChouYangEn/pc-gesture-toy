@@ -4,7 +4,9 @@
 **偵測範圍＝整個畫面、兩隻手，不管有沒有開練習場**（docs/gestures.md「鏡頭偵測範圍」）：
 - 整張畫面（只有鏡像翻轉、換色彩順序）送進 MediaPipe，沒有裁切、沒有只看某一塊（ROI）、沒有縮小；
   MediaPipe 自己先在整張畫面找手掌，再追蹤每隻手（VIDEO 模式）。
-- ``num_hands`` 永遠是 2（:func:`landmarker_options`）；「只評估有綁的手勢」只少算手勢，不少看手（``link.enabled_for``）。
+- 預設兩隻手；``[camera] num_hands = 1``（v0.4.0，給比較慢的筆電：開發機上一隻手時推論 17 → 11 ms）只找一隻手，
+  雙手手勢就比不出來——設定與練習場會說是哪幾個（:func:`hands_wanted`、:func:`landmarker_options`）。
+  「只評估有綁的手勢」只少算手勢，不少看手（``link.enabled_for``）。
 - 手有一部分出了畫面時，MediaPipe 給的點可以在 0～1 外面：照原樣送（不夾回畫面裡），手勢庫才知道手正在滑出去。
 - 狀態球裡那個放大的骨架只是**畫面**：鏡頭跟著手移動、放大給你看，偵測本身不受影響。
 
@@ -26,8 +28,13 @@
 - OpenCV 的呼叫都可能丟例外：``set`` 是盡力而為（不接受就用鏡頭自己的解析度，``cap.get`` 讀回來記在 log）；
   ``release`` 丟例外只記一行，不蓋掉原本的錯、也不讓執行緒默默死掉（:func:`release_quietly`）。
 - Windows 先用 DirectShow，打不開或讀不到畫面就換 Media Foundation，再換 OpenCV 自己挑（:func:`backends`），log 寫用哪一個。
-- 暫時性的失敗（被佔用、還沒放開、沒畫面）自動重試幾次（``RETRY_DELAYS``，狀態 ``starting`` 寫「幾秒後自動重試」），
-  還是不行才停下來（狀態 ``error``），用一句中文說原因和怎麼辦；按鏡頭開關（或 C）就是重試。
+- 暫時性的失敗（被佔用、還沒放開、沒畫面）自動重試幾次（``RETRY_DELAYS``，狀態 ``starting`` 寫「幾秒後自動重試」）。
+- **還是不行、或鏡頭執行緒丟了任何例外**（v0.4.0，計畫 4.5、4.10、驗收 A11）：``[camera] retry = true``（預設）時
+  app 不掛、狀態是「關」＋一句人話的原因（例外的英文只進 log），之後每 ``QUIET_RETRY`` 秒**安靜地**再試一次
+  （中間不閃「starting」；視訊會議結束、睡眠回來就自己接上，網頁說一聲「鏡頭開好了」）；按鏡頭開關（或 C）＝現在就試
+  （:meth:`CameraWorker.retry_now`）。``retry = false``＝0.3.0 的樣子：停下來（狀態 ``error``），按鏡頭開關才重試。
+  手部模型找不到、驗不過、建不起來不自動重試（要人處理；也不為它一直連網）：狀態 ``error``。
+- 太暗、鏡頭太慢：狀態那一句的最後多一段提示（``capture.Hints``；亮度每秒算一次、算完就丟）。
 
 OpenCV／MediaPipe 是選配：沒裝的話 :func:`camera_support` 會說為什麼，其他功能照常。
 """
@@ -43,7 +50,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from .capture import FrameSlot, Pacer, Processor
+from .capture import FrameSlot, Hints, Pacer, Processor, brightness
 from .landmarks import HandFrame, handedness_label
 from .model import ensure_model
 from .synthetic import demo_loop
@@ -62,6 +69,10 @@ SAMPLE_FRAMES = 8               # 試一個大小時再多讀幾格量 fps
 SAMPLE_SECONDS = 0.8            # 量 fps 最多花這麼久
 READ_FAILURES_MAX = 60          # 看著看著連續這麼多格沒畫面：放開、重開
 STABLE_SECONDS = 30.0           # 好好看了這麼久才又出問題＝新的一次，重試次數重算
+QUIET_RETRY = 30.0              # [camera] retry：很快的重試用完（或任何例外）之後，每隔這麼久安靜地再試一次（計畫 4.5、A11）
+QUIET_HINT = "按鏡頭開關（或 C）馬上再試；每 {s:g} 秒也會自己再試一次"
+LIGHT_EVERY = 1.0               # 平均亮度多久算一次（capture.brightness；只是提示）
+ONE_HAND_NOTE = "只看一隻手（[camera] num_hands = 1）：雙手手勢不會觸發"
 
 # 畫面大小（docs/gestures.md「鏡頭的視野」）：[camera] width／height 沒寫或 0＝自動，用鏡頭最寬的視野。
 # 16:9 的鏡頭要 4:3（640×480）時常常從感光元件中間切一塊，左右少掉四分之一，手很快就出了畫面——所以自動從 16:9 試起。
@@ -74,9 +85,11 @@ EXPLORE_BACKENDS = ("CAP_DSHOW", "CAP_MSMF")  # 自動時這兩個只給窄畫�
 
 # [camera] 裡鏡頭執行緒真的會用到的欄位：改了這些才要重開（enabled 是開關、preview 只是畫面，都不用重開）
 WORKER_FIELDS = ("device", "mirror", "width", "height", "model_path", "min_detection_confidence",
-                 "min_tracking_confidence")
+                 "min_tracking_confidence",
+                 "num_hands", "retry")  # v0.4.0（P0 先分好類；P13 接上：num_hands 給 landmarker、retry 給開不到時的重試）
 BACKEND_LABELS = {"CAP_DSHOW": "DirectShow", "CAP_MSMF": "Media Foundation", "CAP_ANY": "OpenCV 自動選"}
 GIVE_UP_HINT = "關掉正在用鏡頭的程式（視訊會議、相機 App）之後，按鏡頭開關（或 C）重試；一直這樣就換 [camera] device 的號碼"
+MODEL_HINT = "重開 GestureToy 試試；一直這樣就重新安裝鏡頭套件"
 
 
 class FrameSink(Protocol):
@@ -108,14 +121,27 @@ def camera_support() -> tuple[bool, str]:
     return True, ""
 
 
+def hands_wanted(s) -> int:
+    """``[camera] num_hands``：MediaPipe 最多找幾隻手（1｜2；讀設定時已經檢查過範圍，這裡再夾一次）。
+
+    1＝比較省（docs/research.md「效能」：一隻手 11 ms、num_hands = 2 而畫面裡只有一隻手時 17 ms——每一格都要在整張畫面
+    再找一次第二隻手），代價是雙手手勢（``two.*``，包括預設的「雙手張開停住＝手勢鎖」）比不出來。
+    """
+    try:
+        n = int(getattr(s, "num_hands", MAX_HANDS))
+    except (TypeError, ValueError):
+        n = MAX_HANDS
+    return max(1, min(MAX_HANDS, n))
+
+
 def landmarker_options(s) -> dict:
-    """HandLandmarker 的設定（純資料，測試看得到）：一律 VIDEO 模式、兩隻手、整個畫面。
+    """HandLandmarker 的設定（純資料，測試看得到）：一律 VIDEO 模式、整個畫面、最多 :func:`hands_wanted` 隻手（預設兩隻）。
 
     ``min_hand_presence_confidence`` 低於門檻時 MediaPipe 會回頭在整張畫面重新找手掌（不會卡在舊的位置）。
     """
     return {
         "running_mode": "VIDEO",
-        "num_hands": MAX_HANDS,
+        "num_hands": hands_wanted(s),
         "min_hand_detection_confidence": s.min_detection_confidence,
         "min_hand_presence_confidence": s.min_detection_confidence,
         "min_tracking_confidence": s.min_tracking_confidence,
@@ -219,7 +245,15 @@ def backends(os_name: str = os.name) -> tuple[str, ...]:
 
 
 class CameraTrouble(Exception):
-    """暫時性的鏡頭問題（被佔用、還沒放開、沒畫面）：放開裝置、等一下再試。訊息是給人看的中文。"""
+    """暫時性的鏡頭問題（被佔用、還沒放開、沒畫面、OpenCV 或驅動丟了例外）：放開裝置、等一下再試。訊息是給人看的中文。"""
+
+
+class ModelTrouble(Exception):
+    """手部模型建不起來（MediaPipe 本身的問題）：不自動重試，要人處理。訊息是給人看的中文（細節在 log）。"""
+
+
+class _InferenceFailed(Exception):
+    """推論執行緒丟了例外（MediaPipe、或拿到手之後的處理）：這一個 MediaPipe 不再用，下一次重新建。"""
 
 
 class _NoCv2Error(Exception):
@@ -306,7 +340,8 @@ class _MediaPipeHands:
 
 class CameraWorker(threading.Thread):
     """一支鏡頭的執行緒：載入模型 → 拿到 :data:`DEVICE_GATE` → 打開（換後端）→ 一直看到被叫停；
-    暫時性的失敗放開裝置、等一下重試。
+    暫時性的失敗放開裝置、很快再試幾次；還是不行（或丟了任何例外）就照 ``[camera] retry``：
+    狀態「關」＋原因、每 ``quiet_retry`` 秒安靜地再試（預設），或停下來說原因（``retry = false``）。
 
     ``cv2``、``hands``（``(model, settings) -> 有 detect／close 的物件``）、``gate`` 給測試換成假的。
     ``perf``：``gesture_toy/perf.py`` 的 PerfMonitor（None＝不量）；``pacer``：沒看到手時省一點（``capture.Pacer``；None＝每一格都做）。
@@ -314,7 +349,8 @@ class CameraWorker(threading.Thread):
 
     def __init__(self, settings, model_dir: Path, sink: FrameSink, perf=None, pacer: Pacer | None = None, *,
                  cv2=None, hands=None, gate: DeviceGate | None = None,
-                 retry_delays: tuple[float, ...] | None = None, os_name: str | None = None) -> None:
+                 retry_delays: tuple[float, ...] | None = None, os_name: str | None = None,
+                 quiet_retry: float | None = None) -> None:
         super().__init__(name="camera", daemon=True)
         self.settings = settings
         self.model_dir = model_dir
@@ -323,73 +359,162 @@ class CameraWorker(threading.Thread):
         self.pacer = pacer
         self.gate = gate or DEVICE_GATE
         self.retry_delays = tuple(RETRY_DELAYS if retry_delays is None else retry_delays)
+        self.quiet_retry = QUIET_RETRY if quiet_retry is None else quiet_retry
         self.os_name = os_name or os.name
         self.backend = ""  # 現在用哪個後端（給人看的名字）
+        self.resting = False  # 狀態「關」＋原因、在等下一次安靜的重試（runtime 的鏡頭開關問 retry_now）
         self._cv2 = cv2
         self._make_hands = hands or _MediaPipeHands
+        self._model: Path | None = None
+        self._hands = None    # 建好的手部模型：重試之間留著；推論出錯過就丟掉、下一次重新建
         self._preferred = ""  # 上一次打得開的後端：重開時先試它
         self._legacy_noted = False
         self._good_since: float | None = None
         self._t0: float | None = None  # VIDEO 模式時間戳的起點＝第一格拍到的時間（重開也接著算、嚴格遞增）
         self._last_ts = -1
+        self._quiet = False   # 安靜重試中：中間的「starting」不說，狀態維持「關＋原因」（不閃）
+        self._said: tuple[str, str] = ("", "")
+        self._logged: set[str] = set()  # 同一個例外的完整 traceback 只寫一次（30 秒一次的重試不灌爆 log）
         self._stop_event = threading.Event()
+        self._wake = threading.Event()  # 叫停、或人按了鏡頭開關：不用等滿 quiet_retry
+        self._wake_lock = threading.Lock()
 
     def stop(self) -> None:
         self._stop_event.set()
+        with self._wake_lock:  # 跟 _rest 的「清掉叫醒的旗子」排隊：叫停一定叫得醒
+            self._wake.set()
 
     @property
     def stopping(self) -> bool:
         return self._stop_event.is_set()
 
+    def retry_now(self) -> bool:
+        """鏡頭開關（``runtime._start_camera``：這一個還活著就不開第二個）：正在等安靜重試的話，**現在就試**——
+        狀態先變成「starting」，之後照一般的流程說（很快的重試也會做）。沒在等就什麼都不做、回 False。"""
+        with self._wake_lock:
+            if not self.resting or self.stopping:
+                return False
+            self._quiet = False
+            self._say("starting", "再試一次…")
+            self._wake.set()
+            return True
+
+    def _say(self, state: str, message: str = "") -> None:
+        """回報狀態（只經過這裡）。安靜重試的那一輪，中間的「starting」不說。"""
+        if self._quiet and state == "starting":
+            return
+        self._said = (state, message)
+        self.sink.on_status(state, message)
+
+    def _log_once(self, exc: BaseException, what: str) -> None:
+        """例外的細節只進 log（畫面上只有人話）；同一個例外第一次寫完整的 traceback，之後一行。"""
+        key = f"{type(exc).__name__}: {exc}"
+        if key in self._logged:
+            log.warning("%s：%s", what, key)
+            return
+        self._logged.add(key)
+        log.warning("%s：%s", what, key, exc_info=(type(exc), exc, exc.__traceback__))
+
     def run(self) -> None:
         try:
             self._run()
-        except CameraTrouble as exc:  # 重試用完了：說原因和怎麼辦（按鏡頭開關就是重試）
+        except CameraTrouble as exc:  # [camera] retry = false：很快的重試用完了，說原因和怎麼辦（按鏡頭開關就是重試）
             log.error("鏡頭開不起來：%s", exc)
-            self.sink.on_status("error", f"{exc}。{GIVE_UP_HINT}")
+            self._say("error", f"{exc}。{GIVE_UP_HINT}")
             return
-        except Exception as exc:  # noqa: BLE001 — 任何錯誤都要回報到 UI，不能默默死掉
+        except ModelTrouble as exc:  # 手部模型建不起來：要人處理
+            self._say("error", f"{exc}。{MODEL_HINT}")
+            return
+        except Exception as exc:  # noqa: BLE001 — 模型找不到、驗不過、下載失敗（訊息本來就是中文）：一定要回報到 UI
             log.exception("鏡頭執行緒失敗")
-            self.sink.on_status("error", str(exc))
+            self._say("error", str(exc))
             return
-        self.sink.on_status("off")
+        self._say("off")
 
     def _run(self) -> None:
         s = self.settings
-        self.sink.on_status("starting", "載入手部模型…")
-        model = ensure_model(self.model_dir, s.model_path)
+        self._say("starting", "載入手部模型…")
+        self._model = ensure_model(self.model_dir, s.model_path)  # 找不到、下載失敗：不自動重試（不為它一直連網）
         if self.stopping:
             return
         if self._cv2 is None:
             import cv2  # 選配套件：只在真的開鏡頭時才載入
 
             self._cv2 = cv2
-        hands = self._make_hands(model, s)
         try:
-            tries = 0
+            self._ready_hands()  # 先建好（打開鏡頭之後馬上就能看）；建不起來＝ModelTrouble
             while not self.stopping:
                 try:
-                    self._session(hands)
+                    self._look()
                     return  # 被叫停了（關鏡頭、換設定）
                 except CameraTrouble as exc:
-                    if self._good_since is not None and time.monotonic() - self._good_since >= STABLE_SECONDS:
-                        tries = 0  # 好好看了一陣子才出問題：重新算
-                    if tries >= len(self.retry_delays):
+                    if not s.retry:
                         raise
-                    delay = self.retry_delays[tries]
-                    tries += 1
-                    log.warning("%s；%g 秒後重試（%d/%d）", exc, delay, tries, len(self.retry_delays))
-                    self.sink.on_status("starting", f"{exc}，{delay:g} 秒後自動重試（{tries}/{len(self.retry_delays)}）")
-                    if self._stop_event.wait(delay):
+                    if not self._rest(str(exc)):
                         return
         finally:
+            self._drop_hands()
+
+    def _look(self) -> None:
+        """打開、一直看到被叫停。暫時性的失敗照 ``retry_delays`` 很快再試幾次（狀態寫「幾秒後自動重試」）；
+        安靜重試的那一輪不再試，回去等下一輪。"""
+        tries = 0
+        while not self.stopping:
+            try:
+                self._session()
+                return
+            except CameraTrouble as exc:
+                if self._good_since is not None and time.monotonic() - self._good_since >= STABLE_SECONDS:
+                    tries = 0  # 好好看了一陣子才出問題：重新算
+                if self._quiet or tries >= len(self.retry_delays):
+                    raise
+                delay = self.retry_delays[tries]
+                tries += 1
+                log.warning("%s；%g 秒後重試（%d/%d）", exc, delay, tries, len(self.retry_delays))
+                self._say("starting", f"{exc}，{delay:g} 秒後自動重試（{tries}/{len(self.retry_delays)}）")
+                if self._stop_event.wait(delay):
+                    return
+
+    def _rest(self, why: str) -> bool:
+        """``[camera] retry``：狀態「關」＋原因（同一句不重送），等 ``quiet_retry`` 秒、或人按鏡頭開關，再安靜地試一次。
+        裝置已經放開了（``_session`` 的 finally）：別的程式（視訊會議）可以用。被叫停回 False。"""
+        msg = f"{why}。{QUIET_HINT.format(s=self.quiet_retry)}"
+        if self._said != ("off", msg):
+            log.warning("鏡頭先關著：%s（每 %g 秒安靜地再試一次）", why, self.quiet_retry)
+            self._say("off", msg)
+        with self._wake_lock:
+            self._quiet = True
+            self.resting = True
+            if not self.stopping:
+                self._wake.clear()
+        self._wake.wait(self.quiet_retry)
+        with self._wake_lock:
+            self.resting = False
+        return not self.stopping
+
+    def _ready_hands(self):
+        if self._hands is None:
+            try:
+                self._hands = self._make_hands(self._model, self.settings)
+            except Exception as exc:  # noqa: BLE001 — MediaPipe 建不起來：細節進 log，畫面上說人話
+                self._log_once(exc, "建立手部模型失敗")
+                raise ModelTrouble("手部模型建不起來（細節寫在 log）") from exc
+        return self._hands
+
+    def _drop_hands(self) -> None:
+        hands, self._hands = self._hands, None
+        if hands is not None:
             _close_quietly(hands)
 
-    def _session(self, hands) -> None:
-        """拿到門 → 打開 → 一直看到停下來。不管怎麼結束都先放開裝置、再還門。"""
+    def _session(self) -> None:
+        """拿到門 → 打開 → 一直看到停下來。不管怎麼結束都先放開裝置、再還門。
+
+        裡面丟出來的**任何**例外（OpenCV、驅動、推論）都變成 :class:`CameraTrouble`：一句人話（例外本身只進 log），
+        照一般的重試走（計畫的驗收 A11：鏡頭執行緒丟任何例外，app 不掛、狀態是關＋原因、之後重試）。"""
         s = self.settings
+        hands = self._ready_hands()
         if self.gate.busy():
-            self.sink.on_status("starting", "等剛才的鏡頭放開…")
+            self._say("starting", "等剛才的鏡頭放開…")
         if not self.gate.acquire(self._stop_event):
             if self.stopping:
                 return
@@ -397,14 +522,20 @@ class CameraWorker(threading.Thread):
         cap = None
         self._good_since = None
         try:
-            self.sink.on_status("starting", f"打開鏡頭 #{s.device}…")
+            self._say("starting", f"打開鏡頭 #{s.device}…")
             cap, shot, note = self._open()
             if cap is not None:
                 self._watch(cap, hands, shot, note)
         except CameraTrouble:
             raise
-        except _cv2_error(self._cv2) as exc:
-            raise CameraTrouble(f"鏡頭 #{s.device} 出錯了（OpenCV：{exc}）") from exc
+        except _InferenceFailed as exc:
+            self._drop_hands()  # 這一個 MediaPipe 可能壞了：下一次重新建
+            self._log_once(exc.__cause__ or exc, "手部偵測出錯")
+            raise CameraTrouble("手部偵測出了意料之外的錯（細節寫在 log）") from exc
+        except Exception as exc:  # noqa: BLE001 — 任何例外：放開裝置、說人話、照重試走
+            self._log_once(exc, f"鏡頭 #{s.device} 出錯")
+            what = "的驅動程式回報錯誤" if isinstance(exc, _cv2_error(self._cv2)) else "出了意料之外的錯"
+            raise CameraTrouble(f"鏡頭 #{s.device} {what}（細節寫在 log）") from exc
         finally:
             release_quietly(cap)
             self.gate.release()
@@ -449,10 +580,11 @@ class CameraWorker(threading.Thread):
             return self._chosen(name, label, cap, shot, note, problems)
         if narrow and not self.stopping:
             return self._reopen(max(narrow)[2], problems)
-        log.warning("鏡頭 #%s 打不開：%s", s.device, "；".join(problems) or "OpenCV 沒有可以用的後端")
+        (log.debug if self._quiet else log.warning)(  # 安靜重試（每 30 秒）的那幾次不灌 log：開始等的時候已經寫過一行
+            "鏡頭 #%s 打不開：%s", s.device, "；".join(problems) or "OpenCV 沒有可以用的後端")
         if no_frames:
             raise CameraTrouble(f"鏡頭 #{s.device} 打開了但讀不到畫面：被別的程式佔用，或鏡頭的隱私開關／蓋子關著")
-        raise CameraTrouble(f"鏡頭 #{s.device} 被別的程式佔用，或剛剛還沒放開")
+        raise CameraTrouble(f"鏡頭 #{s.device} 被別的程式用著（可能是視訊會議），或剛剛還沒放開")
 
     def _reopen(self, name: str, problems: list[str]):
         label = BACKEND_LABELS.get(name, name)
@@ -639,39 +771,67 @@ class CameraWorker(threading.Thread):
             self.perf.camera_opened(backend=_backend_name(cap) or self.backend,
                                     requested=(shot.width, shot.height, FPS) if shot is not None else None,
                                     driver_fps=shot.fps if shot is not None else 0,
-                                    buffer=1 if small_buffer else "驅動預設", threads=inference_threads())
+                                    buffer=1 if small_buffer else "驅動預設", threads=inference_threads(),
+                                    hands=hands_wanted(s))
         slot = FrameSlot()
         proc = Processor(slot, self._processor(hands), pacer=self.pacer, perf=self.perf)
         proc.start()
-        self.sink.on_status("watching")
+        # 安靜的重試：等第一格真的走完整條路（讀到、推論完）才說「偵測中」——打得開、一推論就壞的話不要每 30 秒閃一次
+        # 「好了」又「壞了」。接上了（視訊會議結束、睡眠回來）網頁看到「關＋原因 → 偵測中」會說一聲
+        live = not self._quiet
+        if live:
+            self._say("watching")
         self._good_since = time.monotonic()
+        # 狀態那一句的提示（只給畫面）：打開時的提醒、只看一隻手、太暗／太慢（capture.Hints；打開時已經說過這支鏡頭慢就不再說）
+        hints = Hints(slow=not (shot is not None and 0 < shot.fps < MIN_FPS))
+        notes = (note, ONE_HAND_NOTE if hands_wanted(s) == 1 else "")
+        hint = ""
+        next_light = 0.0
         failures = 0
+        last_err: BaseException | None = None
         size = None
+        fps = 0.0
         try:
             while not self.stopping:
                 if proc.error is not None:
-                    raise proc.error
+                    raise _InferenceFailed(str(proc.error)) from proc.error
                 t_read = time.monotonic()
                 try:
                     ok, frame = cap.read()
                 except err as exc:  # 偶爾讀不到：跟沒畫面一樣算
                     log.debug("讀畫面失敗：%s", exc)
-                    ok, frame = False, None
+                    ok, frame, last_err = False, None, exc
                 t = time.monotonic()  # 拍到（讀到）的時間：跟著這一格走，推論晚一點做也不會把時間拉長
                 if not ok or frame is None:
                     failures += 1
                     if failures > READ_FAILURES_MAX:
+                        log.warning("鏡頭 #%s 連續 %d 格沒有畫面（最後一次 OpenCV 說：%s）", s.device, failures, last_err or "—")
                         raise CameraTrouble(f"鏡頭 #{s.device} 沒有畫面了（拔掉了？被別的程式搶走？）")
                     self._stop_event.wait(0.03)
                     continue
                 failures = 0
                 h, w = frame.shape[:2]
-                if size != (w, h):  # 鏡頭真的給的大小、寬高比：狀態裡看得到（大小一定寫在最前面，小地圖抓它）
-                    size = (w, h)
-                    fps = shot.fps if shot is not None and (shot.width, shot.height) == size else 0.0
-                    self.sink.on_status("watching", status_text(w, h, fps, note))
-                    if self.perf is not None:
-                        self.perf.camera_opened(size=size)
+                if not live and proc.processed:
+                    log.info("鏡頭 #%s 又可以用了", s.device)
+                    self._quiet, live = False, True
+                    self._say("watching")
+                hints.frame(t)
+                if t >= next_light:  # 平均亮度：每秒一次、只留一個數字（capture.brightness）
+                    next_light = t + LIGHT_EVERY
+                    hints.level(t, brightness(frame))
+                said = hints.text()
+                if live and (size != (w, h) or said != hint):
+                    if size != (w, h):  # 鏡頭真的給的大小、寬高比：狀態裡看得到（大小一定寫在最前面，小地圖抓它）
+                        size = (w, h)
+                        fps = shot.fps if shot is not None and (shot.width, shot.height) == size else 0.0
+                        if self.perf is not None:
+                            self.perf.camera_opened(size=size)
+                    if said != hint:
+                        hint = said
+                        if said:
+                            log.info("鏡頭 #%s：%s（平均亮度 %s／255、送來 %.0f fps）", s.device, said,
+                                     "—" if hints.level_now is None else f"{hints.level_now:.0f}", hints.fps)
+                    self._say("watching", status_text(w, h, fps, " · ".join(x for x in (*notes, hint) if x)))
                 if self.perf is not None:
                     self.perf.captured(t, (t - t_read) * 1000)
                 if slot.put(frame, t) and self.perf is not None and proc.mode == "active":

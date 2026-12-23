@@ -14,19 +14,26 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from . import hooks
+from . import packs as packmod
 from .actions import UnknownAction
 from .events import CLOSE
 from .gestures import registry
 from .icons import MEDIA_TYPES, IconError
+from .media import OPS as MEDIA_OPS
+from .media import SKIP_OP as MEDIA_SKIP_OP
+from .media import VALUE_OPS as MEDIA_VALUE_OPS
+from .media import MediaError
 from .platform import dialogs
 from .runtime import GestureError, Runtime
 from .settings import SettingsError
@@ -341,6 +348,96 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         await run_in_threadpool(rt.settings_applied, cfg)
         return JSONResponse({"ok": True, "settings": await run_in_threadpool(_snapshot)})
 
+    # ------------------------------------------------------------ 擴充組（只寫設定檔與 packs/<id>.toml；→ packs.py）
+
+    def _only(body: dict, *keys: str) -> None:
+        if set(body) - set(keys):
+            raise HTTPException(status_code=422, detail=("只收 " + "、".join(keys)) if keys else "不收任何參數")
+
+    def _pack_error(exc: packmod.PackError) -> JSONResponse:
+        return JSONResponse({"error": "這不是一個能用的擴充組", "problems": exc.problems}, status_code=422)
+
+    def _parse_import(text: Any) -> packmod.Pack:
+        pack = packmod.parse(text)
+        if pack.id in rt.packs and rt.packs[pack.id].builtin:
+            raise packmod.PackError([f"跟內建的擴充組同名（{pack.id!r}）：改 [pack].id 與每一項的 id 再匯入"])
+        return pack
+
+    @app.get("/api/settings/packs", dependencies=guarded)
+    async def settings_packs() -> dict:
+        """擴充組：每一組有什麼、你加了沒、現在的按鍵、建議的手勢、那個程式開著嗎。"""
+        return {"packs": await run_in_threadpool(rt.packs_public)}
+
+    @app.post("/api/settings/packs/import/preview", dependencies=guarded)
+    async def settings_pack_import_preview(request: Request) -> JSONResponse:
+        """{"text"}：人選的 .toml 的**內容**（沒有路徑）。過同一個驗證器、算出加進來會怎樣；不寫任何東西。"""
+        body = await _json(request)
+        _only(body, "text")
+        try:
+            pack = _parse_import(body.get("text"))
+            report = await run_in_threadpool(_store().preview_pack, pack)
+        except packmod.PackError as exc:
+            return _pack_error(exc)
+        except SettingsError as exc:
+            return _settings_error(exc)
+        return JSONResponse({"pack": packmod.describe(pack, rt.config), "report": report,
+                             "replaces": pack.id in rt.packs})
+
+    @app.post("/api/settings/packs/import/apply", dependencies=guarded)
+    async def settings_pack_import_apply(request: Request) -> JSONResponse:
+        """{"text", "rev"}：加進你的設定（同一個驗證器、版本、備份），再把這一組存成你設定旁邊的 packs/<id>.toml。"""
+        body = await _json(request)
+        _only(body, "text", "rev")
+        store = _store()
+        try:
+            pack = _parse_import(body.get("text"))
+            cfg, report = await run_in_threadpool(store.add_pack, pack, body.get("rev"))
+        except packmod.PackError as exc:
+            return _pack_error(exc)
+        except SettingsError as exc:
+            return _settings_error(exc)
+        builtin = frozenset(pid for pid, p in rt.packs.items() if p.builtin)
+        try:
+            await run_in_threadpool(packmod.save_user, body["text"], None, builtin)
+        except OSError as exc:
+            log.exception("存不了匯入的擴充組")
+            return JSONResponse({"error": f"設定加好了，但這一組存不了（之後讀按鍵檔、偵測會用不到）：{exc}"},
+                                status_code=500)
+        await run_in_threadpool(rt.reload_packs)
+        if report["changed"]:
+            await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "pack": pack.id, "report": report,
+                             "settings": await run_in_threadpool(_snapshot)})
+
+    @app.post("/api/settings/packs/{pack_id}/add", dependencies=guarded)
+    async def settings_pack_add(pack_id: str, request: Request) -> JSONResponse:
+        """「加入這組」／「讀按鍵檔」：{"rev", "keys_text"?}。只用 id 找已經載入的那一組（沒有路徑）；
+        keys_text＝人選的按鍵檔裡、這一組對照表那幾個 key 的行。只寫設定檔、不執行任何東西。"""
+        body = await _json(request)
+        _only(body, "rev", "keys_text")
+        pack = rt.packs.get(pack_id) if packmod.PACK_ID_RE.match(pack_id) else None
+        if pack is None:
+            raise HTTPException(status_code=404, detail="沒有這一組")
+        store = _store()
+        try:
+            cfg, report = await run_in_threadpool(store.add_pack, pack, body.get("rev"), body.get("keys_text"))
+        except SettingsError as exc:
+            return _settings_error(exc)
+        if report["changed"]:
+            await run_in_threadpool(rt.settings_applied, cfg)
+        return JSONResponse({"ok": True, "report": report, "settings": await run_in_threadpool(_snapshot)})
+
+    @app.post("/api/settings/packs/{pack_id}/forget", dependencies=guarded)
+    async def settings_pack_forget(pack_id: str, request: Request) -> JSONResponse:
+        """沒有參數：從清單拿掉**你匯入的**那一組（刪 packs/<id>.toml）。已經加進設定的球與項目不動；內建的拿不掉。"""
+        _only(await _json(request))
+        pack = rt.packs.get(pack_id) if packmod.PACK_ID_RE.match(pack_id) else None
+        if pack is None or pack.builtin:
+            raise HTTPException(status_code=404, detail="沒有你匯入的這一組")
+        await run_in_threadpool(packmod.forget_user, pack_id)
+        await run_in_threadpool(rt.reload_packs)
+        return JSONResponse({"ok": True})
+
     @app.post("/api/settings/browse", dependencies=guarded)
     async def settings_browse(request: Request) -> JSONResponse:
         """開原生的選檔視窗，回傳人選的路徑。kind 只能是固定的幾種；不讀、不開、不執行那個路徑。"""
@@ -389,6 +486,61 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         except GestureError as exc:
             return _gesture_error(exc)
         return JSONResponse({"air_mouse": state})
+
+    # ------------------------------------------------------------ 媒體控制（gesture_toy/media；→ docs/security.md「媒體控制」）
+    # 只收固定的 op 與數字、或清單上的播放器；要按什麼鍵、切到哪個視窗全是程式裡寫死的（media/apps.py）
+
+    @app.get("/api/media", dependencies=guarded)
+    async def media_state() -> dict:
+        """控制誰、現在播什麼（標題、時間、速度）、每個動作做不做得到、有哪些播放器、球上顯示什麼。"""
+        return await run_in_threadpool(rt.media.snapshot)
+
+    @app.post("/api/media/command", dependencies=guarded)
+    async def media_command(request: Request) -> JSONResponse:
+        """``{"op": "<media.OPS 之一>"}``，或 ``{"op": "seek_to"|"rate", "value": 數字}``（範圍在 media.VALUE_OPS）。"""
+        body = await _json(request)
+        op, value = body.get("op"), body.get("value")
+        ops = (*MEDIA_OPS, MEDIA_SKIP_OP, *MEDIA_VALUE_OPS)
+        if set(body) - {"op", "value"} or not isinstance(op, str) or op not in ops:
+            raise HTTPException(status_code=422, detail=f"op must be one of {ops}")
+        if op in MEDIA_VALUE_OPS:
+            lo, hi = MEDIA_VALUE_OPS[op]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                    or not lo <= value <= hi:
+                raise HTTPException(status_code=422, detail=f"value must be a number from {lo} to {hi}")
+            value = float(value)
+        elif value is not None:
+            raise HTTPException(status_code=422, detail=f"op {op!r} takes no value")
+        result = await run_in_threadpool(rt.media.run, op, value, "ui")
+        return JSONResponse({**result.public(), "media": await run_in_threadpool(rt.media.snapshot)})
+
+    @app.get("/api/media/skip", dependencies=guarded)
+    async def media_skip() -> dict:
+        """現在 YouTube 有沒有出現「略過」按鈕（只看、不按；卡片開著時用來把「略過」點亮）。沒有參數。"""
+        return await run_in_threadpool(rt.media.skip.probe)
+
+    @app.post("/api/media/target", dependencies=guarded)
+    async def media_target(request: Request) -> JSONResponse:
+        """``{"target": "auto" | 清單上的播放器 id | media/apps.py 的名字}``：換控制的播放器（這次啟動有效）。"""
+        body = await _json(request)
+        target = body.get("target")
+        if set(body) - {"target"} or not isinstance(target, str) or not 0 < len(target) <= 256:
+            raise HTTPException(status_code=422, detail='body must be {"target": "auto" | <player id>}')
+        try:
+            snap = await run_in_threadpool(rt.media.set_target, target)
+        except MediaError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        return JSONResponse(snap)
+
+    @app.get("/api/media/thumbnail", dependencies=guarded)
+    async def media_thumbnail() -> Response:
+        """現在控制的那個播放器的縮圖：只從記憶體送（不寫檔），種類看檔頭決定，跟自己的圖示一樣用 sandbox 的 CSP。"""
+        got = await run_in_threadpool(rt.media.thumbnail)
+        if got is None:
+            raise HTTPException(status_code=404, detail="no thumbnail")
+        data, kind = got
+        return Response(data, media_type=kind, headers={"content-security-policy": ICON_CSP.decode("ascii"),
+                                                        "content-disposition": "inline; filename=thumbnail"})
 
     @app.post("/api/ui/hide", dependencies=guarded)
     async def ui_hide() -> dict:
@@ -447,6 +599,19 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"X-Accel-Buffering": "no"})
 
+    # ------------------------------------------------------------ v0.4.0 各包的路由（gesture_toy/hooks.py）
+    # 每一包只在自己的 /api/<prefix>/ 底下（前綴是 hooks.EXTENSIONS 給的）、一定要 token；宣告在它的 ROUTES，
+    # tests/test_server.py 比對真的掛上去的路由、docs/security.md 那一包的一節要寫到每一條
+    kit = hooks.RouteKit(json=_json, threadpool=run_in_threadpool, HTTPException=HTTPException, JSONResponse=JSONResponse)
+    for ext in rt.ext.values():
+        if not ext.prefix:
+            continue
+        router = APIRouter(prefix=f"/api/{ext.prefix}", dependencies=guarded)
+        ext.routes(router, kit)
+        # 攤平掛上去（前綴、token 已經在 router 加路由時放進每一條）：新版 FastAPI 的 include_router 會包成一個沒有 path 的
+        # _IncludedRouter，白名單測試（test_server、test_contract）就看不到各包的路由了（P10 第一個加路由時撞到的）
+        app.router.routes.extend(router.routes)
+
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return GuardMiddleware(app, rt.port)  # type: ignore[return-value]
 
@@ -475,3 +640,8 @@ async def _watch_config(rt: Runtime, interval: float) -> None:
             await run_in_threadpool(rt.reload_if_changed)
         except Exception:  # noqa: BLE001
             log.exception("重新載入設定檔失敗")
+        try:
+            await run_in_threadpool(rt.poll_packs)  # 擴充組的程式開著嗎（只問視窗標題；自己控制頻率）
+        except Exception:  # noqa: BLE001
+            log.exception("擴充組的偵測失敗")
+        await run_in_threadpool(rt.poll_extensions)  # v0.4.0 各包（一包壞掉只記 log：hooks.Registry）

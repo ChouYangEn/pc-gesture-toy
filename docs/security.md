@@ -14,6 +14,8 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 | 有人改了 HTTP 請求的內容 | 叫 server 執行**任意**指令、網址、路徑 | API 只收「設定檔裡的 id」，沒有收指令的端點 |
 | 鏡頭 | 影像外流 | 影像不落地、不上網、不送給網頁 |
 | 實驗室的空中滑鼠（預設關） | 開著的時候手指就是滑鼠，誤觸可以點到任何東西 | 要先在設定裡打開、再按一下才開始；Esc／快捷鍵／雙手張開都會停；手不見＝暫停（鍵馬上放開、不動、不點）；不點剛進畫面或剛回來、在畫面邊上的手；點擊有頻率上限、點太快自動暫停（見下面「實驗室：空中滑鼠」） |
+| 媒體控制的「退回快捷鍵」（預設關） | 切到別的程式、按鍵：按錯地方會打字進別的程式 | 要在設定檔打開；按什麼鍵、找哪個程式寫死在程式裡；搶不到前景就不按、焦點被搶走就停（見下面「媒體控制」） |
+| 按 YouTube 的「略過」（UI Automation） | 按到網頁裡別的按鈕 | 只在目前分頁是 YouTube 的瀏覽器視窗、播放器那一塊裡；名字整個相等；按之前再確認按鈕與正在播的那一段都沒變；只 `Invoke` 那一顆（見下面「媒體控制」） |
 
 **不在範圍內**：已經能在你電腦上執行程式、或能改你的設定檔（`%APPDATA%\GestureToy\actions.toml`）的人——他本來就能做任何事。
 設定檔是可信的（它就是「你允許 GestureToy 做什麼」的清單）。
@@ -89,6 +91,16 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/settings/import/preview`、`/import/apply` | 匯入 TOML／JSON：先算差異與驗證結果，套用時一樣過驗證器、要版本、先備份 |
    | `POST /api/settings/backups/restore` | `{"name", "rev"}`：名字要符合 `actions-<時間>.toml`，只在 `backups/` 裡找 |
    | `POST /api/settings/browse` | `{"kind": "file"｜"folder"｜"program"｜"audio"}`：開原生的選檔視窗，回傳**人選的**路徑；不讀、不開、不執行它 |
+   | `GET /api/media` | 媒體控制的狀態：控制誰、正在播什麼（標題、歌手、時間、速度）、哪些播放器、每個動作做不做得到（下面「媒體控制」） |
+   | `POST /api/media/command` | `{"op": <固定的幾個，含 press_skip＝按 YouTube 自己的「略過」>}` 或 `{"op": "seek_to"｜"rate"｜"volume"｜"volume_mute"｜"mic_mute", "value": 數字}`（`media.VALUE_OPS` 的範圍：系統音量 0～1、喇叭與麥克風 1＝靜音 0＝打開；`NaN`、布林、字串、多的欄位：422）。**不收按鍵、程式、視窗、裝置** |
+   | `POST /api/media/target` | `{"target": "auto"｜清單上的播放器｜media/apps.py 認得的名字}`：換控制的播放器（這次啟動有效）。不在清單上：422 |
+   | `GET /api/media/skip` | YouTube 現在有沒有出現「略過」按鈕（**只看、不按**；沒有參數） |
+   | `GET /api/media/thumbnail` | 現在控制的那個播放器的縮圖：**只從記憶體送、不寫檔**；種類看檔頭決定（PNG／JPEG／GIF／BMP／WebP，不是圖就 404）；帶 `sandbox` CSP |
+   | `GET /api/settings/packs` | 擴充組（內建的 `config/packs/*.toml`＋你匯入的 `packs/*.toml`）：每一組有什麼、加了沒、現在的按鍵、建議的手勢、那個程式開著嗎（只看視窗標題） |
+   | `POST /api/settings/packs/import/preview` | `{"text"}`：人選的 .toml 的**內容**（沒有路徑，最多 64 KB）。過同一個驗證器、算出加進來會怎樣；不寫任何東西 |
+   | `POST /api/settings/packs/import/apply` | `{"text", "rev"}`：同上，再加進設定（同一個驗證器、版本、備份），然後存成你設定旁邊的 `packs/<id>.toml`（檔名只來自驗過的 id） |
+   | `POST /api/settings/packs/{id}/add` | `{"rev", "keys_text"?}`：「加入這組」／「讀按鍵檔」。`id` 要符合 `^[a-z][a-z0-9_-]{0,31}$` 而且是已經載入的那一組（沒有路徑）；多的欄位 422。只寫設定檔；`keys_text` 只收文字、最多 16 KB，只解析那一組 `[pack.env_map]` 裡的 key、只存按鍵 |
+   | `POST /api/settings/packs/{id}/forget` | 沒有參數：從清單拿掉**你匯入的**那一組（刪 `packs/<id>.toml`；同一個 id 規則、只在那個資料夾裡）。已經加進設定的東西不動；內建的 404 |
 
 9. **回應 header**：嚴格的 CSP（`default-src 'self'`、不准 inline script／style、`frame-ancestors 'none'`）、
    `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
@@ -122,6 +134,30 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   綁定還是要走設定畫面的寫入（同一個驗證器、備份）。刪掉一個自訂手勢時，網頁另外送一次 `set_bindings` 把它的綁定拿掉。
 - 原子寫入（暫存檔＋`os.replace`）、UTF-8；壞掉的檔案跳過、列在設定畫面，不會讓程式起不來；`schema` 比這一版新的不讀。
 - 引擎不是執行緒安全的：server 執行緒（錄製、改設定）跟鏡頭執行緒（每一格）共用 `runtime._det_lock`。
+
+## 擴充組（`gesture_toy/packs.py`、`settings.Store.add_pack`）
+
+一組＝一顆現成的球（一組常用按鍵，或另一個程式的「開它＋它自己註冊的快速鍵」）。寫法：[packs.md](packs.md)。
+
+- **兩個地方，位置只在 `paths.py`**：內建的 `paths.packs_dir()`（`config/packs/`，唯讀，exe 裡也有一份）、你匯入的
+  `paths.user_packs_dir()`（你的設定旁邊的 `packs/`）。請求只帶 id（過 `PACK_ID_RE`、而且要是載入了的）或**檔案的內容**，
+  從來沒有路徑；存匯入的那一組時檔名只來自驗過的 id，跳不出那個資料夾（跟自訂手勢一樣）。
+- **同一個驗證器**：一組只准帶 `[launcher]` 與 `[[actions]]`（不能改你的 `[app]`、鏡頭、手勢綁定），id 一律是「`<id>`」或「`<id>.`」開頭，
+  而且跟你的設定檔過同一個 `config.from_dict`；匯入先預覽（會新增什麼、保留你的什麼、加完過不過得了驗證器），人按了才寫。
+- **「加入這組」只寫設定檔**：同一個驗證器、要版本、先備份、什麼都沒變就不寫；**只加你還沒有的 id，你改過的不蓋**；
+  手勢一個都不綁（建議的手勢要一個一個按「綁上」，走一般的 `set_bindings`）。加完不執行任何東西
+  （`test_the_endpoints_list_import_add_and_never_run_anything`）。
+- **讀按鍵檔**（選配，那一組的 `[pack.env_map]` 有寫才有）：檔案是人在網頁上自己選的，網頁在本機讀、**只把對照表裡那幾個 key 的行送出來**；
+  server 也只解析那幾個 key，存下來的只有換好的按鍵（`keys`）。server 不讀使用者磁碟上的任何檔，所以「從請求來的檔案路徑」還是只有圖示與備份兩種。
+- **偵測**：加了那一組、而且它有寫視窗標題才問，最多每 2 秒一次，只問平台層「有沒有標題完全是 X 的視窗」（`Platform.has_window`），
+  不讀那個程式的任何東西；結果只改給畫面的那一份設定（球的說明、「開它」標亮），不影響執行。
+- **撞到 GestureToy 自己的全域快捷鍵**（`[app] summon_hotkey`、`[air_mouse] hotkey`）時在那一頁與預覽裡警告：
+  `RegisterHotKey` 誰先註冊誰拿到，而且送出去的按鍵可能按到 GestureToy 自己。
+- **GestureToy 不操作別人的網頁**：套件與設定裡沒有注入腳本、遠端除錯、讀寫網頁播放器元素（跳到哪一秒、廣告的元素）的程式
+  （`test_gesturetoy_never_scripts_web_pages`）；一組裡的「快速鍵」只是把你設定的按鍵送出去，那個程式收到之後做什麼是它的事。
+  唯一「替人按」網頁裡東西的是媒體控制按 YouTube 自己的「略過」（UI Automation 的 `Invoke()`，只在 `platform/uia.py` 一個地方，
+  同一個測試釘住；邊界見下面「媒體控制」）。
+- **repo 是公開的**：內建的擴充組不寫私人產品（`test_no_private_product_names_in_the_repo`），私人的那一組留在使用者手上、用匯入的。
 
 ## 用手操作工具列（`gesture_toy/gestures/navigator.py`）
 
@@ -167,6 +203,28 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；手回來時用 `GetCursorPos` **讀**游標在哪（只讀，從那裡接著走）；
   其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
 - 影像的規矩照舊：空中滑鼠只用 21 個點裡的指尖、指根、手掌中心；設定頁的預覽一樣只畫點。
+
+## 媒體控制（`gesture_toy/media/`、`platform/media_smtc.py`、`platform/appwindows.py`）
+
+- 先用 Windows 的媒體控制（WinRT 的 SMTC：播放器自己註冊的那些，工作列音量旁那張卡片）。它只能「請播放器做它說它能做的事」
+  （播放、暫停、上下一首、跳到某個位置、改速度），不碰任何視窗、不送任何鍵。
+- **退回快捷鍵**（`[media] fallback_keys`，預設關、可以只開某幾個動作）：找那個程式的視窗（看**執行檔名**，瀏覽器另外要求
+  目前的分頁標題有 YouTube）、叫到前景、按**寫死在 `media/apps.py` 的**快捷鍵、叫回原本的視窗。
+  **一定要真的搶到前景才按**（搶不到就不按、回訊息）；按的途中焦點被別的程式搶走就停；同一時間只有一組。
+  網頁、HTTP 請求、設定檔都**不能指定**按什麼鍵、找哪個程式：設定檔只能選「哪幾個動作可以退」。
+- 系統的媒體鍵（播放／暫停、上下一首）是最後一招，只在「自動」時用（固定控制某一個時，媒體鍵可能停到別的播放器）。
+- 縮圖只在記憶體裡（最多 2 MB）：不寫檔、種類看檔頭（`tests/test_media.py` 守著）。標題、歌手只給自己的網頁，用 `textContent` 顯示。
+- **按 YouTube 自己的「略過」**（`media/skip.py`、`platform/uia.py`；手動，或預設關的 `auto_press_skip`）：用 UI Automation，
+  只在 Windows 媒體控制裡那個瀏覽器、目前分頁是 YouTube 的視窗裡找，先找影片播放器那一塊；只找**名字整個等於**清單上的 **Button**、
+  按得下去、看得到；按之前再確認一次按鈕（名字、按得下去、看得到）與正在播的那一段（標題、長度）都沒變，才 `InvokePattern.Invoke()`。
+  不送鍵、不點座標、不切視窗；Chromium 的無障礙樹是有人來問才打開，**不會**用任何旗標重開瀏覽器。COM 呼叫在自己的執行緒、有逾時。
+- **不擋廣告、不提早跳過**（docs/media.md）：沒有注入腳本、遠端除錯、跳到結尾、改速度、靜音、碰播放器廣告元素的程式；
+  按「略過」那條路只呼叫 UI Automation 的找與按（`tests/test_media_web.py::test_nothing_skips_or_blocks_ads`、`tests/test_media_skip.py`）。
+  「聲音」那一組的靜音是人自己按的系統開關，「略過」與自動按那條路碰不到它（`tests/test_media_sound.py::test_the_skip_path_never_touches_the_sound`）。
+- **聲音**（`media/sound.py`、`platform/audio.py`，P7）：只碰 Windows 的**預設**輸出裝置（音量、靜音）與預設的錄音裝置（一般、通訊兩個角色的靜音），
+  用 Core Audio 的 `IAudioEndpointVolume`；不列舉、不開別的裝置，不錄音、不讀音訊內容。HTTP 只收範圍內的數字（音量 0～1、靜音 0／1），
+  設定檔、請求都不能指定裝置。COM 在自己的執行緒、每次最多 1 秒；comtypes 只用核心、介面手寫，不產生、不寫任何檔案（`GetModule` 不准用）。
+  讀不到音量時退回的鍵是寫死的（鍵盤的大聲、小聲、靜音）；麥克風讀不到就不送任何東西。
 
 ## 一鍵安裝鏡頭套件（`gesture_toy/camera_install.py`）
 
@@ -221,7 +279,8 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   寫著「● 鏡頭開啟中 · 影像不存檔、不上傳」，狀態球右上角紅點、收成一條時上面也有紅點；隨時可以關（狀態球、`C`、系統匣），
   關掉＝`VideoCapture.release()`，裝置被釋放。
 - 每一格畫面在 `gestures/camera.py` 的迴圈裡：翻轉 → 轉 RGB → 交給 MediaPipe → 拿到 21 個點 → **畫面就丟掉**。
-  不寫檔、不編碼成圖片、不送到網路、不送給網頁。`test_camera_frames_never_leave_memory` 確認整個套件沒有
+  不寫檔、不編碼成圖片、不送到網路、不送給網頁。v0.4.0 的「太暗了」提示：鏡頭執行緒每秒從一格裡隔幾個像素取點算**一個平均亮度**
+  （`capture.brightness`），只留那個數字、不留像素。`test_camera_frames_never_leave_memory` 確認整個套件沒有
   `imwrite`／`imencode`／`VideoWriter`／`imshow`。
 - 網頁的預覽只拿到每隻手 21 個點的座標、指標位置、有沒有捏（`test_landmarks_are_points_only_never_images`），
   可以用 `[camera] preview = false` 關掉（練習場、手勢盒開著時還是會送座標，它們就是要畫手）。
@@ -263,6 +322,133 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 - 不想讓它連網：自己下載那個檔案放到 `var/models/hand_landmarker.task`，或寫 `[camera] model_path`。
 - **打包好的 GestureToy.exe 完全不連網**：同一個檔案在建 exe 時用同樣的網址＋SHA-256 下載、帶在 `_internal\models\`；
   每次開鏡頭前照樣驗 SHA-256，對不上就退回上面的快取／下載流程（`gestures/model.py`、docs/build.md）。
+
+## v0.4.0 各包（P0 留的位置：每一包只寫自己那一節）
+
+v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks.py`、docs/plans/v040-contract.md）。路由只在自己的 `/api/<前綴>/` 底下、
+一定要 token；**每一條都寫在那一包的 `ROUTES`（含為什麼安全）、也寫在下面自己那一節**（`tests/test_contract.py` 比對）。
+規矩照舊：沒有任何收指令、網址、路徑來執行的端點；檔案路徑交給原生程式庫一律給 bytes 或用 `…W` 的 API（路徑可能有中文）。
+
+### 手的狀態（P1，`gestures/presence.py`，`/api/presence/`）
+
+沒有路由（`ROUTES` 是空的）：狀態只在 `/api/state` 的 `presence` 與 SSE 的 `presence` 事件，內容只有狀態與原因的代號
+（沒有座標、沒有影像）。不能壞的（settings-redesign.md 11.9；`tests/test_presence.py` 每一格都檢查，docs/presence.md）：
+
+- **回來絕不點**：對位的 0.4 秒內、帶著捏回來的、在畫面最邊上開始的捏一律不點、不進入、手勢盒不執行（放開再捏才算）。
+- **暫停、關的時候絕不按著任何鍵**：進暫停的同一格空中滑鼠就放開、待送的點擊取消。唯一按著的情況是拖曳寬限（手在畫面中間跟丟，
+  還算「接手中」）：最多 1.0 秒、從邊緣出去 0.3 秒、一次拖曳最長 30 秒——數字寫死、不給調。
+- Esc、雙手張開、Ctrl+Alt+M、停止鈕永遠是完全關掉（空中滑鼠那一邊），presence 不會把它變成暫停。
+- 讓位（你自己動了滑鼠）只拿游標位置跟我們送的比，**不裝鍵盤、滑鼠鉤子**；位置、手掌大小的統計只在記憶體，不寫檔、不進 log。
+
+### 系統與光圈（P3，`system.py`、`platform/overlay.py`，`/api/system/`）
+
+**沒有路由**（狀態只放在 `/api/state` 的 `system`＝`{session, fullscreen}` 與 `system` 事件；沒有任何端點收座標、視窗、指令）。
+
+- **前景視窗是隱私**：`last_foreground()` 的標題、路徑只在被問的時候讀（叫出啟動器之前、送快捷鍵之前），只放在記憶體
+  （`system.py` 的 `foreground()`、`win32.py` 的最後一個不是我們的視窗），**不進 log、不寫檔、不放進 `/api/state`**；
+  「沒送出」的訊息也不帶視窗的名字（`tests/test_system.py` 守著）。讀行程只開「查有限資訊」的權利（`PROCESS_QUERY_LIMITED_INFORMATION`、
+  `TOKEN_QUERY`），不讀它的記憶體、不改它；權限等級只從 token 那一塊緩衝區裡讀（不碰任意的指標，`integrity_from_label`）。
+- **鎖定、切換使用者、睡眠＝關鏡頭**（鎖著的電腦前面不該有鏡頭開著）、停空中滑鼠、**放開所有按著的鍵**；不給關。
+  解鎖、喚醒只把鏡頭還原成鎖定前的樣子，空中滑鼠不會自己重開（要人再按一次）。
+- **安全桌面**（UAC 的確認、Ctrl+Alt+Del）：手勢不執行、空中滑鼠拿不到手（自己暫停、放開按著的鍵）。全螢幕遊戲（`[presence] pause_in_games`）一樣。
+- **系統管理員的視窗（UIPI）**：Windows 會默默丟掉送給權限較高的視窗的鍵與滑鼠，`SendInput` 不會說。我們**事先查**（權限等級比我們高、
+  或打不開＝當成較高），快捷鍵的結果是「沒送出」（黃色）、不假裝成功；空中滑鼠的光圈變紅說「點不到」。**我們不繞過 UIPI**
+  （不做 uiAccess、不要求用系統管理員執行）。
+- **焦點**：`AllowSetForegroundWindow(ASFW_ANY)` 只在開網址、檔案之前叫（讓你開的那個程式到前面；我們自己不在前景時這一下什麼都不做）；
+  還焦點給原本的視窗（`restore_foreground`）只在 handle 還在、而且還是同一個程式的視窗時。
+- **光圈的視窗**：分層、滑鼠穿透（`WS_EX_TRANSPARENT`、`WM_NCHITTEST` 回 `HTTRANSPARENT`）、不拿焦點（`WS_EX_NOACTIVATE`、`MA_NOACTIVATE`）、
+  不在工作列；它只畫，不收任何輸入。
+
+### 內建工具組（P5，`kits.py`，`/api/kits/`）
+
+- `GET /api/kits/list`：只讀。出貨的工具組（`config/kits/*.toml`，唯讀的資源）× 你的設定 `[kits]` 的樣子（開了哪幾組、收起的、
+  接上的、改過的外觀、指到已經沒有的）。不收任何參數、不執行任何東西。
+- 工具組的內容是**出貨的資料**，讀的時候過**同一個動作驗證器**（`packs.parse(kit=True)` 逐項過 `config._action`：argv 是 list、
+  擋 shell 字串、網址 scheme、長度上限都一樣）。`kit.` 是保留的前綴，你的設定檔不能自己造一個 `kit.*` 動作。
+- 你的設定只記 `[kits]`；`[kits.item."<id>"]` **只能改外觀**（`label`、`icon`、`color`、`hint`、`after_run`、`confirm`），
+  不能改它送什麼鍵、跑什麼指令（驗證器擋；要改就「變成我自己的」＝複製成你自己的 `[[actions]]`）。
+- 設定畫面的修改走核心的 `POST /api/settings/apply`（`kits_*` 這幾種 op，`hooks.settings_op` 登記）：**只改 tomlkit 文件、不寫別的檔、
+  不執行**；寫檔前照樣過同一個驗證器、要版本、先備份。沒有新的執行端點（執行照樣只用 id：`POST /api/actions/{id}`）。
+- **沒送出**（`ActionResult.skipped`）：有 `[kit.foreground]` 的組（瀏覽器）只在最前面是那幾個程式時送鍵；讀不到最前面是什麼也**不送**。
+  給你看的原因只寫執行檔名（例如 `notepad`），**不寫視窗標題、路徑**（原因會進 log）。有後果的項目（`[kit] danger`：關分頁、關視窗、
+  鎖定…）預設收起、從啟動器按要 3 秒內再按一次、兩次之間至少 2 秒；手勢觸發不再問（手勢本身就是確認）。
+- 指到已經沒有的 `kit.*`（升級少一項、改名、那一組沒開）**不是錯誤**：改名的照工具組的改名表換、沒有的從這一次的設定拿掉
+  （設定檔不動），設定畫面列出來讓你「拿掉」。只對 `kit.*` 寬鬆：其他指到沒有的 id 照樣整份拒絕。
+
+### 四組用鍵的工具（P6，`config/kits/`、`kitsend.py`）
+
+**沒有路由**（執行照樣只用 id：`POST /api/actions/{id}`）。
+
+- 瀏覽器、視窗與桌面、截圖、編輯、簡報五組的內容是**出貨的資料**，過 P5 同一個驗證器；只有快捷鍵、一個網址（`shell:Screenshots`：
+  Windows 的已知資料夾名，不是路徑）、兩個滑鼠側鍵。**沒有 `command`、沒有路徑**。預設開著的項目沒有一個會弄丟東西；
+  關分頁、關視窗、關桌面、剪下預設收起、要確認（P5 的 `danger`）。沒有「鎖定電腦」：模擬 Win+L 沒有用，不放按了沒反應的。
+- **鍵只送到你原本在用的那個視窗**：從啟動器按，先收起、等它不見、把焦點還給叫出之前的視窗（P3 的 `restore_foreground`：handle 還在、
+  還是同一個程式才還）才送；**還不回去而且 GestureToy 自己還在最前面＝不送**（不把 Alt+F4、F5 送給自己；顯示桌面、截一塊這種
+  Windows 殼層自己處理的鍵照送）。瀏覽器、簡報的鍵只送給
+  `[kit.foreground]` 那幾個執行檔名（只比對執行檔名；原因只寫執行檔名，不寫標題、路徑）。
+- **滑鼠側鍵**（`mouse.back`／`mouse.forward`）：只有這兩個內建動作會按側鍵（X1／X2，`platform/mouse.py`），你的設定檔不能造
+  `type = "mouse"`；送到游標底下的視窗、游標底下是系統管理員的視窗＝不送（不繞過 UIPI）。
+
+### 操作與按鍵（P10，`controls.py`，`/api/controls/`）
+
+- `GET /api/controls/state`：只讀。「操作與按鍵」那一頁、小抄、全域快捷鍵註冊得怎樣，**從設定檔算**（不是第二份資料）；不寫檔、不執行。
+- `POST /api/controls/check`：`{"ops": [...]}`（跟 `/api/settings/apply` 同一種修改）**只算不寫**：套在記憶體裡的設定副本上、
+  過讀檔同一個驗證器（`config.parse`）、列出會撞到什麼（同一組鍵、同一個手勢、系統在用的手型…）。不寫檔、不註冊、不執行任何東西；
+  真的存檔照舊走 `/api/settings/apply`（版本、先備份）。
+- `POST /api/controls/retry`：沒有參數。照設定檔裡的按鍵重新註冊全域快捷鍵（別的程式放掉之後）；不收按鍵、不執行動作。
+- 全域快捷鍵（`[hotkeys]`）按下去＝**用 id 執行**設定檔裡的那個動作（`Runtime.run_action`，跟按一顆球一樣）。設定畫面改快捷鍵只寫
+  `[hotkeys]`（`controls_set_hotkey`：只改設定檔、同一個驗證器）。驗證器擋：同一組鍵兩格、沒有 Ctrl／Alt／Win 的打字鍵
+  （會吃掉每個程式的打字）、Windows 保留的（Ctrl+Alt+Del、Win+L）、動作送的就是它自己的快捷鍵（會一直觸發自己）。
+  註冊不了（別的程式先拿走了）不重試到成功、不搶：說一句中文、等人按「重試」。
+
+### 新增工具的精靈（P8，`wizard.py`、`gestures/registry.py` 的 `recommend`，`/api/wizard/`）
+
+精靈**沒有自己寫設定檔的路**：存檔照舊是核心的 `POST /api/settings/apply`（一批 ops：`put_action`＋放進球＋`set_bindings`，
+同一個驗證器、要版本、先備份；任何一個不合格整批不寫），存之前問 P10 的 `POST /api/controls/check`（只算不寫）。
+「試一次」不執行：那一步網頁告訴 server 開著的是練習場（`/api/ui/panel`，手勢只回報、不執行；「模擬一次」也一樣），沒存之前那個手勢也還沒綁。
+
+- `GET /api/wizard/start`：只讀。常用的範本（`wizard.TEMPLATES`：按鍵一樣的動作已經有了就用那一個）、內建工具組的每一項、設定檔能不能寫。
+  不收參數、不寫檔、不執行。
+- `POST /api/wizard/plan`：`{"action": 草稿或動作 id, "hand": "any|left|right"}` **只算不寫**：草稿（網址、路徑、按鍵、指令）只拿來
+  比對「已經有一樣的嗎」、取名字與 id、問 `registry.recommend` 推薦哪幾個手勢。只收認得的欄位、有長度上限；**不執行、不開、不讀那個路徑**。
+- `GET /api/wizard/foreground`：只讀、不收參數。「加我剛剛在用的程式」：P3 記的叫出啟動器之前最前面的那個程式（沒有就問平台、
+  不是我們自己的視窗），**只回執行檔的路徑與名字，不回視窗標題**（那是你正在看的文件名字）；不記錄、不寫檔、不進 log、不執行它。
+  讀不到（系統管理員的視窗、商店的 app）就說「改用『選一個程式』」。選了之後跟手動選的一樣：只寫進設定檔（`type = "open"`）。
+- `POST /api/wizard/tried`：`{"gesture": "pose.ok", "ok": true}`：試一次成了沒有 → `usage.json` 的 `gestures.<手勢>` 加一次
+  （只有手勢 id 與次數；手勢名稱過 `registry` 的白名單、不收 `left.`／`right.`；`[privacy] usage = false` 時不記）。先寫 `.tmp` 再換過去。
+- **有後果的動作只配要準備的手勢**（`registry.prep_problem`：要先張開手掌武裝、或要停 0.8 秒以上，而且誤觸風險不是高）：
+  內建工具組標 `danger` 的、送 Alt+F4／Ctrl+W／Delete／Enter／Win+L 這類鍵的、貼上／復原／剪下。精靈不推薦、也不讓你選別的；
+  靜態手勢可以「調成停 1 秒」（`set_gesture_params`，跟「操作與按鍵」的「鈍」同一個數字）。
+- 拖進來、貼上（Ctrl+V）的網址或路徑**只填進精靈的輸入框**，人按下一步、完成才存；拖檔案拿不到完整路徑時退回「選檔案」（核心的選檔視窗）。
+
+### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
+
+（還沒有路由。）**沒有任何端點收路徑**：選檔視窗回傳一次性的票、用票複製；`@files/…` 解析後一定在 `paths.files_dir()` 裡（v040-experience.md 7.6）。
+
+### 紀錄與隱私（P11，`history.py`，`/api/history/`）
+
+- `GET /api/history/list`：只讀。記憶體裡的紀錄（每一筆只有 id：動作 id、手勢 id、哪隻手、來源、結果、原因的代號）＋每個手勢
+  「不是我要的」可以怎麼改（調鈍一點、只認一隻手、拿掉＝**一批設定的修改**，網頁照樣送核心的 `POST /api/settings/apply`：
+  版本、先備份、同一個驗證器）。不收參數、不寫檔、不執行。
+- `POST /api/history/remove`：`{"id": 整數}`——只收紀錄的編號，從記憶體與 `history.jsonl` 拿掉那一筆。不收路徑、不執行。
+- `POST /api/history/clear`：不收任何參數（多一個欄位就 422）。清掉紀錄（記憶體與 `history.jsonl`）。
+- `POST /api/history/purge`：「清除紀錄與 log」，不收任何參數。清紀錄、刪 `usage.json`、清空 GestureToy **自己的** log
+  （只在本機狀態的 `logs/`、只動固定的檔名 `gesture-toy.log*`、`crash.txt`、`last-exit.txt`；開著的那一個在 handler 的鎖裡截成 0）。
+- `POST /api/history/onboarding`：`{"op": open|step|done|skip|close, "step"?: 0～3}`——只收固定的字與小整數，寫 `onboarding.json`；
+  導覽開著時手勢只顯示、不執行（`skip_reason` → `onboarding`；網頁不見 30 秒或 15 分鐘後自己解除）。
+- **紀錄只有 id**：`[privacy] history = "session"`（預設）只在記憶體、結束就沒了，硬碟上**不留**（舊的 `history.jsonl` 一併刪掉）；
+  `"keep"` 寫 `history.jsonl`（原子寫、UTF-8、最多 `history_size` 筆；多存一份當時的名字，給之後那個動作被刪掉時用）；
+  `"off"` 什麼都不記（`tests/test_history.py`、A18：硬碟上 0 筆）。動作結果的那一句話只在記憶體，不寫檔。
+  動作的 `no_history = true`：不進最近、事件紀錄、log。
+- **log 永遠只寫 id**：`__main__` 的每一個 log handler（檔案、主控台）先過 `history.REDACTOR`——設定裡的名字、網址、路徑、
+  指令的參數、自訂手勢的名字，以及任何長得像網址、`C:\…`／`\\server\…`／使用者資料夾的路徑，寫出去之前換成
+  `‹名字›`、`‹網址›`、`‹路徑›`、`‹參數›`（只改 `%s` 帶進來的字與例外的內容）。`log_actions = false` 或 `history = "off"`：
+  「做了什麼」的那幾行不寫，錯誤裡的動作 id 換成 `‹動作›`。媒體的標題、視窗標題本來就不進 log（P3、P7 那兩節）。
+- `[lock]`、動作的 `locked`：0.4.0 **只留位置**（讀得進來、沒有作用），密碼鎖是 0.5（v040-experience.md 8.2）。
+
+### 校正與教學（P12，`lab/calibrate.py`，`/api/calibrate/`）
+
+（還沒有路由。）校正只寫設定檔（同一個驗證器）；教學只在 GestureToy 自己的視窗上真的點。
 
 ## 其他
 

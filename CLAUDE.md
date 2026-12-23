@@ -19,12 +19,20 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   帶版本（rev）、先備份、原子寫入；「存檔並試跑」＝存檔＋用 id 跑。驗證器的規則（argv 是 list、擋 shell 字串、網址 scheme、
   帳號名稱、圖示名稱、長度上限）只寫在 `config.py`，讀與寫共用。
   加端點要同時更新 `tests/test_server.py::test_there_is_no_arbitrary_command_endpoint` 的白名單，並在 security.md 寫一行。
+  v0.4.0 各包的端點只在自己的 `/api/<前綴>/`（`hooks.EXTENSIONS` 給的前綴），白名單是那一包的 `ROUTES`（每一條寫為什麼安全）＋
+  security.md 自己那一節（`tests/test_contract.py` 比對真的掛上去的）。
 - **檔案路徑從請求來的只有兩種，都要白名單**：自己的圖示（`icons.NAME_RE`＋一定在 `icons/` 裡）、備份（`settings.BACKUP_RE`＋只在 `backups/`）。
   選檔視窗（`/api/settings/browse`）只回傳人選的路徑，不讀、不開。
 - **指令一律 argv list、`shell=False`**，不准把指令 join 成字串給 shell，不准 `os.system`／`os.popen`
   （`tests/test_rules.py` 掃整個 repo）。
 - **文字 I/O 一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式的 `subprocess` 都帶 `encoding=`；
   讀設定檔用 `utf-8-sig`（吃 BOM）。擁有者的 Windows 系統編碼是 cp950，靠預設一定出事。`test_rules.py` 守著。
+- **擴充組只開程式、送按鍵**（`gesture_toy/packs.py`、`config/packs/`、匯入的在你的設定旁邊的 `packs/`，docs/packs.md）：
+  GestureToy 不准有操作別人網頁內容的程式（注入腳本、遠端除錯、讀寫網頁播放器的元素）；整合別的程式＝開它＋送使用者設定的快速鍵。
+  唯一「替人按」網頁裡東西的是媒體控制按 YouTube 自己的「略過」（UI Automation，只在 `platform/uia.py`；`test_gesturetoy_never_scripts_web_pages` 釘住）。
+  「加入這組」只寫設定檔（`settings.Store.add_pack`：只加沒有的 id、使用者改過的不蓋、不綁手勢）；匯入只收檔案**內容**、過同一個驗證器、
+  先預覽；讀按鍵檔只讀那一組 `[pack.env_map]` 裡的 key、只存按鍵；偵測只問視窗標題、只給畫面（`tests/test_packs.py`）。
+  **repo 是公開的：內建的擴充組不准寫私人的產品**（名字、執行檔、視窗標題、設定的 key）；私人的那一組留在使用者自己手上、用匯入的。
 - **路徑可能有中文**（台灣很多 Windows 使用者名稱是中文，安裝位置與 `%APPDATA%`／`%LOCALAPPDATA%` 都在它底下）：
   **檔案交給原生程式庫一律給 bytes、不給路徑**——MediaPipe 在 Windows 上用 ANSI 開檔，手部模型一律經過 `camera.base_options`
   （Python 讀、`model_asset_buffer`；`test_rules.py` 擋 `model_asset_path`）；捷徑的目標用 Unicode 的 API 讀（`IShellLinkW`、
@@ -53,10 +61,16 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   `place_window`、`set_tool_window`）。實驗室的空中滑鼠動游標、按鍵只在 `platform/mouse.py`（Windows `SendInput`、其他 dry-run、
   macOS 是丟 `NotImplementedError` 的 stub）。`win32.py` 在 Linux 上也要 import 得起來（不要在模組層碰 `ctypes.WinDLL`）。
   之後要支援 macOS：加一個 `platform/macos.py`，不要把 Windows 的假設寫進別的地方。
-- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
+- **使用者的資料只有一個地方決定**：`paths.py`（設定、備份、圖示、自己錄的手勢 `gestures_dir()`、匯入的擴充組 `user_packs_dir()` 在 `config_dir()`；模型、log 在 `state_dir()`）。
   測試一律有自己的 `GESTURE_TOY_HOME`（conftest 的 autouse fixture），**絕不**搬開發者 repo 裡的 `config/actions.toml`。
 - **原生視窗（`shell/`）**：GUI 迴圈佔主執行緒，server 與鏡頭在背景執行緒（macOS 也要這樣）。展開／收起的規則只在
   `shell/edge.py`（純 Python），視窗擺在哪只用平台層的實體像素。沒有 pywebview／WebView2 一定要能退回瀏覽器視窗。
+
+- **v0.4.0 的每一包從自己的檔接進來**（契約：[docs/plans/v040-contract.md](docs/plans/v040-contract.md)，`tests/test_contract.py` 釘住）：
+  runtime／server 的掛載點只在 `hooks.py`（`hooks.EXTENSIONS` 一包一個模組、`Extension` 的方法、`SETTINGS_OPS`），
+  網頁的只在 `app.js` 的 `window.GTParts`（`settings.js` 的 `homeTop`／`menuTop`／`editExtra`、`orbs.js` 的 `stackHead`／`stackFoot`、
+  `#parts-layer`）；事件名只用 `events.EVENTS`；`ActionResult.skipped`＝沒送出（不是錯誤）。共用的 `runtime.py`、`server.py`、`app.js`、
+  `settings.js`、`index.html` 各包不直接改；誰擁有哪個檔看契約第 8 節。
 
 ## 慣例
 
@@ -87,8 +101,13 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   球那一排的最後一站是內建的「收起」（`orbs.js` 的 `hideOrb`，不在設定檔裡、不佔 1～9）；焦點移到哪裡就捲到哪裡只在 `orbs.js` 的 `reveal()`；
   一次捏結束（`end`）算不算操作過工具列（要不要把那隻手的武裝作廢）只在 `runtime.NAV_END_TAKES`；
   **哪一次捏算導覽**（停著捏住才算，滑動途中手指靠在一起的不算）只在 `gestures/navgate.py`（runtime 在 tracker 與 navigator 之間過它）；
+  **手在不在、能不能接手**（接手中／暫停／關、對位、握拳、拖曳寬限、手在忙、遠的手、擁有權、讓位）只在 `gestures/presence.py`（P1：用手選、空中滑鼠經過 `filter_samples`、手勢經過 `skip_reason` 問它，數字寫死；docs/presence.md）；
   手勢觸發了卻沒執行的原因只在 `runtime.SKIP_WHY`（記一行 INFO、紀錄看得到）；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
+  **媒體控制**只在 `media/`（控制哪一個、Windows 的媒體控制 → 退回快捷鍵 → 媒體鍵）＋`platform/media_smtc.py`（WinRT，PyWinRT 4.x）
+  ＋`platform/appwindows.py`（找別的程式的視窗、切焦點、送鍵）；按什麼鍵寫死在 `media/apps.py`；縮圖只在記憶體；
+  **不擋廣告、不提早跳過**：唯一跟廣告有關的是 YouTube 自己出現「略過」之後，用 UI Automation 按那一顆（`media/skip.py`＋
+  `platform/uia.py`，名字整個相等、按前再確認；自動按預設關）（docs/media.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
@@ -110,25 +129,39 @@ gesture_toy/
   instance.py   一份在跑的 GestureToy：「請結束」訊號、run 檔、--stop（安裝程式升級與解除安裝前用）
   config.py     設定檔讀取與驗證（讀寫共用）；resolve_binding
   settings.py   設定畫面的寫入（tomlkit、保留註解、版本、備份、匯入匯出）
+  packs.py      擴充組（內建 config/packs、匯入的 packs/<id>.toml）：讀、存、按鍵檔（只讀對照表的 key）、偵測（只給畫面）、清單
   icons.py      自己上傳的圖示（看檔頭、雜湊命名、SVG 白名單）
   camera_install.py  一鍵安裝鏡頭套件（固定 argv）
   actions.py    動作分派（只認 id）
   runtime.py    設定＋平台＋鏡頭＋偵測器＋事件＋外殼
   server.py     本機 server（守門員 middleware、請求大小上限、API、SSE）
-  events.py     執行緒 → asyncio → SSE
+  events.py     執行緒 → asyncio → SSE；EVENTS＝事件名的唯一一張表
+  hooks.py      v0.4.0 的掛載點：Extension（每一包接進 runtime／server 的方法）、EXTENSIONS（哪幾包、模組、路由前綴）、SETTINGS_OPS
+  （v0.4.0 各包的模組，P0 先放空殼）system.py（P3：鎖定、全螢幕、系統管理員）、kits.py（P5：內建工具組、after_run）、
+                kitsend.py（P6：工具組的鍵送給誰——從啟動器按先讓開、還焦點；滑鼠側鍵 mouse.*；只有一個桌面時說一聲）、
+                controls.py（P10：操作與按鍵；[hotkeys]＝全域快捷鍵的唯一一張表，舊的 summon／空中滑鼠兩鍵是它的兩格；衝突、小抄）、myfiles.py（P9：我的東西）、history.py（P11：[privacy]、[lock]、紀錄）、
+                wizard.py（P8：新增工具的精靈：範本、一樣的動作、/api/wizard/；推薦哪幾個手勢是 registry.recommend，衝突只問 controls）
   perf.py       效能的數字（每一段幾 ms、fps、武裝的漏斗、最近幾次觸發）與純文字報告；--perf 的量法（只用標準庫）
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
-  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）
+  platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
+                media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）、
+                uia（UI Automation：按 YouTube 自己的「略過」）、overlay（游標旁的光圈，P3）、audio（Core Audio：音量、喇叭與麥克風靜音，P7）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
-                navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、camera（選配）、
+                navigator（用手操作工具列：只送 nav 事件）、navgate（哪一次捏是故意的）、presence（手的狀態，P1）、camera（選配）、
                 capture（鏡頭執行緒只讀、推論執行緒只拿最新的一格、沒手時省一點；純 Python）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
-  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
+  lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）、calibrate（校正與教學，P12）
+  media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
+                skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、sound（sound.*：音量、喇叭與麥克風靜音；讀、設在 platform/audio.py）、
+                runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
-                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）、
-                icons.js、favicon.svg
+                settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋perf.js（設定的「效能」頁）＋
+                packs.js（設定的「擴充組」）＋media.js（＋media.css：媒體球的「正在播放」、「正在播放」卡片與音量／麥克風兩列、
+                設定的「媒體與聲音」）、icons.js、favicon.svg；
+                v0.4.0 各包（window.GTParts，P0 先放空殼）：kits、controls、wizard、myfiles、onboarding、log、help、calibrate（.js／.css）
 config/actions.example.toml   種子（第一次啟動時複製成你的設定；你的設定不在 repo 裡）
+config/packs/                 擴充組（選配；設定 →「擴充組」→「加入這組」才合進你的設定；spec 帶進 exe）
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）、
@@ -137,7 +170,8 @@ packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.p
                               third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
 .github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
-docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、screenshots/
+docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、media.md、presence.md（手的狀態）、
+                              packs.md（擴充組）、plans/（v0.4.0 的計畫）、screenshots/
 var/                          從原始碼跑時的本機狀態（模型、瀏覽器設定檔、log）；不進版控；GESTURE_TOY_HOME 可改
 ```
 
