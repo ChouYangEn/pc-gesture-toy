@@ -17,6 +17,7 @@
   matplotlib（mediapipe 一 import 就會載它，只帶 Agg backend）。
 - pywebview、pystray：**有裝才帶**（懸浮視窗與系統匣是選配；沒裝照樣建得起來）。
 - PyWinRT（媒體控制，winrt-Windows.Media.Control）：**有裝才帶**；winrt-runtime 自己的 hook 收表格，這裡再明寫一次。
+- comtypes（UI Automation：按 YouTube 自己的「略過」）：**有裝才帶**，純 Python。
 
 - THIRD-PARTY-LICENSES.txt（被打包進去的每個套件與 Python 本身的授權全文、手部模型的來源與授權、pywebview 帶的
   WebView2 SDK 的授權，packaging/notices.py）與本專案的 LICENSE.txt。pystray（LGPL）收成一般的 .py 檔，換得掉。
@@ -114,6 +115,11 @@ if _winrt:
     print("[gesture_toy.spec] optional: bundling winrt (media control)")
 else:
     print("[gesture_toy.spec] optional: winrt not installed, skipped (media control falls back to media keys)")
+# UI Automation（按 YouTube 自己的「略過」，platform/uia.py）：comtypes 純 Python；只用它的核心（不用 comtypes.client，
+# 不會在執行時產生、寫入任何程式碼），platform/uia.py 是在函式裡 import 的，這裡明寫一次
+if _have("comtypes"):
+    hiddenimports += ["comtypes", "comtypes.automation"]
+    print("[gesture_toy.spec] optional: bundling comtypes (UI Automation)")
 
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "launcher.py")],

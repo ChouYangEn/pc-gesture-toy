@@ -80,8 +80,9 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   網頁照鍵盤那一套走（`orbs.js` 的 `nav()`＝↑ ↓ ← → Enter），正在導覽的那隻手的手勢由 runtime 拿掉；
   **空中滑鼠**（實驗室、預設關）只在 `lab/air_mouse.py`＋`platform/mouse.py`，停下來的方法與不亂點的數字寫死、不給調（docs/security.md）；
   **媒體控制**只在 `media/`（控制哪一個、Windows 的媒體控制 → 退回快捷鍵 → 媒體鍵）＋`platform/media_smtc.py`（WinRT，PyWinRT 4.x）
-  ＋`platform/appwindows.py`（找別的程式的視窗、切焦點、送鍵）；按什麼鍵寫死在 `media/apps.py`；縮圖只在記憶體；**不做跳過或擋廣告**
-  （docs/media.md）；
+  ＋`platform/appwindows.py`（找別的程式的視窗、切焦點、送鍵）；按什麼鍵寫死在 `media/apps.py`；縮圖只在記憶體；
+  **不擋廣告、不提早跳過**：唯一跟廣告有關的是 YouTube 自己出現「略過」之後，用 UI Automation 按那一顆（`media/skip.py`＋
+  `platform/uia.py`，名字整個相等、按前再確認；自動按預設關）（docs/media.md）；
   啟動器視窗的標題只有一個（`runtime.WINDOW_TITLE`＝`web/index.html` 的 `<title>`），找視窗靠它；
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
@@ -111,13 +112,15 @@ gesture_toy/
   events.py     執行緒 → asyncio → SSE
   shell/        edge（滑鼠碰邊的狀態機）、webview（pywebview＋系統匣）、art（系統匣圖示）
   platform/     base（介面＋子行程）、keys（按鍵表）、win32、dryrun、browsers、dialogs（選檔視窗）、mouse（空中滑鼠）、
-                media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）
+                media_smtc（Windows 的媒體控制，WinRT）、appwindows（別的程式的視窗：媒體控制的退回快捷鍵）、
+                uia（UI Automation：按 YouTube 自己的「略過」）
   gestures/     library/（手勢庫：唯一會觸發的）、link（鏡頭的手接到手勢庫）、registry（能綁的名字、舊名字）、
                 landmarks、detector（武裝動畫）、strokes（滑動的裁判）、hands（兩隻手、捏、指標）、
                 navigator（用手操作工具列：只送 nav 事件）、camera（選配）、model、
                 synthetic、swipelab（量滑動成功率與誤觸；library/realistic 是比較像真人的滑動）
   lab/          實驗室（測試中、預設關）：air_mouse（空中滑鼠；動游標的是 platform/mouse.py）
   media/        媒體控制：controller（控制哪一個、怎麼退、媒體球的「正在播放」）、apps（認得的播放器、寫死的快捷鍵）、
+                skip（按 YouTube 自己的「略過」：手動、預設關的自動按）、
                 runner（WinRT 的 asyncio loop＋逾時）、fake（測試與 dry-run 的示範播放器）、common（[media]、介面）
   web/          index.html、app.css＋orbs.css＋settings.css＋practice.css＋nav.css、app.js（核心）＋orbs.js／grid.js（版面）＋
                 settings.js＋practice.js＋fingers.js（手指組合的選擇器，兩邊共用）＋nav.js＋lab.js＋media.js（＋media.css：

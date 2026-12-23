@@ -365,6 +365,7 @@ def check_media(r: Report, *, system: str = os.name) -> None:
     if system != "nt":
         r.add(INFO, f"Media control ({PACKAGE}) is Windows-only; here the media keys are the only way.")
         return
+    check_uia(r)
     problem = import_problem()
     if not problem:
         try:
@@ -377,6 +378,31 @@ def check_media(r: Report, *, system: str = os.name) -> None:
               "The build must install requirements.txt (winrt-Windows.Media.Control) before running PyInstaller.")
     else:
         r.add(WARN, f"Media control is not available: {problem}", "The media keys still work.")
+
+
+def check_uia(r: Report) -> None:
+    """UI Automation（按 YouTube 自己的「略過」）：comtypes 在一條丟掉的執行緒裡 import（它一 import 就初始化那條執行緒的 COM），
+    不建任何 COM 物件。"""
+    box: dict = {}
+
+    def load() -> None:
+        try:
+            import comtypes
+
+            box["version"] = getattr(comtypes, "__version__", "?")
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = exc
+
+    t = threading.Thread(target=load, name="selftest-uia", daemon=True)
+    t.start()
+    t.join(10)
+    if "version" in box:
+        r.add(OK, f"UI Automation: comtypes {box['version']} imports (pressing YouTube's own Skip button)")
+    elif paths.frozen():
+        r.add(FAIL, f"UI Automation does not load in the app: {box.get('error', 'timed out')!r}")
+    else:
+        r.add(WARN, f"UI Automation is not available: {box.get('error', 'timed out')!r}",
+              "Only pressing YouTube's Skip button needs it; run start.bat to install comtypes.")
 
 
 def check_webview_runtime(r: Report, webview) -> None:

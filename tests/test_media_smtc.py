@@ -310,6 +310,7 @@ def test_selftest_reports_media_control(monkeypatch, winrt):
     from gesture_toy import selftest
     from gesture_toy.doctor import FAIL, INFO, OK, Report
 
+    monkeypatch.setattr(selftest, "check_uia", lambda r: None)  # 另外測（test_selftest_reports_ui_automation）
     lines: list[str] = []
     r = Report(lines.append)
     selftest.check_media(r, system="posix")
@@ -344,3 +345,20 @@ def test_dry_run_windows_match_by_exe_and_title():
     assert w.find(["vlc.exe"]) is None
     with pytest.raises(ValueError):
         w.send_keys(["nope"])
+
+
+def test_selftest_reports_ui_automation(monkeypatch):
+    from gesture_toy import selftest
+    from gesture_toy.doctor import FAIL, OK, WARN, Report
+
+    lines: list[str] = []
+    r = Report(lines.append)
+    monkeypatch.setitem(sys.modules, "comtypes", types.SimpleNamespace(__version__="1.5.0"))
+    selftest.check_uia(r)
+    assert r.counts[OK] == 1 and "comtypes 1.5.0" in lines[-1]
+    monkeypatch.setitem(sys.modules, "comtypes", None)  # 沒裝
+    selftest.check_uia(r)
+    assert r.counts[WARN] == 1
+    monkeypatch.setattr(selftest.paths, "frozen", lambda: True)
+    selftest.check_uia(r)
+    assert r.counts[FAIL] == 1  # exe 裡少了它＝打包壞了

@@ -17,6 +17,8 @@ OPS = ("play_pause", "next", "prev", "seek_back", "seek_forward", "faster", "slo
 KEY_OPS = OPS
 # POST /api/media/command 另外收的兩個「設成某個數字」：跳到第幾秒、播放速度
 VALUE_OPS = {"seek_to": (0.0, 86400.0), "rate": (0.25, 4.0)}
+# 按 YouTube 自己的「略過」（media/skip.py）：不是 OPS（沒有快捷鍵、沒有媒體鍵可以退）
+SKIP_OP = "press_skip"
 # 系統的媒體鍵（任何播放器都認、但只會送到 Windows 認為「現在的」那一個）：萬一什麼都不行時的最後一招
 MEDIA_KEYS = {"play_pause": "playpause", "next": "nexttrack", "prev": "prevtrack"}
 
@@ -42,16 +44,20 @@ class MediaTimeout(MediaError):
 
 @dataclass(frozen=True)
 class MediaConfig:
-    """``[media]``：控制哪一個播放器、倒退／快轉幾秒、加速一次多少、哪些動作可以退回快捷鍵。"""
+    """``[media]``：控制哪一個播放器、倒退／快轉幾秒、加速一次多少、哪些動作可以退回快捷鍵、
+    YouTube 出現「略過」時要不要自動按、「略過」按鈕叫什麼名字。"""
 
     target: str = AUTO
     seek_seconds: float = 10.0
     speed_step: float = 0.25
     fallback_keys: tuple[str, ...] = ()  # 設定檔寫 true＝全部、false＝都不要、或列出動作名稱
+    auto_press_skip: bool = False        # YouTube 自己出現「略過」時自動按（預設關：可能不符合 YouTube 的條款）
+    skip_names: tuple[str, ...] = ()     # 「略過」按鈕的名字；空的＝內建的那一組（media/skip.py 的 SKIP_NAMES）
 
     def public(self) -> dict[str, Any]:
         return {"target": self.target, "seek_seconds": self.seek_seconds, "speed_step": self.speed_step,
-                "fallback_keys": list(self.fallback_keys)}
+                "fallback_keys": list(self.fallback_keys), "auto_press_skip": self.auto_press_skip,
+                "skip_names": list(self.skip_names)}
 
 
 @dataclass(frozen=True)

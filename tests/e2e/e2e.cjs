@@ -269,6 +269,11 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(/示範/.test(await page.textContent('.m-card .m-title')), 'the card shows the demo title');
       await page.waitForSelector('.m-card .m-img:not([hidden])', { timeout: 5000 });
       ok(await page.isDisabled('.m-card .m-speed .m-btn >> nth=2'), 'faster is greyed out: the demo Chrome takes no rate changes');
+      // 示範的 YouTube 視窗裡有一顆 YouTube 自己的「略過」：卡片上的「略過」亮起來，按了就暗掉（按鈕不見了）
+      await page.waitForSelector('.m-card .m-skipbtn.is-ready', { timeout: 5000 });
+      await page.click('.m-card .m-skipbtn');
+      await page.waitForFunction(() => /按了 YouTube 的「略過」/.test(document.querySelector('.m-card .m-note').textContent));
+      await page.waitForSelector('.m-card .m-skipbtn:not(.is-ready)', { timeout: 5000 });
       await page.click('.m-card .m-btn.is-main');
       await page.waitForSelector('.o-slot[data-id="media"].m-paused', { timeout: 5000 });
       ok(await page.evaluate(() => document.querySelector('.m-card').dataset.state === 'paused'), 'the card shows paused');

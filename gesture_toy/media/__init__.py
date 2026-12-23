@@ -6,8 +6,10 @@
 - ``runner.py``：WinRT 的非同步呼叫跑在自己的一條 asyncio loop 上，呼叫的人最多等幾秒。
 - ``fake.py``：假的後端（測試、dry-run 畫面的示範）。
 
-平台的部分在 ``platform/``：``media_smtc.py``（Windows 的 SMTC，PyWinRT）、``appwindows.py``（找視窗、切焦點、送鍵）。
-**不做跳過或擋廣告**（docs/media.md）。
+- ``skip.py``：按 YouTube 自己的「略過」按鈕（只在 YouTube 已經讓你略過的時候；手動，或打開 auto_press_skip）。
+
+平台的部分在 ``platform/``：``media_smtc.py``（Windows 的 SMTC，PyWinRT）、``appwindows.py``（找視窗、切焦點、送鍵）、
+``uia.py``（UI Automation：找到並按下名字對的按鈕）。**不擋廣告、不提早跳過**（docs/media.md）。
 """
 
 from __future__ import annotations
@@ -15,11 +17,11 @@ from __future__ import annotations
 import os
 import sys
 
-from .common import (AUTO, KEY_OPS, MEDIA_KEYS, OPS, VALUE_OPS, Caps, MediaBackend, MediaConfig, MediaError,
+from .common import (AUTO, KEY_OPS, MEDIA_KEYS, OPS, SKIP_OP, VALUE_OPS, Caps, MediaBackend, MediaConfig, MediaError,
                      MediaTimeout, SessionInfo, UnavailableBackend)
 from .controller import MediaController, MediaResult, indicator, media_orbs
 
-__all__ = ["AUTO", "KEY_OPS", "MEDIA_KEYS", "OPS", "VALUE_OPS", "Caps", "MediaBackend", "MediaConfig", "MediaController",
+__all__ = ["AUTO", "KEY_OPS", "MEDIA_KEYS", "OPS", "SKIP_OP", "VALUE_OPS", "Caps", "MediaBackend", "MediaConfig", "MediaController",
            "MediaError", "MediaResult", "MediaTimeout", "SessionInfo", "UnavailableBackend", "backend_for",
            "indicator", "make", "media_orbs"]
 
@@ -40,13 +42,21 @@ def backend_for(platform) -> MediaBackend:
 
 
 def make(platform, config: MediaConfig, **kw) -> MediaController:
-    """Runtime 用：這個平台的後端＋視窗工具，接成一個 controller。dry-run 的假視窗配合示範播放器。"""
-    from ..platform import appwindows
+    """Runtime 用：這個平台的後端＋視窗工具＋「略過」按鈕的尋找器，接成一個 controller。
+    dry-run 的假視窗、假按鈕配合示範播放器（示範的 YouTube 視窗裡有一顆「略過」，按了就不見）。"""
+    from ..platform import appwindows, uia
+    from .skip import SkipPresser
 
     backend = backend_for(platform)
     windows = appwindows.for_platform(platform)
+    finder = uia.for_platform(platform)
     if getattr(backend, "demo", False) and isinstance(windows, appwindows.DryRunAppWindows) and not windows.windows:
         windows.windows = [appwindows.AppWindow(101, "chrome.exe", "Lo-fi 讀書音樂（示範） - YouTube - Google Chrome"),
                            appwindows.AppWindow(102, "spotify.exe", "Spotify Free")]
         windows.fg = 1
-    return MediaController(backend, windows, config, send_media_key=getattr(platform, "send_hotkey", None), **kw)
+        if isinstance(finder, uia.DryRunSkipFinder):
+            finder.buttons = {101: [uia.FakeButton("略過")]}
+    ctl = MediaController(backend, windows, config, send_media_key=getattr(platform, "send_hotkey", None), **kw)
+    ctl.skip = SkipPresser(ctl, finder, publish=kw.get("publish"))
+    ctl.skip.configure(config)
+    return ctl

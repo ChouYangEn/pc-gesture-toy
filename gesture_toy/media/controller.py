@@ -32,15 +32,15 @@ from typing import Any, Callable, Sequence
 from ..platform import keys as keymod
 from . import apps
 from .apps import AppSpec, KeyPlan
-from .common import (AUTO, KEY_OPS, MEDIA_KEYS, OPS, RATE_LIMITS, VALUE_OPS, MediaBackend, MediaConfig, MediaError,
-                     SessionInfo)
+from .common import (AUTO, KEY_OPS, MEDIA_KEYS, OPS, RATE_LIMITS, SKIP_OP, VALUE_OPS, MediaBackend, MediaConfig,
+                     MediaError, SessionInfo)
 
 log = logging.getLogger(__name__)
 
 OP_LABEL = {
     "play_pause": "播放／暫停", "next": "下一首", "prev": "上一首", "seek_back": "倒退", "seek_forward": "快轉",
     "faster": "加速", "slower": "減速", "speed_reset": "正常速度", "seek_to": "跳到", "rate": "改速度",
-    "target_next": "換控制的播放器",
+    "target_next": "換控制的播放器", "press_skip": "按「略過」",
 }
 FOCUS_SETTLE = 0.08   # 叫到前景後等一下再按（瀏覽器要把焦點交給網頁）
 KEY_GAP = 0.04        # 連按之間
@@ -168,6 +168,7 @@ class MediaController:
         self._site: dict[str, tuple[float, bool]] = {}
         self._timer: threading.Timer | None = None
         self._closed = False
+        self.skip = None  # media/skip.SkipPresser：按 YouTube 自己的「略過」（make() 接上）
         backend.set_listener(self._on_change)
 
     # ---------------------------------------------------------------- 設定
@@ -180,6 +181,8 @@ class MediaController:
             if config.target != self.config.target:
                 self._override = None  # 設定檔換了目標：照新的
             self.config = config
+        if self.skip is not None:
+            self.skip.configure(config)
         self._schedule()
 
     # ---------------------------------------------------------------- 看
@@ -317,6 +320,13 @@ class MediaController:
     def run(self, op: str, value: float | None = None, source: str = "ui") -> MediaResult:
         if op == "target_next":
             return self.cycle_target()
+        if op == SKIP_OP:
+            from .skip import NOTHING
+
+            result = self.skip.press() if self.skip is not None else MediaResult(False, op, NOTHING, "uia")
+            log.info("媒體 %s（來源 %s）：%s", op, source, result.message)
+            self._schedule()
+            return result
         if op not in OPS and op not in VALUE_OPS:
             return MediaResult(False, op, f"不認得的媒體動作：{op}")
         if op in VALUE_OPS:
@@ -551,11 +561,21 @@ class MediaController:
                           "artist": s.artist, "current": s.current} for s in sessions],
             "choices": self.choices(sessions),
             "ops": self.ops_for(t),
+            "skip": self._skip_public(sessions),
             "indicator": {"state": state, "orbs": orbs,
                           "app": (apps.match(playing.app_id).key if playing and apps.match(playing.app_id) else ""),
                           "name": self.name_of(playing.app_id) if playing else ""},
             "settings": self.config.public(),
         }
+
+    def _skip_public(self, sessions: list[SessionInfo]) -> dict[str, Any]:
+        from .skip import AUTO_NOTICE
+
+        if self.skip is None:
+            return {"supported": False, "auto": False, "notice": AUTO_NOTICE, "reason": "沒有接上"}
+        ok, why = self.skip.finder.available()
+        return {"supported": ok and self.skip.supported(sessions), "auto": self.config.auto_press_skip,
+                "notice": AUTO_NOTICE, "reason": why}
 
     def thumbnail(self) -> tuple[bytes, str] | None:
         """現在控制的那個播放器的縮圖（只在記憶體裡）。種類看檔頭決定，不是認得的圖就不給。"""
@@ -611,6 +631,8 @@ class MediaController:
             timer, self._timer = self._timer, None
         if timer is not None:
             timer.cancel()
+        if self.skip is not None:
+            self.skip.close()
         self.backend.set_listener(None)
         try:
             self.backend.close()

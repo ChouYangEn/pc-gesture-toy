@@ -9,8 +9,10 @@
 
 （截圖是 dry-run 的**示範**播放器，`node tools/screenshots.cjs <python> media-playing.jpg media-card.jpg media-paused.jpg` 重拍。）
 
-**不做跳過或擋廣告。** YouTube 的服務條款不准干擾廣告的播放，所以這裡沒有任何點「略過廣告」、偵測或擋廣告的東西
-（`tests/test_media_web.py::test_nothing_skips_or_blocks_ads` 守著）。要改這一條是擁有者的決定，不是哪一次改程式順手加的。
+**不擋廣告、不提早跳過。** 廣告照樣播；唯一跟廣告有關的是：**YouTube 自己出現「略過」按鈕之後**，替你按那一顆按鈕
+（手勢／按鈕 `media.press_skip`，或預設關的 `auto_press_skip`；見下面「按 YouTube 自己的『略過』」）。沒有注入腳本、跳到結尾、
+改速度、靜音、擋廣告、碰播放器的廣告元素（`tests/test_media_web.py::test_nothing_skips_or_blocks_ads` 守著這個界線）。
+要改這一條是擁有者的決定，不是哪一次改程式順手加的。
 
 ## 它怎麼做到的
 
@@ -98,6 +100,56 @@ app id（`SourceAppUserModelId`）：Chrome 通常是 `Chrome`、Edge 是 `MSEdg
 5. 限制：YouTube 的焦點要在影片頁上（點過影片就是）。焦點在網址列或留言框的話，K 會打進那裡——所以這是**選配、預設關、
    一個動作一個動作打開**（`fallback_keys = ["faster", "slower", "speed_reset"]` 這樣最安全：只有改速度用快捷鍵）。
 
+## 按 YouTube 自己的「略過」
+
+擁有者要的是：廣告照樣在背景播，**等 YouTube 自己出現「略過／Skip」按鈕**，再用一個手勢或按鈕替你按它（或打開自動按）。
+不是提早跳過廣告。
+
+- **手動**：內建動作 `media.press_skip`（綁手勢、放進選單），卡片上的「略過」只在 YouTube 真的出現「略過」時才亮（琥珀色）。
+  沒有可以按的：「目前沒有可以略過的廣告」。
+- **自動**：`[media] auto_press_skip = false`（預設關）。打開的話：只在 Chrome／Edge 的 YouTube **在播**時，每秒看一次
+  （沒有 YouTube 在播時每 2.5 秒只問 Windows 的媒體控制，不碰網頁）；同一個廣告（標題＋長度一樣）15 秒內只按一次；
+  按過之後 3 秒內不再按。設定的說明照實寫：「只會按 YouTube 自己出現的『略過』按鈕；廣告一定先播到 YouTube 允許略過為止。
+  自動按可能不符合 YouTube 的使用條款，預設關閉。」（`media.skip.AUTO_NOTICE`；`GET /api/media` 的 `skip.notice` 給設定畫面用。）
+
+### 怎麼按（`media/skip.py`、`platform/uia.py`）
+
+用 **Windows UI Automation**（螢幕報讀器用的無障礙 API）：
+
+1. 找視窗：Windows 媒體控制裡的瀏覽器 session（`Chrome`、`MSEdge`…，`media/apps.py` 標了 `site = "YouTube"` 的），
+   配上那個瀏覽器的視窗——標題有那支影片的標題（找不到就找有「YouTube」的）。YouTube 要是那個視窗**目前的分頁**
+   （背景分頁的網頁不在無障礙樹裡）；視窗在別的視窗後面沒關係。
+2. 在那個視窗的 UIA 樹裡先找影片播放器那一塊（名字是「YouTube Video Player」「YouTube 影片播放器」…），找到了只在裡面找；
+   找一個 **Button**、名字**整個等於** `skip_names` 其中一個（不分大小寫；內建：略過、略過廣告、跳過、Skip、Skip ad、Skip ads、
+   スキップ、건너뛰기…；`[media] skip_names` 可以整組換掉）、**按得下去、看得到**。「Skip navigation」不會被當成「Skip」。
+3. 按之前再確認：Windows 媒體控制裡那一段（標題、歌手、長度）跟剛剛一樣（換成別的影片就不按）；按鈕還在、名字還對、按得下去、
+   看得到。然後 `InvokePattern.Invoke()`——跟人點一下一樣，由 YouTube 自己處理（不送鍵、不點座標、不切視窗）。
+
+### Chromium 的無障礙樹：不用加旗標
+
+Chrome／Edge 不是一開始就把網頁內容交給無障礙 API：**有 UIA 用戶端來問的時候才打開**。Chromium 的
+`content/browser/renderer_host/legacy_render_widget_host_win.cc` 的 `OnGetObject`：收到 `WM_GETOBJECT`（`UiaRootObjectId`）
+就記下「有 UIA 用戶端」並回傳網頁的 UIA provider（`ui/accessibility/platform/ax_platform.h`：`uia_provider_enabled_` 預設是 true）；
+沒有 UIA provider 時 UIA 會退回 MSAA（`OBJID_CLIENT`），一樣找得到。所以**不需要** `--force-renderer-accessibility`，
+GestureToy 也**絕不會**替你用任何旗標重開瀏覽器。代價：打開之後 Chrome 要維護無障礙樹（螢幕報讀器開著時一樣），會多用一點
+CPU／記憶體——這是自動按預設關、而且只在 YouTube 在播時才每秒看一次的原因。第一次問的時候樹可能還沒建好（第一次找不到，下一次就有）。
+
+### 用哪個套件
+
+| 選項 | 結論 |
+|---|---|
+| **`comtypes`**（1.5.0，2026-11，MIT，純 Python） | **用這個**，只用它的核心（`IUnknown`、`COMMETHOD`、`VARIANT`、`CoCreateInstance`） |
+| `comtypes.client.GetModule("UIAutomationCore.dll")` | **不用**：它把從型別庫產生的程式碼寫到 `comtypes/gen`（套件資料夾）或 `%TEMP%\comtypes_cache`，exe 不准寫東西 |
+| `uiautomation`（Apache-2.0）、`pywinauto`（BSD，要 pywin32） | 都是建在 comtypes 上、包很多用不到的東西 |
+| PyWinRT | WinRT 沒有 UIA 用戶端（`IUIAutomation` 是 COM） |
+
+介面是手寫的：只宣告用到的方法（`ElementFromHandle`、`CreatePropertyConditionEx`、`CreateAndCondition`、`CreateOrCondition`、
+`FindFirst`、`GetCurrentPattern`、`CurrentName`、`CurrentIsEnabled`、`CurrentIsOffscreen`、`Invoke`），其他位置放佔位；
+順序照 `UIAutomationClient.idl`（Wine 的 `include/uiautomationclient.idl`，跟 Windows SDK 的 ABI 一樣）。全部的 COM 呼叫在自己的
+一條執行緒（MTA；comtypes 一 import 就初始化 COM，所以在那條執行緒上、先設 `sys.coinit_flags = 0` 再 import），每次最多等 1.5 秒。
+`requirements.txt`：`comtypes>=1.4,<2; sys_platform == "win32"`。打包：純 Python，spec 明寫 `comtypes`、`comtypes.automation`；
+`--selftest` 在一條丟掉的執行緒裡 import 它（`selftest.check_uia`）。
+
 ## 設定
 
 ```toml
@@ -106,10 +158,13 @@ target = "auto"             # auto | app id（"Spotify.exe"）| chrome | msedge 
 seek_seconds = 10           # 倒退／快轉一次幾秒（1～300）
 speed_step = 0.25           # 加速／減速一次多少倍（0.05～1）
 fallback_keys = false       # true | false | ["faster", "slower", "speed_reset", "seek_back", "seek_forward", …]
+auto_press_skip = false     # YouTube 自己出現「略過」時自動按（預設關）
+# skip_names = ["略過", "Skip"]   # 「略過」按鈕上的字（不寫＝內建的那一組）
 ```
 
 內建動作（放進選單、綁手勢都可以；`media.` 開頭保留給內建）：`media.play_pause`、`media.next`、`media.prev`、
-`media.seek_back`、`media.seek_forward`、`media.faster`、`media.slower`、`media.speed_reset`、`media.target_next`。
+`media.seek_back`、`media.seek_forward`、`media.faster`、`media.slower`、`media.speed_reset`、`media.target_next`、
+`media.press_skip`（按 YouTube 自己的「略過」）。
 
 ### 媒體球的「正在播放」
 
@@ -155,6 +210,11 @@ items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "med
 - [ ] 媒體球的等化器跟著播放／暫停變（不用打開選單）；收成右邊一條時的小點。
 - [ ] 系統的 SMTC 服務很慢或卡住時：按鈕 2.5 秒內回「沒有回應」，畫面、鏡頭不卡。
 - [ ] 原生視窗（webview）開著時退回快捷鍵切回來之後，啟動器有沒有被收起（外殼看焦點）——如果會，要再看。
+- [ ] 「略過」：`--selftest` 有「UI Automation: comtypes … imports」；Chrome（中文介面、英文介面各一次）與 Edge 播 YouTube 有廣告時：
+      「略過」出現前卡片的「略過」是暗的、`media.press_skip` 說「目前沒有可以略過的廣告」；出現後亮起來、按一下廣告就結束；
+      YouTube 分頁不在最前面時找不到；按鈕真正的無障礙名字是什麼（更新 `SKIP_NAMES`）、播放器那一塊叫什麼（`PLAYER_NAMES`）。
+- [ ] 「略過」的 Invoke 被 YouTube 當成真的點擊（有沒有被忽略）；第一次問時 Chrome 的樹還沒好，第二次有沒有找到。
+- [ ] `auto_press_skip = true`：每個可以略過的廣告只按一次；CPU 多用多少（工作管理員看 Chrome）；YouTube 沒在播時不碰網頁。
 
 ## 出處
 
@@ -168,3 +228,8 @@ items = ["media.play_pause", "media.next", "media.prev", "media.seek_back", "med
   `modules/control/hotkeys.c`（`AdjustRateFine`：每下 0.1 倍）；code.videolan.org 的 issue 25259、merge request 3010；github.com/spmn/vlc-win10smtc。
 - Spotify 的時間軸：bugzilla.mozilla.org bug 1689538、community.spotify.com 的回報。
 - YouTube 鍵盤快速鍵：support.google.com/youtube/answer/7631406（這個環境連不上，按鍵照公開的說明整理，要在 Windows 上實測）。
+- UI Automation：Wine 的 `include/uiautomationclient.idl`（方法的順序、IID、CLSID、`UIA_*` 常數）；微軟的 UI Automation 文件。
+- Chromium 的無障礙樹：`content/browser/renderer_host/legacy_render_widget_host_win.cc`（`OnGetObject`）、
+  `ui/accessibility/platform/ax_platform.cc`／`.h`（`uia_provider_enabled_`、`SetUiaRequested`）。
+- comtypes：PyPI 1.5.0 的 `comtypes/client/_code_cache.py`、`_generate.py`（為什麼不用 `GetModule`）、`comtypes/__init__.py`（`sys.coinit_flags`）。
+- 「略過」這一段是這個 repo 自己寫的，沒有參考任何私人工具。

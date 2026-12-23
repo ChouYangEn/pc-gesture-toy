@@ -9,6 +9,8 @@
 //
 //   卡片：縮圖、標題、哪個程式、時間軸（點一下跳過去）、上一首／倒退／播放暫停／快轉／下一首、速度、換控制的播放器。
 //   按鈕走 POST /api/media/command（只有固定的 op 與數字）；換播放器走 POST /api/media/target。
+//   「略過」：YouTube 自己出現「略過」按鈕時才亮（卡片開著、有 YouTube 時每 1.5 秒問一次 GET /api/media/skip，只看不按），
+//   按了＝POST /api/media/command {"op": "press_skip"}：替你按 YouTube 那顆按鈕，廣告照樣先播到可以略過。
 //   只有快捷鍵做得到的按鈕標一個小點（會短暫切到那個視窗）；都做不到的按鈕是灰的。
 //
 // 設定檔與播放器來的字一律 textContent；innerHTML 只放 icons.js 的圖示。
@@ -56,6 +58,8 @@
   let thumbUrl = null;
   let ticker = null;
   let poller = null;
+  let skipper = null;
+  let skipAvail = false;
   let observer = null;
   let busy = false;
 
@@ -208,13 +212,18 @@
     lab.append(sel);
     const note = el('span', 'm-note');
     note.setAttribute('aria-live', 'polite');
-    foot.append(lab, note);
+    const skip = el('button', 'm-skipbtn', '略過');
+    skip.type = 'button';
+    skip.hidden = true;
+    skip.setAttribute('aria-label', '按 YouTube 的「略過」');
+    skip.addEventListener('click', () => command('press_skip').then(() => { skipAvail = false; paintSkip(); pollSkip(); }));
+    foot.append(lab, skip, note);
 
     root.append(top, bar, keys, foot);
     const sub0 = head.querySelector('.o-stack-sub');
     if (sub0 && sub0.nextSibling) head.insertBefore(root, sub0.nextSibling);
     else head.append(root);
-    card = { root, img, title, sub, fillEl, time, track, btns, sel, note };
+    card = { root, img, title, sub, fillEl, time, track, btns, sel, note, skip };
     fill();
     keepTicking();
     if (!snap) start(c);
@@ -242,9 +251,16 @@
   function keepTicking() {
     if (!ticker) {
       ticker = setInterval(() => {
-        if (!card || !card.root.isConnected) { clearInterval(ticker); ticker = null; clearInterval(poller); poller = null; return; }
+        if (!card || !card.root.isConnected) {
+          clearInterval(ticker); ticker = null; clearInterval(poller); poller = null; clearInterval(skipper); skipper = null;
+          return;
+        }
         tick();
       }, 1000);
+    }
+    if (!skipper) {
+      skipper = setInterval(pollSkip, 1500);
+      pollSkip();
     }
     if (!poller) {
       poller = setInterval(() => { if (card && card.root.isConnected && !document.hidden) start(core); }, 15000);
@@ -280,6 +296,7 @@
     play.innerHTML = ICON(cur && cur.status === 'playing' ? 'pause' : 'play-pause');
     c.btns.speed_reset.textContent = (cur && cur.rate ? Number(cur.rate.toFixed(2)) : 1) + '×';
     c.track.disabled = !(cur && cur.duration && cur.caps && cur.caps.seek);
+    paintSkip();
     // 換播放器
     const choices = snap.choices || [];
     const want = (snap.target && snap.target.setting) || 'auto';
@@ -312,6 +329,23 @@
       c.img.hidden = false;
     }
     tick();
+  }
+
+  // 「略過」：有 YouTube 才出現；YouTube 自己的「略過」出現了才亮（按得下去）
+  function paintSkip() {
+    if (!card) return;
+    const sk = (snap && snap.skip) || {};
+    card.skip.hidden = !sk.supported;
+    card.skip.disabled = !skipAvail || busy;
+    card.skip.classList.toggle('is-ready', skipAvail);
+    card.skip.title = (skipAvail ? 'YouTube 現在可以略過：按一下替你按它的「略過」' : 'YouTube 出現「略過」按鈕時這裡會亮')
+      + (sk.auto ? '\n自動按：開著' : '') + (sk.notice ? '\n' + sk.notice : '');
+  }
+  function pollSkip() {
+    if (!card || !card.root.isConnected || document.hidden || !snap || !snap.skip || !snap.skip.supported) return;
+    core.api('/api/media/skip')
+      .then((r) => { const was = skipAvail; skipAvail = !!r.available; if (was !== skipAvail) paintSkip(); })
+      .catch(() => {});
   }
 
   function setThumb(url) {

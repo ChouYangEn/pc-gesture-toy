@@ -29,6 +29,7 @@ from .events import CLOSE
 from .gestures import registry
 from .icons import MEDIA_TYPES, IconError
 from .media import OPS as MEDIA_OPS
+from .media import SKIP_OP as MEDIA_SKIP_OP
 from .media import VALUE_OPS as MEDIA_VALUE_OPS
 from .media import MediaError
 from .platform import dialogs
@@ -407,8 +408,9 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         """``{"op": "<media.OPS 之一>"}``，或 ``{"op": "seek_to"|"rate", "value": 數字}``（範圍在 media.VALUE_OPS）。"""
         body = await _json(request)
         op, value = body.get("op"), body.get("value")
-        if set(body) - {"op", "value"} or not isinstance(op, str) or op not in (*MEDIA_OPS, *MEDIA_VALUE_OPS):
-            raise HTTPException(status_code=422, detail=f"op must be one of {(*MEDIA_OPS, *MEDIA_VALUE_OPS)}")
+        ops = (*MEDIA_OPS, MEDIA_SKIP_OP, *MEDIA_VALUE_OPS)
+        if set(body) - {"op", "value"} or not isinstance(op, str) or op not in ops:
+            raise HTTPException(status_code=422, detail=f"op must be one of {ops}")
         if op in MEDIA_VALUE_OPS:
             lo, hi = MEDIA_VALUE_OPS[op]
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
@@ -419,6 +421,11 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
             raise HTTPException(status_code=422, detail=f"op {op!r} takes no value")
         result = await run_in_threadpool(rt.media.run, op, value, "ui")
         return JSONResponse({**result.public(), "media": await run_in_threadpool(rt.media.snapshot)})
+
+    @app.get("/api/media/skip", dependencies=guarded)
+    async def media_skip() -> dict:
+        """現在 YouTube 有沒有出現「略過」按鈕（只看、不按；卡片開著時用來把「略過」點亮）。沒有參數。"""
+        return await run_in_threadpool(rt.media.skip.probe)
 
     @app.post("/api/media/target", dependencies=guarded)
     async def media_target(request: Request) -> JSONResponse:

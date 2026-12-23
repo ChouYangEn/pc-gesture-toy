@@ -25,6 +25,8 @@ from .gestures.navigator import ACCELERATIONS, HAND_CHOICES, NavConfig
 from .lab.air_mouse import AirMouseConfig
 from .media.common import KEY_OPS as MEDIA_KEY_OPS
 from .media.common import SEEK_LIMITS, SPEED_LIMITS, TARGET_RE, MediaConfig
+from .media.skip import MAX_NAME_LEN as SKIP_NAME_LEN
+from .media.skip import MAX_NAMES as SKIP_MAX_NAMES
 from .platform import browsers as browsermod
 from .platform import keys as keymod
 from .platform.base import COMMAND_MODES
@@ -160,6 +162,7 @@ _MEDIA = (
     ("slower", "減速", "chevron-down", "播放速度慢一點"),
     ("speed_reset", "正常速度", "refresh", "播放速度回到 1×"),
     ("target_next", "換控制的播放器", "headphones", "自動 → Chrome → Spotify → …（這次啟動有效）"),
+    ("press_skip", "按「略過」", "next", "YouTube 自己出現「略過」按鈕時幫你按一下（廣告照樣先播到可以略過）"),
 )
 MEDIA_ACTIONS: dict[str, Action] = {
     f"media.{op}": Action(f"media.{op}", "media", label, icon=icon, color="#f472b6", category="媒體", hint=hint, op=op)
@@ -487,7 +490,7 @@ def _air_mouse(tbl: dict, p: _P) -> AirMouseConfig:
     )
 
 
-MEDIA_FIELDS = ("target", "seek_seconds", "speed_step", "fallback_keys")
+MEDIA_FIELDS = ("target", "seek_seconds", "speed_step", "fallback_keys", "auto_press_skip", "skip_names")
 
 
 def _media(tbl: dict, p: _P) -> MediaConfig:
@@ -512,11 +515,19 @@ def _media(tbl: dict, p: _P) -> MediaConfig:
         fallback = tuple(x for x in MEDIA_KEY_OPS if x in raw) if not bad else ()
     else:
         p.add(f"{w}.fallback_keys", f"要是 true／false，或動作名稱的 list（例如 [\"faster\", \"slower\"]），現在是 {raw!r}")
+    names = _str_list(tbl, "skip_names", w, p)
+    names = tuple(" ".join(n.split()) for n in names)
+    if len(names) > SKIP_MAX_NAMES or any(not n or len(n) > SKIP_NAME_LEN or not TARGET_RE.match(n) for n in names):
+        p.add(f"{w}.skip_names", f"最多 {SKIP_MAX_NAMES} 個名字、每個 1～{SKIP_NAME_LEN} 字（YouTube「略過」按鈕上的字，"
+              "例如 [\"略過\", \"Skip\"]；不寫＝內建的那一組）")
+        names = ()
     return MediaConfig(
         target=target,
         seek_seconds=_get(tbl, "seek_seconds", float, d.seek_seconds, w, p, lo=SEEK_LIMITS[0], hi=SEEK_LIMITS[1]),
         speed_step=_get(tbl, "speed_step", float, d.speed_step, w, p, lo=SPEED_LIMITS[0], hi=SPEED_LIMITS[1]),
         fallback_keys=fallback,
+        auto_press_skip=_get(tbl, "auto_press_skip", bool, d.auto_press_skip, w, p),
+        skip_names=names,
     )
 
 

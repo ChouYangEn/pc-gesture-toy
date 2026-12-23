@@ -168,6 +168,8 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/media/command"),
         (("POST",), "/api/media/target"),
         (("GET",), "/api/media/thumbnail"),
+        # YouTube 的「略過」：只看有沒有（按是 /api/media/command 的 press_skip，或內建動作 media.press_skip）
+        (("GET",), "/api/media/skip"),
         ((), "/static"),
     }
     for path in ("/docs", "/redoc", "/openapi.json", "/api/run", "/api/exec", "/api/open"):

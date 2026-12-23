@@ -95,17 +95,32 @@ def test_the_card_and_the_events_are_wired_in():
     js = MEDIA_JS.read_text(encoding="utf-8")
     # 只走這兩個 POST（固定的 op／數字、清單上的播放器）與兩個 GET
     calls = set(re.findall(r"'(/api/media[\w/]*)'", js))
-    assert calls == {"/api/media", "/api/media/command", "/api/media/target", "/api/media/thumbnail"}
+    assert calls == {"/api/media", "/api/media/command", "/api/media/target", "/api/media/thumbnail", "/api/media/skip"}
 
 
 def test_nothing_skips_or_blocks_ads():
-    """不做跳過或擋廣告（YouTube 的條款；docs/media.md）：不點「略過廣告」、不碰播放器的廣告元素。"""
+    """廣告的唯一一件事：YouTube 自己出現「略過」按鈕之後，用無障礙 API 按它（docs/media.md「按 YouTube 自己的『略過』」）。
+
+    不擋、不提早跳過：媒體控制的程式裡沒有注入腳本、遠端除錯、碰播放器廣告元素、擋廣告、用旗標重開瀏覽器的東西；
+    按「略過」那條路只呼叫 UI Automation 的 find／press（不下 Windows 媒體控制的指令、不跳位置、不改速度、不靜音、不送鍵——
+    tests/test_media_skip.py::test_pressing_skip_touches_nothing_else 用假的跑一遍）；Invoke() 只在名字重新確認過之後。"""
     root = WEB.parent
     files = [MEDIA_JS, WEB / "media.css", root / "platform" / "media_smtc.py", root / "platform" / "appwindows.py",
-             *sorted((root / "media").glob("*.py"))]
-    pattern = re.compile(r"ytp-ad|skip[ _-]?ad|ad[ _-]?skip|adblock|ad[ _-]?block|略過廣告", re.IGNORECASE)
-    hits = [f.name for f in files if pattern.search(f.read_text(encoding="utf-8"))]
+             root / "platform" / "uia.py", *sorted((root / "media").glob("*.py"))]
+    forbidden = re.compile(r"ytp-ad|adblock|ad[ _-]?block|executeScript|execute_script|remote-debugging|devtools|"
+                           r"chrome-extension|<script|eval\(|\bmute\b|--force-renderer-accessibility\"", re.IGNORECASE)
+    hits = [f"{f.name}: {m.group(0)}" for f in files for m in forbidden.finditer(f.read_text(encoding="utf-8"))]
     assert not hits, hits
+    skip = (root / "media" / "skip.py").read_text(encoding="utf-8")
+    press = skip[skip.index("    def press("):skip.index("    def configure(")]
+    # 按「略過」那條路：不下媒體控制的指令（跳位置、改速度）、不送鍵、不送媒體鍵
+    for word in ("backend.command", "send_keys", "send_media_key", "seek", "rate"):
+        assert word not in press, word
+    uia = (root / "platform" / "uia.py").read_text(encoding="utf-8")
+    assert uia.count(").Invoke()") == 1  # 只有一個地方按，就在重新確認名字、按得下去、看得到之後
+    start = uia.index("    def _press(")
+    body = uia[start:uia.index("    def find(", start)]
+    assert body.index("name_ok(") < body.index(".Invoke()") and "CurrentIsEnabled" in body and "CurrentIsOffscreen" in body
 
 
 def test_the_edge_strip_shows_a_playing_dot():

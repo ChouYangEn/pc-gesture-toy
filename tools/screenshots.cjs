@@ -617,6 +617,7 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   await shot(page, 'media-playing.jpg');
   await page.click('.o-slot[data-id="media"] .o-orb');
   await page.waitForSelector('.m-card .m-img:not([hidden])');
+  await page.waitForSelector('.m-card .m-skipbtn.is-ready');  // 示範的 YouTube 出現了「略過」
   await page.mouse.move(60, 820);
   await page.waitForTimeout(1300);
   await shot(page, 'media-card.jpg');

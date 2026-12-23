@@ -111,13 +111,24 @@ body[data-media="playing"] .edge-strip::before { opacity: 1; animation: m-breath
 .m-rate { width: auto; min-width: 32px; padding: 0 5px; border-radius: 999px; font: 700 11px/1 var(--mono); }
 
 .m-foot { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.m-target { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); min-width: 0; flex: 0 1 auto; }
+.m-target { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); min-width: 0; flex: none; }
 .m-target > span { white-space: nowrap; }
 .m-select {
   max-width: 150px; min-width: 0; padding: 3px 6px; border-radius: 8px; font: inherit; font-size: 11.5px; color: var(--text);
   background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12);
 }
 .m-select option { background: #12142a; color: var(--text); }
+/* 「略過」：YouTube 自己的「略過」出現了才亮（琥珀色），平常是暗的 */
+.m-skipbtn {
+  flex: none; height: 24px; padding: 0 10px; border-radius: 999px; font: 700 11px/1 var(--font); cursor: pointer;
+  color: var(--muted); background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .1);
+}
+.m-skipbtn:disabled { cursor: default; opacity: .5; }
+.m-skipbtn.is-ready {
+  opacity: 1; color: #1a1200; background: var(--amber); border-color: var(--amber);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--amber) 60%, transparent);
+}
+.m-skipbtn:focus-visible { outline: 2px solid rgba(255, 255, 255, .7); outline-offset: 1px; }
 .m-note { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .m-note.is-bad { color: var(--red); }
 @media (prefers-reduced-motion: reduce) {
