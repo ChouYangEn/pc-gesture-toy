@@ -10,7 +10,8 @@
 //   (window.GTParts = window.GTParts || []).push({ name, make(core) { return { …可選的方法 } } });
 //   applyState(st)、onEvent(ev)（每一個事件都會收到，自己挑 type）、frame(now)、onKey(e)（回 true＝這一下是我的）、
 //   settings(h)（設定畫面：{links, views, homeTop, menuTop, editExtra, onEvent, frame}，settings.js 叫）、
-//   stackHead(menu, el)／stackFoot(menu, el)／railEnd(el)（orbs.js 畫一疊、一排球的時候叫）。
+//   stackHead(menu, el)／stackFoot(menu, el)／railEnd(el)（orbs.js 畫一疊、一排球的時候叫）；
+//   claim 的兩個（回 true＝這一包接手）：feedList(ol, n)（orbs.js 畫「最近」之前）、quietAction(ev)（動作做完、說一聲之前）。
 //   自己的畫面放在 core.layer()（#parts-layer：疊在設定、練習場上面，toast、對話框下面）。
 'use strict';
 // 畫面上顯示的數字：最多兩位小數、去掉尾巴的 0（0.9774999999999999 → 0.98）。只管顯示，不改存的值。
@@ -796,6 +797,7 @@ window.GTNum = function (v) {
   function onAction(ev) {
     // 選單／顯示收起本身就看得到；沒做成的（例如上一次還在執行）照樣要說
     if ((ev.action_type === 'menu' || ev.action_type === 'ui') && ev.ok) return;
+    if (claimParts('quietAction', ev)) return; // v0.4.0（P11，log.js）：「不要記下我用過這個」——提示不說名字、不進紀錄
     const ok = !!ev.ok;
     if (replaying()) {
       if (!S.feed.some((f) => f.text === ev.label)) pushFeed(ok ? 'ok' : 'err', ok ? 'check' : 'x', ev.label, ev.message || '');

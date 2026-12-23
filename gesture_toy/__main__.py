@@ -47,22 +47,30 @@ def _utf8_stdio() -> None:
                 pass
 
 
-def _setup_logging(home: Path, verbose: bool) -> None:
+def _setup_logging(home: Path, verbose: bool) -> list[logging.Handler]:
+    """主控台＋``logs/gesture-toy.log``（輪替）。**每一個 handler 都先過 ``history.REDACTOR``**（v0.4.0 P11、8.1）：
+    名字、網址、路徑、指令的參數在寫出去之前換成記號，只留 id；``[privacy]`` 說不寫做了什麼就連 id 都不寫。"""
+    from . import history
+
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
+    added: list[logging.Handler] = []
     if sys.stderr is not None:  # pythonw 沒有主控台
         h = logging.StreamHandler(sys.stderr)
         h.setFormatter(fmt)
-        root.addHandler(h)
-    (home / "logs").mkdir(parents=True, exist_ok=True)
+        added.append(history.install(h))
+    (home / history.LOG_DIR).mkdir(parents=True, exist_ok=True)
     fh = logging.handlers.RotatingFileHandler(
-        home / "logs" / "gesture-toy.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8"
+        home / history.LOG_DIR / history.LOG_NAME, maxBytes=1_000_000, backupCount=2, encoding="utf-8"
     )
     fh.setFormatter(fmt)
-    root.addHandler(fh)
+    added.append(history.install(fh))
+    for h in added:
+        root.addHandler(h)
     for noisy in ("uvicorn", "uvicorn.error", "uvicorn.access", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    return added
 
 
 def _say(text: str) -> None:
@@ -165,6 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         _say(str(exc))
         return 2
+    from . import history
+
+    history.REDACTOR.update(cfg)  # runtime 起來之前的 log 也只寫 id（之後設定換了由 history.HistoryExt 更新）
 
     if args.check:
         n_user = sum(1 for a in cfg.actions.values() if not a.builtin)

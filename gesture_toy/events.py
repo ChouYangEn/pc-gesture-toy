@@ -6,9 +6,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
 
 CLOSE = object()  # 關機時塞給每個訂閱者，讓 SSE 串流結束
 
@@ -53,6 +56,13 @@ class EventHub:
         self._lock = threading.Lock()
         self._max_queue = max_queue
         self.latest: dict[str, dict[str, Any]] = {}
+        self._listeners: list[Callable[[dict[str, Any]], None]] = []
+        self._broken: list[Callable[[dict[str, Any]], None]] = []
+
+    def listen(self, fn: Callable[[dict[str, Any]], None]) -> None:
+        """同一個行程裡也要看每一個事件的（v0.4.0 P11 的紀錄：手勢、沒滑成；契約 3）。``publish`` 送出之後在**呼叫的那條執行緒**上
+        同步叫（鏡頭執行緒也會 publish）：要快、不准做 I/O；丟例外只記一行 log，不影響別人。"""
+        self._listeners.append(fn)
 
     def bind(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
@@ -67,6 +77,13 @@ class EventHub:
             if event.get("type") in STICKY:
                 self.latest[event["type"]] = event
         self._send(event)
+        for fn in self._listeners:
+            try:
+                fn(event)
+            except Exception:  # noqa: BLE001 — 聽的人壞掉不能拖垮送事件的那條執行緒（鏡頭）
+                if fn not in self._broken:  # 同一個聽眾只記一次完整的錯（鏡頭每秒好幾個事件）
+                    self._broken.append(fn)
+                    log.exception("事件的聽眾出錯（之後同樣的錯不再記）")
 
     def close(self) -> None:
         self._send(CLOSE)

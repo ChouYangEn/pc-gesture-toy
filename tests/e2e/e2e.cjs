@@ -1757,7 +1757,8 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
     temps.push(gridDir);
     const gridToml = path.join(gridDir, 'actions.toml');
     fs.writeFileSync(gridToml, fs.readFileSync(path.join(ROOT, 'config', 'actions.example.toml'), 'utf8')
-      .replace(/^layout = .*$/m, 'layout = "grid"').replace(/^window = .*$/m, 'window = "app"'), 'utf8');
+      .replace(/^layout = .*$/m, 'layout = "grid"').replace(/^window = .*$/m, 'window = "app"')
+      .replace(/^choose = true.*$/m, ''), 'utf8');   // 不是全新的設定資料夾：第一次的選擇／導覽（P5、P11）不要擋住鍵盤
     app = await startApp(['--camera', 'off', '--config', gridToml]);
     page = await open(browser, app.url, { width: 1100, height: 760 });
     await page.waitForSelector('.tile');
@@ -1812,11 +1813,17 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
       ok(st.kits && st.kits.choose === true && st.kits.active.length === 6, 'kits are on and the choice is pending');
       ok((await page.$$('.o-slot:not(.o-slot-hide)')).length === 5, 'five orbs');
       ok(st.config.bindings.length === 3, 'three gestures bound (' + st.config.bindings.map((b) => b.gesture) + ')');
-      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
-      ok(/要放哪幾組/.test(await page.textContent('.modal-title')), 'the first-run choice is a dialog');
+      // 第一次的選擇在導覽（P11）的第 3 張：導覽接手（kitsFirstRun），不另外跳對話框；導覽的「下一步」＝這一包的「開始用」
+      await page.waitForSelector('.gd-ob-card', { timeout: 5000 });
+      await page.click('.gd-ob-next');
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-kits.kit-chooser .kit-pick', { timeout: 5000 });
+      ok(/要放哪幾個/.test(await page.textContent('.gd-ob-kits .kit-chooser-q')), 'the first-run choice is in the tour');
       ok((await page.$$('.kit-pick input:checked')).length === 6, 'the defaults are ticked');
       await page.click('.kit-pick:has(input[value="capture"])');
-      await page.click('.modal-actions >> text=開始用');
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-card[data-step="3"]', { timeout: 5000 });
+      await page.click('.gd-ob-skip');
       await page.waitForFunction(() => document.querySelectorAll('.o-slot:not(.o-slot-hide)').length === 4, null, { timeout: 5000 });
       const st2 = await api(page, '/api/state');
       ok(!st2.kits.choose && !st2.kits.enabled.includes('capture'), 'the choice is written (' + st2.kits.enabled + ')');
@@ -2097,6 +2104,187 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 
   // ============================================================ v0.4.0 P11 導覽、紀錄、隱私、說明（那一包的；P0 先留位置，只改這一段）
   if (want('p11')) {
+    // 440 px 的頁面裡：每個看得到的互動元素都有名字（字、aria-label 或 title）（A10）
+    const unnamed = (page, root) => page.evaluate((root) => [...document.querySelectorAll(root + ' button, ' + root + ' input, ' + root + ' [role="radio"]')]
+      .filter((n) => n.offsetParent !== null || n.type === 'checkbox')
+      .filter((n) => !((n.textContent || '').trim() || n.getAttribute('aria-label') || n.title || (n.labels && n.labels.length && n.labels[0].textContent.trim())))
+      .map((n) => n.outerHTML.slice(0, 90)), root);
+    const hist = (page) => api(page, '/api/history/list');
+
+    // 全新的設定資料夾：第一次啟動的導覽。鏡頭關著（沒有鏡頭也走得完），量從出現到走完的時間
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await step('p11: a fresh install opens the four-card tour; keys belong to it; no camera needed; under a minute (A10)', async () => {
+      await page.waitForSelector('.gd-ob-card', { timeout: 8000 });
+      const t0 = Date.now();
+      ok(!(await page.$('.modal .kit-chooser')), 'the tour takes over the kit choice (no separate dialog)');
+      ok(/這是你的啟動器/.test(await page.textContent('#gd-ob-title')), 'card 1: what it is');
+      ok((await page.$$('.gd-ob-orb')).length === 5, 'card 1 shows your five orbs');
+      ok(await page.isVisible('.gd-ob-skip'), 'skip is always there');
+      const st0 = await api(page, '/api/state');
+      ok(st0.history.onboarding.state === 'started', 'the server knows the tour is open (' + st0.history.onboarding.state + ')');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => /怎麼叫它出來/.test(document.querySelector('#gd-ob-title').textContent));
+      await page.keyboard.press(',');   // 開著時每一個鍵都是導覽的：逗號不會打開設定
+      await settled(page, 200);
+      ok(await page.isHidden('#settings'), 'keys belong to the tour while it is open');
+      ok(/鏡頭關著也沒關係/.test(await page.textContent('.gd-ob-try')), 'card 2 works without a camera');
+      // server 在導覽開著時讓手勢只顯示、不執行；網頁看到叫出的手勢就說「就是這樣」
+      await inject(page, { type: 'gesture', gesture: 'motion.swipe_up', name: '向上滑', hand: 'right', action: 'ui.show', label: '叫出選單',
+        source: 'gesture', suppressed: 'onboarding', why: '導覽開著：手勢只顯示、不執行' });
+      await page.waitForSelector('.gd-ob-try[data-ok="true"]', { timeout: 3000 });
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-kits .kit-pick', { timeout: 5000 });
+      ok((await page.$$('.gd-ob-kits .kit-pick input:checked')).length === 6, 'card 3 is the kit chooser with the defaults ticked');
+      ok(await onTop(page, '.gd-ob-next'), 'the main button is not covered by a toast');
+      ok(!(await unnamed(page, '.gd-ob')).length, 'every control on card 3 has a name: ' + (await unnamed(page, '.gd-ob')).join(' | '));
+      await page.click('.gd-ob-kits .kit-pick:has(input[value="capture"])');
+      await page.click('.gd-ob-next');
+      await page.waitForSelector('.gd-ob-card[data-step="3"]', { timeout: 5000 });
+      const st = await api(page, '/api/state');
+      ok(!st.kits.choose && !st.kits.enabled.includes('capture'), 'the toolbar choice is written (' + st.kits.enabled + ')');
+      ok(/21 個點/.test(await page.textContent('.gd-ob-private')), 'card 4 says what the camera keeps (only 21 points)');
+      await page.click('.gd-ob-cam-off');
+      await page.click('.gd-ob-seg-btn[data-mode="keep"]');
+      await page.waitForFunction(() => document.querySelector('.gd-ob-seg-btn[data-mode="keep"]').getAttribute('aria-checked') === 'true');
+      ok(!(await unnamed(page, '.gd-ob')).length, 'every control on card 4 has a name');
+      await settled(page, 600);
+      await page.click('.gd-ob-next');   // 開始用
+      const took = Date.now() - t0;
+      ok(took < 60000, 'the tour takes under a minute (' + took + ' ms)');
+      await page.waitForSelector('.ctl-sheet', { timeout: 5000 });   // 走完打開「現在可以做什麼」一次
+      ok(!(await page.$('.gd-ob')), 'the tour is gone');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      const s = await settingsOf(page);
+      ok(s.sections.privacy.history === 'keep' && s.sections.camera.enabled === false, 'card 4 wrote [privacy] history and [camera] enabled');
+      const st2 = await api(page, '/api/state');
+      ok(st2.history.onboarding.state === 'done' && !st2.history.onboarding.show, 'done is remembered');
+      await clearToasts(page);
+    });
+
+    await step('p11: the 「?」 next to the status orb opens the cheat sheet; settings can run the tour again', async () => {
+      ok(await page.isVisible('#gd-help-btn'), 'a 「?」 next to the status orb');
+      const box = await page.evaluate(() => { const a = document.querySelector('#gd-help-btn').getBoundingClientRect(); const b = document.querySelector('#o-status-orb').getBoundingClientRect(); return { a: [a.left, a.right, a.top], b: [b.left, b.right, b.top, b.bottom] }; });
+      ok(box.a[0] >= box.b[1] - 2 && box.a[2] >= box.b[2] - 10 && box.a[2] <= box.b[3], 'it sits right of the status orb (' + JSON.stringify(box) + ')');
+      ok(box.a[1] <= 440, 'it fits in 440 px');
+      await page.click('#gd-help-btn');
+      await page.waitForSelector('.ctl-sheet', { timeout: 5000 });
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+      await openSettings(page);
+      await link(page, '說明與導覽');
+      ok(await page.isVisible('.gd-symptoms'), 'the 不順嗎？ table is there');
+      ok(!(await unnamed(page, '#set-body')).length, 'every control on the help page has a name');
+      await page.click('.gd-help-tour');
+      await page.waitForSelector('.gd-ob-card[data-step="0"]', { timeout: 5000 });
+      ok((await api(page, '/api/state')).history.onboarding.state === 'done', 'running it again does not reset the first-run state');
+      await page.click('.gd-ob-skip');
+      await settled(page, 300);
+      ok(!(await page.$('.gd-ob')) && await page.isVisible('#settings'), 'skip closes it and you are back in the settings');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+
+    await step('p11: 最近 in the status stack: delete one, clear all, hide it (A10)', async () => {
+      await clearToasts(page);
+      for (const id of ['media.play_pause', 'media.next', 'media.prev']) {
+        const r = await api(page, '/api/actions/' + id, {});
+        ok(r.status === 200, id + ' ran');
+      }
+      await page.waitForFunction(() => document.querySelectorAll('#o-feed .o-feed-item').length === 3, null, { timeout: 5000 });
+      ok(/上一首/.test(await page.textContent('#o-feed .o-feed-item')), 'the newest is on top of 最近');
+      await settled(page, 300);
+      await clearToasts(page);   // 三個「已送出」的提示疊在最下面：「最近」那一列在它們底下
+      if (!(await page.$('#o-panel-feed'))) await page.click('#o-status-more');
+      await page.waitForSelector('#o-panel-feed .gd-feed-x', { timeout: 5000 });
+      ok((await page.$$('#o-panel-feed .gd-feed-item')).length === 3, 'three entries in the status stack');
+      ok(!(await unnamed(page, '#o-panel-feed')).length, 'every ✕ has a name');
+      await page.click('#o-panel-feed .gd-feed-item:first-child .gd-feed-x');
+      await page.waitForFunction(() => document.querySelectorAll('#o-panel-feed .gd-feed-item').length === 2, null, { timeout: 3000 });
+      let l = await hist(page);
+      ok(l.entries.filter((e) => e.kind === 'action').map((e) => e.action).join() === 'media.next,media.play_pause', 'the server forgot that one too');
+      await page.focus('#o-panel-feed .gd-feed-item:first-child .gd-feed-x');
+      await page.keyboard.press('Delete');
+      await page.waitForFunction(() => document.querySelectorAll('#o-panel-feed .gd-feed-item').length === 1, null, { timeout: 3000 });
+      await clearToasts(page);
+      await page.click('#o-panel-feed .gd-feed-clear');
+      await page.waitForFunction(() => !document.querySelector('#o-panel-feed .gd-feed-item'), null, { timeout: 3000 });
+      l = await hist(page);
+      ok(l.entries.length === 0, 'clear all empties the history');
+      await api(page, '/api/actions/media.play_pause', {});
+      await page.waitForSelector('#o-panel-feed .gd-feed-item', { timeout: 3000 });
+      await settled(page, 300);
+      await clearToasts(page);
+      await page.click('#o-panel-feed .gd-feed-hide');
+      await page.waitForFunction(() => document.body.classList.contains('gd-no-recent'), null, { timeout: 5000 });
+      ok(await page.isHidden('#o-feed') && await page.isHidden('#o-panel-feed'), 'hidden on the home and in the status stack');
+      ok((await settingsOf(page)).sections.privacy.show_recent === false, '[privacy] show_recent = false is written');
+      await page.keyboard.press('Escape');
+      await settled(page, 300);
+    });
+
+    await step('p11: 剛剛發生什麼 says why a gesture did not run; 不是我要的 → only the right hand (A10)', async () => {
+      await clearToasts(page);
+      await api(page, '/api/actions/ui.lock', {});          // 暫停手勢：比了也不執行
+      await api(page, '/api/gestures/right.motion.swipe_up/simulate', {});
+      await api(page, '/api/actions/ui.lock', {});
+      await settled(page, 300);
+      await clearToasts(page);
+      await openSettings(page);
+      await link(page, '剛剛發生什麼');
+      await page.waitForSelector('.gd-log-item[data-kind="gesture"]', { timeout: 5000 });
+      const row = '.gd-log-item[data-kind="gesture"][data-result="suppressed"]';
+      ok(/沒有執行：手勢鎖著/.test(await page.textContent(row)), 'the reason in 中文: ' + await page.textContent(row));
+      ok(!(await unnamed(page, '#set-body')).length, 'every control on the log page has a name: ' + (await unnamed(page, '#set-body')).join(' | '));
+      await page.click(row + ' .gd-log-fix');
+      await page.waitForSelector(row + ' .gd-fix [data-fix="hand:right"]');
+      ok(await page.isVisible(row + ' .gd-fix [data-fix="dull"]') && await page.isVisible(row + ' .gd-fix [data-fix="unbind"]'),
+        'lower the sensitivity, one hand, unbind, open its page');
+      await page.click(row + ' .gd-fix [data-fix="hand:right"]');
+      await page.waitForFunction(() => !document.querySelector('.gd-fix'), null, { timeout: 5000 });
+      const s = await settingsOf(page);
+      ok(s.bindings['right.motion.swipe_up'] === 'ui.show' && !s.bindings['motion.swipe_up'], 'only the right hand summons now (' + JSON.stringify(s.bindings) + ')');
+      await page.click(row + ' .gd-log-fix');
+      await page.click(row + ' .gd-fix [data-fix="page"]');
+      await page.waitForFunction(() => /向上滑/.test(document.querySelector('#set-title').textContent), null, { timeout: 5000 });
+      await settingsHome(page);
+      await link(page, '紀錄與隱私');
+      ok(!(await unnamed(page, '#set-body')).length, 'every control on the privacy page has a name');
+      ok((await page.getAttribute('.gd-mode[data-mode="keep"]', 'aria-checked')) === 'true', 'the tour\'s choice shows here');
+      await page.click('.gd-mode[data-mode="session"]');
+      await page.waitForFunction(() => document.querySelector('.gd-mode[data-mode="session"]').getAttribute('aria-checked') === 'true', null, { timeout: 5000 });
+      ok((await settingsOf(page)).sections.privacy.history === 'session', 'history = session');
+      await page.click('.gd-purge');
+      await page.click('.modal-actions >> text=清除');
+      await waitToast(page, /清掉了/);
+      ok((await hist(page)).entries.length === 0, 'purge empties the history');
+      const log = fs.readFileSync(path.join(app.home, 'logs', 'gesture-toy.log'), 'utf8');
+      ok(!/媒體 play_pause|動作 media/.test(log) && /清除紀錄與 log/.test(log), 'the log file was emptied while running');
+      await page.click('#set-close');
+      await settled(page, 300);
+    });
+    await page.context().close();
+    await stopApp(app);
+
+    // 0.3.0 的設定檔：沒有導覽（升級的人不會被打斷）；log 只寫 id（設定裡的網址、路徑不進 log）
+    app = await startApp(['--camera', 'off']);
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    await step('p11: an existing config is not interrupted; the log keeps ids only', async () => {
+      await page.waitForSelector('.o-slot');
+      await settled(page, 800);
+      ok(!(await page.$('.gd-ob')), 'no tour for an existing config');
+      await api(page, '/api/actions/repo-status', {});
+      await api(page, '/api/actions/next-track', {});
+      await settled(page, 300);
+      const log = fs.readFileSync(path.join(app.home, 'logs', 'gesture-toy.log'), 'utf8');
+      ok(/動作 repo-status（command/.test(log), 'the id is in the log');
+      ok(!/sandbox-app|--short|專案 git status/.test(log), 'the path, the arguments and the name are not');
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P9 我的東西（那一包的；P0 先留位置，只改這一段）

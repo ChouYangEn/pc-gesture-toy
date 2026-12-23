@@ -381,7 +381,24 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 紀錄與隱私（P11，`history.py`，`/api/history/`）
 
-（還沒有路由。）log 永遠不寫名字、網址、路徑、指令的參數、媒體的標題、視窗標題；「清除紀錄與 log」不收參數（8.1）。
+- `GET /api/history/list`：只讀。記憶體裡的紀錄（每一筆只有 id：動作 id、手勢 id、哪隻手、來源、結果、原因的代號）＋每個手勢
+  「不是我要的」可以怎麼改（調鈍一點、只認一隻手、拿掉＝**一批設定的修改**，網頁照樣送核心的 `POST /api/settings/apply`：
+  版本、先備份、同一個驗證器）。不收參數、不寫檔、不執行。
+- `POST /api/history/remove`：`{"id": 整數}`——只收紀錄的編號，從記憶體與 `history.jsonl` 拿掉那一筆。不收路徑、不執行。
+- `POST /api/history/clear`：不收任何參數（多一個欄位就 422）。清掉紀錄（記憶體與 `history.jsonl`）。
+- `POST /api/history/purge`：「清除紀錄與 log」，不收任何參數。清紀錄、刪 `usage.json`、清空 GestureToy **自己的** log
+  （只在本機狀態的 `logs/`、只動固定的檔名 `gesture-toy.log*`、`crash.txt`、`last-exit.txt`；開著的那一個在 handler 的鎖裡截成 0）。
+- `POST /api/history/onboarding`：`{"op": open|step|done|skip|close, "step"?: 0～3}`——只收固定的字與小整數，寫 `onboarding.json`；
+  導覽開著時手勢只顯示、不執行（`skip_reason` → `onboarding`；網頁不見 30 秒或 15 分鐘後自己解除）。
+- **紀錄只有 id**：`[privacy] history = "session"`（預設）只在記憶體、結束就沒了，硬碟上**不留**（舊的 `history.jsonl` 一併刪掉）；
+  `"keep"` 寫 `history.jsonl`（原子寫、UTF-8、最多 `history_size` 筆；多存一份當時的名字，給之後那個動作被刪掉時用）；
+  `"off"` 什麼都不記（`tests/test_history.py`、A18：硬碟上 0 筆）。動作結果的那一句話只在記憶體，不寫檔。
+  動作的 `no_history = true`：不進最近、事件紀錄、log。
+- **log 永遠只寫 id**：`__main__` 的每一個 log handler（檔案、主控台）先過 `history.REDACTOR`——設定裡的名字、網址、路徑、
+  指令的參數、自訂手勢的名字，以及任何長得像網址、`C:\…`／`\\server\…`／使用者資料夾的路徑，寫出去之前換成
+  `‹名字›`、`‹網址›`、`‹路徑›`、`‹參數›`（只改 `%s` 帶進來的字與例外的內容）。`log_actions = false` 或 `history = "off"`：
+  「做了什麼」的那幾行不寫，錯誤裡的動作 id 換成 `‹動作›`。媒體的標題、視窗標題本來就不進 log（P3、P7 那兩節）。
+- `[lock]`、動作的 `locked`：0.4.0 **只留位置**（讀得進來、沒有作用），密碼鎖是 0.5（v040-experience.md 8.2）。
 
 ### 校正與教學（P12，`lab/calibrate.py`，`/api/calibrate/`）
 

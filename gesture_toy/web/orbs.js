@@ -825,6 +825,7 @@
     }
 
     function renderFeedInto(ol, n) {
+      if (core.parts.claim('feedList', ol, n)) return; // v0.4.0（P11，log.js）：「最近」由紀錄那一包畫（刪一筆、清除、不顯示）
       ol.textContent = '';
       if (!S.feed.length) {
         const li = el('li', 'o-feed-empty');

@@ -106,6 +106,8 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `settings(h)` | 設定畫面第一次打開時（`h`＝跟 `lab.js` 一樣的小零件），回 `{links, views, homeTop(el), menuTop(menu, el), editExtra(v, el), onEvent, frame}` |
 | `stackHead(menu, el)` | `orbs.js` 畫一疊時：標題下面（媒體卡片的同一個位置） |
 | `stackFoot(menu, el)` | `orbs.js` 畫一疊時：選項下面的 `#o-stack-foot`（**不在** ↑ ↓／捏住選的順序裡；要能選的跟 `orbs.js` 的主人說） |
+| `feedList(ol, n)`（claim） | `orbs.js` 畫「最近」（首頁的 `#o-feed`、狀態那一疊的 `#o-panel-feed`）之前；回 `true`＝這一包畫了（P11 `log.js`：紀錄的單一來源、刪一筆、清除、不顯示） |
+| `quietAction(ev)`（claim） | `app.js` 的 `onAction` 說一聲之前；回 `true`＝這一包接手（P11：`no_history` 的工具提示不說名字、不進紀錄） |
 
 - `core.parts.call(name, …)`、`core.parts.claim(name, …)`、`core.parts.list()`；自己的畫面（精靈、導覽、小抄、校正）放在 `core.layer()`
   ＝`#parts-layer`：z-index 44，設定（40）、練習場（41）、疊在上面的抽屜（42）之上，空中滑鼠的橫幅（45）、toast（55）、對話框（60）之下；
@@ -123,6 +125,12 @@ CLAUDE.md 的規矩全部照舊，另外：
 | `presence` | P1 | `state`（`off`｜`engaged`｜`paused`）、`mode`（`""`｜`nav`｜`mouse`｜`scroll`）、`hand`（`left`｜`right`｜null）、`occupied`（bool：手在忙）、`edge`（`""`｜`left`｜`right`｜`top`｜`bottom`）、`reason` |
 | `system` | P3 | `session`（`active`｜`locked`｜`asleep`）、`fullscreen`（`none`｜`video`｜`game`）、`reason` |
 | `history` | P11 | `op`（`add`｜`remove`｜`clear`）、`entry`（`add`：時間、手勢、動作 id、結果、原因——**沒有**名字以外的內容）、`id`（`remove`） |
+
+`history` 的 `entry`（P11 定）：`id`（紀錄的編號）、`t`、`kind`（`action`｜`gesture`｜`miss`）、`action`、`type`、`gesture`、`hand`、`source`、
+`result`（`ok`｜`err`｜`skipped`｜`ran`｜`suppressed`｜`unbound`｜`missed`）、`reason`（代號）、`why`（手勢沒執行的人話＝`SKIP_WHY`）、
+`label`（只有 `keep` 才有字）、`message`（動作結果的那一句話，跟 `action` 事件同一句；**只在記憶體**，不寫檔、不進 log）。
+同一個行程裡要看每一個事件的（P11 的紀錄）用 `EventHub.listen(fn)`：`publish` 之後在呼叫的那條執行緒上同步叫，要快、不做 I/O
+（P11 加的掛載點；契約外，報告裡寫明）。
 | `myfiles` | P9 | `op`（`progress`｜`done`｜`error`）、`id`（動作 id）、`done`／`total`（位元組）、`message` |
 | `quick` | 快選環（S） | `op`（`open`｜`dir`｜`close`）、`dir`（`QUICK_SLOTS` 之一）、`hand` |
 
