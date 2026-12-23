@@ -337,7 +337,15 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 操作與按鍵（P10，`controls.py`，`/api/controls/`）
 
-（還沒有路由。）
+- `GET /api/controls/state`：只讀。「操作與按鍵」那一頁、小抄、全域快捷鍵註冊得怎樣，**從設定檔算**（不是第二份資料）；不寫檔、不執行。
+- `POST /api/controls/check`：`{"ops": [...]}`（跟 `/api/settings/apply` 同一種修改）**只算不寫**：套在記憶體裡的設定副本上、
+  過讀檔同一個驗證器（`config.parse`）、列出會撞到什麼（同一組鍵、同一個手勢、系統在用的手型…）。不寫檔、不註冊、不執行任何東西；
+  真的存檔照舊走 `/api/settings/apply`（版本、先備份）。
+- `POST /api/controls/retry`：沒有參數。照設定檔裡的按鍵重新註冊全域快捷鍵（別的程式放掉之後）；不收按鍵、不執行動作。
+- 全域快捷鍵（`[hotkeys]`）按下去＝**用 id 執行**設定檔裡的那個動作（`Runtime.run_action`，跟按一顆球一樣）。設定畫面改快捷鍵只寫
+  `[hotkeys]`（`controls_set_hotkey`：只改設定檔、同一個驗證器）。驗證器擋：同一組鍵兩格、沒有 Ctrl／Alt／Win 的打字鍵
+  （會吃掉每個程式的打字）、Windows 保留的（Ctrl+Alt+Del、Win+L）、動作送的就是它自己的快捷鍵（會一直觸發自己）。
+  註冊不了（別的程式先拿走了）不重試到成功、不搶：說一句中文、等人按「重試」。
 
 ### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
 

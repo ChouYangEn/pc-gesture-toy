@@ -208,6 +208,12 @@ def _replace_refs(doc, old: str, new: str | None) -> None:
                 _bind_del(b, k)
             else:
                 _bind_set(b, k, new)
+    hk = doc.get("hotkeys")  # [hotkeys]（P10）：全域快捷鍵跟著動作改名、刪掉（不然驗證器會說「沒有這個動作」）
+    if isinstance(hk, dict) and old in flatten_bindings(_plain(hk)):
+        keys = flatten_bindings(_plain(hk))[old]
+        _bind_del(hk, old)
+        if new is not None:
+            hk[new] = keys
     box = doc.get("gesture_box")
     if isinstance(box, dict) and box.get("menu") == old:
         if new is None:

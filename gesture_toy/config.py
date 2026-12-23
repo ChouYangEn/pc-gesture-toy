@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from . import controls as controlsmod
 from .controls import HOTKEY_TARGETS, HotkeysConfig
 from .gestures import registry
 from .gestures.detector import DEFAULT_SENSITIVITY, PRESETS, SENSITIVITIES, DetectorConfig
@@ -727,9 +728,18 @@ def _kits(tbl: dict, p: _P) -> KitsConfig:
     return KitsConfig(enabled=enabled, kits=kits, items=items)
 
 
-def _hotkeys(tbl: dict, all_actions: dict, p: _P) -> HotkeysConfig:
-    """[hotkeys]（P10）：動作 id → 全域快捷鍵。這裡只檢查形狀、按鍵名、id；舊的兩個鍵怎麼併、重複怎麼報是 P10 的。"""
+def _hotkeys(tbl: dict, all_actions: dict, p: _P, data: dict | None = None, app: AppSettings | None = None,
+             air_mouse: AirMouseConfig | None = None) -> tuple[HotkeysConfig, AppSettings, AirMouseConfig]:
+    """[hotkeys]（P10）：動作 id（或 ``lab.air_mouse``）→ 全域快捷鍵，**全域快捷鍵的唯一一張表**（gesture_toy/controls.py）。
+
+    - 舊的 ``[app] summon_hotkey``、``[air_mouse] hotkey`` 照讀：它們是 ``ui.toggle``、``lab.air_mouse`` 那兩格；
+      兩邊都寫而且不一樣＝錯誤（說留哪一個）。回傳的 ``app``／``air_mouse`` 那兩個欄位換成生效的那一組（runtime 照舊用它們註冊）。
+    - 整張表（含舊的兩格、預設）不能有兩格是同一組鍵。新寫的（``[hotkeys]`` 裡的）另外要過 ``controls.keys_problem``：
+      剛好一個主鍵、不能是會吃掉打字的單鍵、不是 Windows 保留的、不是那個動作自己送的鍵（舊的兩格不查：0.3.0 的設定檔照樣讀得進來）。
+    """
     w = "[hotkeys]"
+    app = app or AppSettings()
+    air_mouse = air_mouse or AirMouseConfig()
     out: dict[str, tuple[str, ...]] = {}
     for aid, raw in flatten_bindings(tbl).items():
         where = f"{w}.{aid!r}"
@@ -739,8 +749,49 @@ def _hotkeys(tbl: dict, all_actions: dict, p: _P) -> HotkeysConfig:
         if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
             p.add(where, f"要是按鍵的 list（例如 [\"ctrl\", \"alt\", \"space\"]；空的＝不設），現在是 {raw!r}")
             continue
-        out[aid] = _keys(tuple(raw), where, p, allow_empty=True)
-    return HotkeysConfig(keys=out)
+        n = len(p)
+        keys = _keys(tuple(raw), where, p, allow_empty=True)
+        if len(p) == n:
+            why = controlsmod.keys_problem(keys, all_actions.get(aid))
+            if why:
+                p.add(where, why)
+        out[aid] = keys
+    # 舊的兩格：[hotkeys] 寫了就用它（舊的也寫了而且不一樣＝錯誤）；沒寫就用舊的（或預設）
+    data = data or {}
+    table: dict[str, tuple[str, ...]] = {}
+    source: dict[str, str] = {}
+    at: dict[str, str] = {}  # 錯誤寫在哪一行（設定檔裡真的寫了它的那一行）
+    for target, (sec, key) in controlsmod.LEGACY.items():
+        written = isinstance(data.get(sec), dict) and key in data[sec]
+        legacy = app.summon_hotkey if target == "ui.toggle" else air_mouse.hotkey
+        if target in out:
+            if written and set(legacy) != set(out[target]):
+                p.add(f"[{sec}].{key}", f"跟 [hotkeys].\"{target}\" 都寫了、而且不一樣（{controlsmod.shown(legacy) or '空的'}"
+                      f"／{controlsmod.shown(out[target]) or '空的'}）：留一個就好——建議拿掉 [{sec}] 的 {key}"
+                      "（設定畫面改快捷鍵都寫在 [hotkeys]）")
+            table[target], source[target], at[target] = out[target], "[hotkeys]", f"{w}.{target!r}"
+        elif written:
+            table[target], source[target], at[target] = tuple(legacy), f"[{sec}] {key}", f"[{sec}].{key}"
+        else:
+            table[target], source[target], at[target] = tuple(legacy), "預設", "預設"
+    for aid, keys in out.items():
+        if aid not in table:
+            table[aid], source[aid], at[aid] = keys, "[hotkeys]", f"{w}.{aid!r}"
+    # 整張表：一組鍵只能做一件事
+    seen: dict[frozenset, str] = {}
+    for target, keys in table.items():
+        k = frozenset(keys)
+        if keys and k in seen:
+            other = seen[k]
+            label = controlsmod.TARGET_LABELS.get(other) or (all_actions[other].label if other in all_actions else other)
+            p.add(at[target], f"跟「{label}」（{at[other]}）是同一組 {controlsmod.shown(keys)}：一組全域快捷鍵只能做一件事，換一組")
+        elif keys:
+            seen[k] = target
+    import dataclasses
+
+    app = dataclasses.replace(app, summon_hotkey=table["ui.toggle"])
+    air_mouse = dataclasses.replace(air_mouse, hotkey=table["lab.air_mouse"])
+    return HotkeysConfig(keys=out, table=table, source=source), app, air_mouse
 
 
 def _privacy(tbl: dict, p: _P) -> PrivacyConfig:
@@ -945,8 +996,6 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     navigation = _navigation(section("navigation"), p)
     air_mouse = _air_mouse(section("air_mouse"), p)
     media = _media(section("media"), p)
-    if air_mouse.hotkey and app.summon_hotkey and set(air_mouse.hotkey) == set(app.summon_hotkey):
-        p.add("[air_mouse].hotkey", "跟 [app].summon_hotkey 一樣了，換一組")
 
     actions: dict[str, Action] = {}
     raw_actions = data.get("actions", [])
@@ -996,7 +1045,9 @@ def from_dict(data: dict, source: Path | None = None) -> Config:
     # v0.4.0 的空殼（P0）
     presence = _presence(section("presence"), p)
     kits = _kits(section("kits"), p)
-    hotkeys = _hotkeys(section("hotkeys"), all_actions, p)
+    # [hotkeys]＝全域快捷鍵的唯一一張表（P10）：舊的 [app] summon_hotkey、[air_mouse] hotkey 是它的兩格、重複也在那裡查；
+    # 那兩個欄位換成生效的那一組，runtime 照舊用它們註冊
+    hotkeys, app, air_mouse = _hotkeys(section("hotkeys"), all_actions, p, data, app, air_mouse)
     privacy = _privacy(section("privacy"), p)
     lock = _lock(section("lock"), p)
     quick = _quick(section("quick"), all_actions, p)
