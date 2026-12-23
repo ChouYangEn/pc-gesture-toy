@@ -23,7 +23,8 @@
    ``[gestures]`` 的 ``swipe_distance``、``swipe_time``…，``[gestures.params]`` 調了主滑動也一起變），
    找滑動用的也是同一個函式（``motions._find_swipe``／``_blur_ok``）。滑的途中手指短暫看錯
    （動態模糊最常把無名指、小指看錯）不算：別的組合 < :data:`GRACE_OTHER` 秒、不知道 < :data:`GRACE_NONE` 秒；
-   手在高速移動中消失也照主滑動的模糊規則算。
+   手在高速移動中消失也照主滑動的模糊規則算。準備好了、手還停著就換了組合（> ``flicker_grace``）＝真的換了，
+   改算新的組合（從它出現的那一格開始停住）。
 4. 離開停住的地方超過 ``time`` 秒還沒滑成＝這次準備作廢（要再停一次）：慢慢移動、繞一圈不會變成滑動。
    比食指（``1000``）而且開著畫圈時，滑到了再多看 :data:`CONFIRM` 秒：路線一直轉彎＝在畫圈，不算（留給畫圈）。
 5. 觸發之後同一隻手的反方向 :data:`RETURN_BLOCK` 秒內不算（把手收回來不會變成另一個手勢）；
@@ -213,6 +214,7 @@ class FingerSwipes:
         self.starts: deque = deque()          # 準備好之後、還在停住的地方的點（滑動只從這些點算起）
         self.zone_last = 0.0
         self.pending: tuple[float, str, float, bool] | None = None   # 比食指＋開著畫圈：(滑到的時間, 方向, 距離, 模糊)
+        self.other: tuple[str, float] | None = None  # 準備好之後看到別的組合：(組合, 從什麼時候)
 
     def consumed_by_fire(self, t: float, slot: Slot, ctx, own: bool) -> None:
         if not own and self.seen is not None:
@@ -257,10 +259,23 @@ class FingerSwipes:
             self._idle()
             return
         if self.state == "ready":
+            # 滑的途中（離開停住的地方了）手指看錯比較常見，容許久一點；還停著就換了組合＝真的換了
+            moving = bool(self.track) and self.zone_last < self.track[-1][0]
             if m == self.mask:
                 self.last_match = t
-            elif t - self.last_match > (GRACE_NONE if m is None else GRACE_OTHER):
-                self._idle()  # 真的換了手型：下面從頭停住
+                self.other = None
+            elif m is not None and (self.other is None or self.other[0] != m):
+                self.other = (m, t)
+            if m != self.mask and t - self.last_match > (GRACE_NONE if m is None else GRACE_OTHER if moving
+                                                         else ctx.cfg.flicker_grace):
+                other = self.other
+                self._idle()
+                if other is not None and other[0] == m and not moving:
+                    # 停著換了手型：新的組合從它出現的那一格開始算停住
+                    self.state, self.mask, self.since, self.last_match = "holding", m, other[1], t
+                    self.anchor = g.center
+                    self.palms = [g.palm]
+                    return
             if self.state == "ready":
                 self._moving(t, slot, ctx, g)
                 return

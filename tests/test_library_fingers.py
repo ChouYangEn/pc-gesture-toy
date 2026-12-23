@@ -159,6 +159,16 @@ def test_flickering_pattern_never_settles_so_nothing_fires():
     assert fired(ev) == []
 
 
+def test_switching_combos_while_still_swipes_with_the_new_one():
+    """停著比 1000，換成 1100 停一下再滑：算 1100（不會被前一個組合的準備搶走）。"""
+    one, two = finger_pose("1000"), finger_pose("1100")
+    a, b = (0.5, 0.75), (0.5, 0.75 - 2.4 * 0.15)
+    frames = (Script(seed=2).add(0.4, still(one, a)).add(0.4, still(two, a)).add(0.2, move(two, a, b))
+              .add(0.3, still(two, b)).build())
+    _, ev = play(frames, enabled=FAMILY)
+    assert fired(ev) == ["fingers.1100.swipe_up"]
+
+
 def test_slow_drift_is_not_a_swipe():
     p = finger_pose("1100")
     frames = Script(seed=1).add(0.4, still(p, (0.5, 0.75))).add(1.6, move(p, (0.5, 0.75), (0.5, 0.25))).build()
@@ -428,6 +438,25 @@ def test_snapshot_shows_the_finger_mask_and_the_hold():
     play(frames, engine=eng2)
     hand = next(h for h in eng2.snapshot()["hands"] if h["present"])
     assert hand["mask"] == "1100" and "finger_swipe" not in hand
+
+
+def test_the_family_detector_only_runs_when_one_of_it_is_bound():
+    assert "fingers" not in GestureEngine(enabled={"pose.thumbs_up", "motion.swipe_up", "motion.v_swipe_left"})._active
+    assert "fingers" in GestureEngine(enabled={"fingers.1000.swipe_up"})._active
+    # 只開了 0001 的上滑：比 1000 往上滑不會觸發任何東西
+    _, ev = play(swipe("1000", "up"), enabled={"fingers.0001.swipe_up"})
+    assert fired(ev) == []
+
+
+def test_hold_param_is_respected():
+    from gesture_toy.gestures.library import EngineConfig
+
+    eng = GestureEngine(EngineConfig(overrides={"fingers.0110.swipe_left": {"hold": 0.8}}), enabled=FAMILY)
+    _, ev = play(swipe("0110", "left", hold=0.4), engine=eng)
+    assert fired(ev) == []  # 只停了 0.4 秒
+    eng = GestureEngine(EngineConfig(overrides={"fingers.0110.swipe_left": {"hold": 0.8}}), enabled=FAMILY)
+    _, ev = play(swipe("0110", "left", hold=1.0), engine=eng)
+    assert fired(ev) == ["fingers.0110.swipe_left"]
 
 
 # ---------------------------------------------------------------- 效能
