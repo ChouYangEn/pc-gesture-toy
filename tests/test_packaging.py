@@ -97,7 +97,7 @@ def test_selftest_passes_from_the_source_checkout(monkeypatch, tmp_path, capsys)
     assert cli.main(["--selftest", str(report)]) == 0
     text = report.read_text(encoding="utf-8")
     assert "[XX]" not in text, text
-    for want in ("[OK] Python modules", "[OK] Web assets", "[OK] Gesture library: 30 gestures", "[OK] Config loads",
+    for want in ("[OK] Python modules", "[OK] Web assets", "[OK] Gesture library: 70 gestures", "[OK] Config loads",
                  "[OK] Local server", "Selftest passed"):
         assert want in text, text
     assert text.strip() in capsys.readouterr().out.replace("\r\n", "\n")

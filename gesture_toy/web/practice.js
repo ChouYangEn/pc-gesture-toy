@@ -4,8 +4,9 @@
 //
 // - 練習場：畫出兩隻手的骨架（只有座標，沒有影像）、每隻手現在的狀態，兩種練法：
 //   「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，每個做幾次、太慢太短的提示）、
-//   「任選一個手勢」（30 個內建＋自己錄的，挑一個照著說明比，數成功幾次）。
-//   右邊「手勢庫看到的」＝引擎的 snapshot：每隻手現在比的姿勢、五根手指伸直多少、停住的進度、武裝、拖曳、雙手。
+//   「任選一個手勢」（內建＋自己錄的，挑一個照著說明比，數成功幾次；手指組合用 fingers.js 的選擇器挑）。
+//   右邊「手勢庫看到的」＝引擎的 snapshot：每隻手現在比的姿勢、看到的手指組合（1100）、五根手指伸直多少、停住的進度、
+//   武裝、拖曳、雙手。
 //   練習場開著時 server 會評估所有手勢，但只回報、不執行任何動作（runtime.handle_gesture）。
 //   沒有鏡頭也能用「模擬一次」學流程。
 // - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行
@@ -33,10 +34,12 @@
     diagonal: () => '斜掉了：直直地往上、往左或往右，不要斜著滑。',
   };
   const FREE_NEED = 3;
+  const FOPT = '__fingers';   // 「任選」的下拉選單裡代表「手指組合（用選擇器挑）」的那一項
 
   window.GTPractice = function (core) {
     const { S, $, ICON, api, toast } = core;
     const el = core.el;
+    const F = window.GTFingers;
     const HAND_NAME = core.HAND_NAME;
     const HAND_COLOR = core.HAND_COLOR;
     const root = $('#practice');
@@ -47,6 +50,8 @@
     let counts = {};
     let tip = '';
     let target = null;         // 任選：練哪一個手勢（目錄的 id）
+    let viaFingers = false;    // 任選：是不是用手指組合的選擇器挑的
+    let fpick = { mask: '1100', dir: 'up' };
     let catalog = null;        // GET /api/gestures 的 gestures
     let box = null;            // {tiles: [{a, el}], hover, hand}
     let lastPinch = 0;
@@ -141,7 +146,7 @@
         const done = el('div', 'pr-card pr-done');
         const ic = el('span', 'pr-done-icon');
         ic.innerHTML = ICON('check');
-        done.append(ic, el('b', '', '全部練完了！'), el('p', 'pr-how', '試試「任選一個手勢」：30 個內建的都能練。綁動作在「設定 → 手勢」。'));
+        done.append(ic, el('b', '', '全部練完了！'), el('p', 'pr-how', '試試「任選一個手勢」：內建的都能練，手指組合也是。綁動作在「設定 → 手勢」。'));
         const again = el('button', 'btn btn-primary', '再練一次');
         again.type = 'button';
         again.addEventListener('click', () => { step = 0; counts = {}; tip = ''; renderPractice(); });
@@ -194,31 +199,53 @@
           .catch((e) => toast('err', e.message));
         return;
       }
-      const g = catalog.find((x) => x.id === target) || catalog.find((x) => x.id === 'pose.thumbs_up') || catalog[0];
-      target = g.id;
+      const idx = F.index(catalog);
+      const picked = viaFingers && fpick.mask !== '0000' ? idx.resolve(fpick.mask, fpick.dir) : null;
+      const g = viaFingers ? picked : catalog.find((x) => x.id === target) || catalog.find((x) => x.id === 'pose.thumbs_up') || catalog[0];
+      target = g ? g.id : null;
       const pick = el('select', 'set-input pr-pick');
       pick.setAttribute('aria-label', '練哪一個手勢');
       const groups = {};
       catalog.forEach((x) => {
         let og = groups[x.category];
         if (!og) { og = el('optgroup'); og.label = x.category_label; groups[x.category] = og; pick.append(og); }
+        if (x.category === 'fingers') {
+          // 手指組合不一個一個列（45 種）：選這一項，下面出現四根手指＋方向的選擇器
+          if (!og.childElementCount) { const o = el('option', '', '🖐️ 選手指組合（食中無小＋方向）'); o.value = FOPT; og.append(o); }
+          return;
+        }
         const o = el('option', '', (x.glyph ? x.glyph + ' ' : '') + x.name);
         o.value = x.id;
         og.append(o);
       });
-      pick.value = g.id;
-      pick.addEventListener('change', () => { target = pick.value; tip = ''; renderPractice(); });
+      pick.value = viaFingers ? FOPT : g.id;
+      pick.addEventListener('change', () => {
+        viaFingers = pick.value === FOPT;
+        if (!viaFingers) target = pick.value;
+        tip = '';
+        renderPractice();
+      });
+      if (viaFingers) {
+        card.append(pick, F.picker(el, fpick, (p) => { fpick = p; tip = ''; renderPractice(); }));
+        if (!g) {
+          card.append(el('p', 'pr-note', fpick.mask === '0000' ? '至少伸出一根手指（四根都收起來是握拳）。' : '沒有這個組合。'));
+          side.append(card);
+          return;
+        }
+      }
       const hint = el('div', 'pr-hint pr-hint-emoji');
       hint.setAttribute('aria-hidden', 'true');
       hint.append(el('span', 'pr-hint-ring'), el('span', 'pr-hint-glyph', g.glyph || '✋'));
       const n = counts['free:' + g.id] || 0;
       const head = el('div', 'pr-card-head');
-      head.append(el('small', '', g.category_label + (g.clutch ? ' · 要先解鎖' : '') + (g.hands === 2 ? ' · 兩隻手' : '')),
-        el('b', '', g.name), dots(Math.min(n, FREE_NEED), FREE_NEED));
+      head.append(el('small', '', (viaFingers ? '手指組合' : g.category_label) + (g.clutch ? ' · 要先解鎖' : '') + (g.hands === 2 ? ' · 兩隻手' : '')),
+        el('b', '', viaFingers ? F.label(fpick.mask, fpick.dir) : g.name), dots(Math.min(n, FREE_NEED), FREE_NEED));
       const top = el('div', 'pr-card-top');
       top.append(hint, head);
       card.dataset.anim = 'free';
-      card.append(pick, top, el('p', 'pr-how', g.how));
+      if (!viaFingers) card.append(pick);
+      card.append(top, el('p', 'pr-how', g.how));
+      if (viaFingers && g.category !== 'fingers') card.append(el('p', 'pr-note', '這個組合就是原本的「' + g.name + '」' + (g.clutch ? '：要先張開手掌停住解鎖，再滑。' : '：大拇指要收起來。')));
       if (g.gate && !g.clutch) card.append(el('p', 'pr-note', '先比「' + gname(g.gate) + '」，再做這個動作。'));
       if (!g.fires) card.append(el('p', 'pr-note', '連續的手勢：沒有「觸發」的那一下，看下面的數值（拖曳、縮放比例）在動就對了。'));
       if (g.risk !== 'low' && g.risk_note) card.append(el('p', 'pr-note tone-' + g.risk, '誤觸風險' + g.risk_label + '：' + g.risk_note));
@@ -230,8 +257,17 @@
       });
       sim.disabled = !g.fires;
       const next = smallBtn('下一個', 'btn-ghost', () => {
-        const i = catalog.findIndex((x) => x.id === g.id);
-        target = catalog[(i + 1) % catalog.length].id;
+        if (viaFingers) {
+          // 手指組合：同一個組合換下一個方向，三個方向都練過換下一個組合
+          const di = F.DIRS.findIndex(([d]) => d === fpick.dir);
+          const mi = F.MASKS.indexOf(fpick.mask);
+          fpick = di < F.DIRS.length - 1 ? { mask: fpick.mask, dir: F.DIRS[di + 1][0] }
+            : { mask: F.MASKS[(mi + 1) % F.MASKS.length], dir: F.DIRS[0][0] };
+        } else {
+          const order = catalog.filter((x) => x.category !== 'fingers');
+          const i = order.findIndex((x) => x.id === g.id);
+          target = order[(i + 1) % order.length].id;
+        }
         tip = '';
         renderPractice();
       });
@@ -250,6 +286,7 @@
         const col = el('div', 'pr-live-hand');
         col.style.setProperty('--c', HAND_COLOR[h]);
         const name = el('b', 'pr-live-name', '—');
+        const mask = el('small', 'pr-live-mask', '');
         const bars = el('div', 'pr-fingers');
         const fill = {};
         FINGERS.forEach(([f, label]) => {
@@ -263,9 +300,9 @@
         const holdBar = el('i');
         const holdText = el('small', 'pr-hold-text', '');
         hold.append(holdBar);
-        col.append(el('small', 'pr-live-side', HAND_NAME[h]), name, bars, hold, holdText);
+        col.append(el('small', 'pr-live-side', HAND_NAME[h]), name, mask, bars, hold, holdText);
         cols.append(col);
-        live.hands[h] = { col, name, fill, holdBar, holdText };
+        live.hands[h] = { col, name, mask, fill, holdBar, holdText };
       });
       wrap.append(cols, live.extra);
       return wrap;
@@ -281,6 +318,17 @@
         const meta = present && d.pose ? core.gestureMeta(d.pose) : null;
         const text = !present ? '沒看到' : meta ? (meta.glyph ? meta.glyph + ' ' : '') + meta.text : '認不出來';
         if (n.name.textContent !== text) n.name.textContent = text;
+        // 手指組合（食指、中指、無名指、小指；大拇指不管）：看到哪一個、停好了沒
+        const fsw = present ? d.finger_swipe : null;
+        let mt = '';
+        if (present) {
+          if (fsw && fsw.state === 'ready') mt = F.maskLabel(fsw.mask) + '（' + fsw.mask + '）停好了：滑！';
+          else if (d.pinched) mt = '捏著（不算手指組合）';
+          else if (d.mask) mt = '看到：' + F.maskLabel(d.mask) + '（' + d.mask + '）';
+          else mt = '看到：手指看不清楚';
+        }
+        if (n.mask.textContent !== mt) n.mask.textContent = mt;
+        n.mask.dataset.tone = fsw && fsw.state === 'ready' ? 'ready' : '';
         FINGERS.forEach(([f]) => {
           const v = present && d.fingers ? d.fingers[f] || 0 : 0;
           n.fill[f].style.height = Math.round(v * 100) + '%';
@@ -291,6 +339,8 @@
         if (present && d.hold) { p = d.hold.progress; ht = gname(d.hold.name) + (d.hold.fired ? ' ✓' : ' 停住 ' + Math.round(p * 100) + '%'); }
         else if (present && d.clutch && d.clutch.state === 'arming') { p = d.clutch.progress || 0; ht = '解鎖中 ' + Math.round(p * 100) + '%'; }
         else if (present && d.clutch && d.clutch.state === 'armed') { p = 1; ht = '已解鎖：滑、推、拉'; }
+        else if (fsw && fsw.state === 'holding') { p = fsw.progress || 0; ht = F.maskLabel(fsw.mask) + ' 停住 ' + Math.round(p * 100) + '%'; }
+        else if (fsw && fsw.state === 'ready') { p = 1; ht = '往上、左、右滑'; }
         else if (present && d.drag) ht = '拖曳 dx ' + d.drag.dx + ' · dy ' + d.drag.dy;
         else if (present && d.pinched) ht = '捏住';
         n.holdBar.style.width = Math.round(p * 100) + '%';
@@ -505,7 +555,13 @@
       catalog = null; // 每次打開重讀（可能剛錄了一個新的）
       if (mode === 'practice') {
         step = 0; counts = {}; tip = '';
-        if (opts.target) { how = 'free'; target = opts.target; }
+        if (opts.target) {
+          how = 'free';
+          target = opts.target;
+          const fp = F.parse(opts.target);  // 從設定的手指組合來的：用選擇器顯示
+          viaFingers = !!fp;
+          if (fp) fpick = fp;
+        }
         renderPractice();
       } else renderBox();
       setTimeout(() => { const b = $('#pr-close'); if (b) b.focus({ preventScroll: true }); }, 60);

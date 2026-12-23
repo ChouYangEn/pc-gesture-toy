@@ -28,7 +28,8 @@ def test_example_config_loads(example_config):
     cfg = example_config
     # 正式名稱＝手勢庫目錄的 id（舊名字 swipe_up、both_palms 讀檔時換過來，見 test_gesture_link.py）
     assert cfg.bindings == {"motion.swipe_up": "ui.show", "motion.swipe_left": "desktop-prev",
-                            "motion.swipe_right": "desktop-next", "two.both_open": "ui.lock"}
+                            "motion.swipe_right": "desktop-next", "two.both_open": "ui.lock",
+                            "fingers.1100.swipe_up": "ui.show"}
     assert cfg.actions["desktop-next"].keys == ("ctrl", "win", "right")
     assert cfg.actions["repo-status"].argv == ("git", "status", "--short", "--branch")
     assert cfg.camera.enabled is False  # 預設不開鏡頭
@@ -282,4 +283,4 @@ def test_public_view_has_no_surprises(example_config):
     assert pub["launcher"] == list(example_config.launcher)
     assert pub["actions"]["desktop-next"]["keycaps"] == ["Ctrl", "Win", "→"]
     assert {b["gesture"] for b in pub["bindings"]} == {"motion.swipe_up", "motion.swipe_left", "motion.swipe_right",
-                                                       "two.both_open"}
+                                                       "two.both_open", "fingers.1100.swipe_up"}

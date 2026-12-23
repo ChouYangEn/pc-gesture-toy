@@ -72,7 +72,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/ui/hide` | 收起（原生視窗：縮成右邊一條／藏到系統匣；瀏覽器視窗：縮小） |
    | `POST /api/ui/show` | 展開（點那一條光）。沒有參數 |
    | `POST /api/ui/panel` | `{"panel": "none"｜"settings"｜"practice"｜"box"}`：網頁開了哪個大畫面（開著時不自動收起；練習場時手勢不執行） |
-   | `GET /api/gestures` | 手勢目錄（30 個內建＋自己錄的：名字、怎麼比、分類、誤觸風險、要不要武裝、參數範圍）、綁定、參數、錄製狀態 |
+   | `GET /api/gestures` | 手勢目錄（內建＋自己錄的：名字、怎麼比、分類、誤觸風險、要不要武裝、參數範圍）、綁定、參數、錄製狀態 |
    | `POST /api/gestures/record/start` | `{"kind": "pose"｜"motion", "name", "samples": 3～8, "start": "still"｜"clutch"}`：開始錄自訂手勢。名字 1～24 字、不能跟現有的同名；多的欄位 422；**鏡頭沒開就 409**。錄的期間手勢不觸發任何動作 |
    | `POST /api/gestures/record/discard`、`/cancel`、`/finish` | 沒有參數：丟掉上一次、不錄了、做出定義並存檔（太像別的手勢＝409，`conflicts` 說跟誰） |
    | `POST /api/gestures/custom/{id}/rename` | `{"name"}`：只改顯示的名字。`id` 要符合 `^[a-z0-9][a-z0-9_-]{0,31}$` 而且是存在的自訂手勢，否則 404 |

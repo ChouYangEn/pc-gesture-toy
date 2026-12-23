@@ -24,6 +24,7 @@ from typing import Iterable
 from ..detector import DetectorConfig
 from .catalog import BY_ID, catalog, params_for
 from .custom import CustomError, CustomGesture, CustomStore, MotionModel, PoseModel, Segmenter, ext5, trajectory
+from .finger_swipes import FingerSwipes, mask_of
 from .frame import Frame, GestureEvent, Hand
 from .geometry import HandGeometry
 from .motions import Circle, ClutchMotions, PinchDrag, VSwipe, Wave
@@ -130,7 +131,7 @@ class GestureEngine:
 
     def _new_dets(self) -> dict:
         return {"hold": PoseHold(), "clutch": ClutchMotions(), "circle": Circle(), "wave": Wave(),
-                "vswipe": VSwipe(), "pinch": PinchDrag(), "custom": CustomMotions(self.cfg)}
+                "vswipe": VSwipe(), "fingers": FingerSwipes(), "pinch": PinchDrag(), "custom": CustomMotions(self.cfg)}
 
     # ------------------------------------------------------------ 設定
 
@@ -421,7 +422,8 @@ class GestureEngine:
                 g = s.geom
                 d.update(pose=s.label, confidence=round(s.conf, 3),
                          center=[round(v, 4) for v in g.center_norm], palm=round(g.palm, 4),
-                         fingers={f: round(v, 3) for f, v in g.ext.items()}, pinched=s.pinched)
+                         fingers={f: round(v, 3) for f, v in g.ext.items()}, pinched=s.pinched,
+                         mask=mask_of(s.classifier.states))  # 四根手指的組合（"1100"）；有一根不確定＝None
             dets = self._dets[name]
             hold = dets["hold"]
             if "hold" in self._active and hold.cur is not None and hold.started:
@@ -430,6 +432,10 @@ class GestureEngine:
                              "fired": hold.fired}
             if "clutch" in self._active:
                 d["clutch"] = dets["clutch"].snapshot(t, self)
+            if "fingers" in self._active:
+                fs = dets["fingers"].snapshot(t, self)
+                if fs is not None:
+                    d["finger_swipe"] = fs  # 手指組合：停住中（progress）或準備好了（可以滑）
             pd = dets["pinch"]
             if "pinch" in self._active and pd.state == "active":
                 d["drag"] = pd.data()

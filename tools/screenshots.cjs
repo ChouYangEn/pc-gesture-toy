@@ -423,5 +423,56 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
+  // 9) 手指組合（模擬鏡頭）：設定裡的選擇器（四根手指＋方向，分左右手綁）、小表（哪些綁了）、
+  //    練習場用同一個選擇器挑、「手勢庫看到的」顯示看到的組合（模擬鏡頭會比 V＝1100）
+  if (anyOf('settings-fingers.jpg', 'settings-fingers-matrix.jpg', 'practice-fingers.jpg')) {
+  app = await startApp(8794, ['--fake-camera']);
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.o-slot');
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+  await page.evaluate(() => {
+    const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
+    return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
+      method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'set_bindings', bindings: {
+        'right.fingers.1000.swipe_right': 'next-track', 'left.fingers.1000.swipe_right': 'desktop-next',
+        'fingers.1001.swipe_up': 'play-pause', 'fingers.0001.swipe_left': 'vol-down', 'right.fingers.0110.swipe_up': 'snip' } },
+      // 比 V 要停 3 秒才算 pose.v_sign（合成的手只比 1.4 秒）：練習場那張拍得到「停好了：滑！」，不會被觸發的大字蓋住
+      { op: 'set_gesture_params', gesture: 'pose.v_sign', values: { hold: 3 } }] }) }));
+  });
+  await page.waitForTimeout(600);
+  await page.keyboard.press(',');
+  await page.waitForSelector('.set-link');
+  await page.click('.set-link >> text=手勢');
+  await page.waitForSelector('.set-filter');
+  await page.click('.set-filter .set-seg-btn >> text=手指組合');
+  await page.waitForSelector('.fx-chips');
+  // 選「食指 → 右滑」：點小表的那一格（第 1 欄、第 3 列）
+  await page.click('.fx-panel > .fx-matrix .fx-cell[aria-label^="食指 右滑"]');
+  await page.waitForSelector('.fx-chip[data-finger="index"][aria-pressed="true"]');
+  await page.evaluate(() => { const y = document.querySelector('.fx-panel').getBoundingClientRect().top; const b = document.querySelector('#set-body'); b.scrollTo(0, b.scrollTop + y - 150); });
+  await page.waitForTimeout(500);
+  await shot(page, 'settings-fingers.jpg');
+  await page.evaluate(() => { const y = document.querySelector('.fx-panel > .fx-matrix').getBoundingClientRect().top; const b = document.querySelector('#set-body'); b.scrollTo(0, b.scrollTop + y - 420); });
+  await page.waitForTimeout(400);
+  await shot(page, 'settings-fingers-matrix.jpg');
+  await page.context().close();
+  page = await open(browser, app.url, PRACTICE);
+  await page.waitForSelector('.o-slot');
+  await page.waitForTimeout(600);
+  await post(page, '/api/actions/ui.practice');
+  await page.waitForSelector('#practice:not([hidden])');
+  await page.click('.pr-tabs .set-seg-btn >> nth=1');
+  await page.waitForSelector('.pr-free .pr-pick');
+  await page.selectOption('.pr-free .pr-pick', '__fingers');
+  await page.waitForSelector('.pr-free .fx-chips');
+  // 模擬鏡頭比 V：手勢庫看到的那一欄寫「食指＋中指（1100）停好了：滑！」
+  await page.waitForFunction(() => [...document.querySelectorAll('.pr-live-mask[data-tone="ready"]')].some((m) => /1100/.test(m.textContent)),
+    null, { timeout: 60000, polling: 20 });
+  await page.waitForTimeout(150);
+  await shot(page, 'practice-fingers.jpg');
+  await page.context().close();
+  app.child.kill();
+  }
+
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

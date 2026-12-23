@@ -87,6 +87,11 @@ POSES: dict[str, Pose] = {
 }
 
 
+def finger_pose(mask: str, thumb: tuple = T_FIST) -> Pose:
+    """手指組合的手型：``mask`` 是四個 0／1（食指、中指、無名指、小指，1＝伸直），例如 ``"1100"``；大拇指預設收著。"""
+    return Pose({f: (EXT if c == "1" else CURL) for f, c in zip(_FINGER_ORDER, mask)}, thumb)
+
+
 def get_pose(p: "str | Pose") -> Pose:
     if isinstance(p, Pose):
         return p

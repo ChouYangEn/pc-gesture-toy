@@ -12,7 +12,7 @@
     rec = engine.start_recording("pose", "我的手勢")            # 錄自訂手勢；engine.finish_recording()
 
 模組：frame（輸入輸出型別）、geometry（特徵）、poses（靜態姿勢規則）、tracking（每隻手的狀態、停住計時）、
-motions（單手動態）、twohands（雙手）、custom（自訂手勢：模型、衝突、存檔）、recorder（錄製）、
+motions（單手動態）、finger_swipes（手指組合往上／左／右滑）、twohands（雙手）、custom（自訂手勢：模型、衝突、存檔）、recorder（錄製）、
 catalog（目錄＝單一真理）、engine（每格入口）、synth（合成的手，測試與 demo 用）。
 """
 
