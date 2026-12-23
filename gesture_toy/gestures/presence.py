@@ -348,8 +348,8 @@ class Presence:
             elif t - tr.since >= SETTLE:
                 tr.phase, tr.reanchor, tr.released = "present", False, False
                 tr.accepted = True
-        if started and edge_distance((tr.norm, tr.tip)) < EDGE_BLOCK:
-            tr.need_release = True  # 在最邊上開始的捏不算（正在進來或離開）
+        if started and (tr.phase != "present" or edge_distance((tr.norm, tr.tip)) < EDGE_BLOCK):
+            tr.need_release = True  # 對位中、在最邊上開始的捏不算（正在進來或離開）：放開再捏
 
     def _missing(self, t: float, tr: _Track, holding: bool) -> None:
         if tr.phase == "away":

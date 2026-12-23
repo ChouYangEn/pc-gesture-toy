@@ -231,6 +231,16 @@ def test_5_coming_back_pinched_never_clicks_until_released(air):
     assert len(calls(air, "down")) == 1 and len(calls(air, "up")) == 1  # 放開再捏一下＝點一下
 
 
+def test_a_pinch_started_while_settling_needs_a_release(air):
+    """對位的 0.4 秒裡開始捏、捏過了 0.4 秒才放開：不是點擊（11.9 第 1 條）；放開再捏才算。"""
+    seq = frames2([(0.2, {R: ((0.5, 0.5), None, "open")}), (0.5, {R: ((0.5, 0.5), None, "pinch")}),
+                   (0.3, {R: ((0.5, 0.5), None, "open")})])
+    feed(air, seq)
+    assert not calls(air, "down")
+    feed(air, frames2([(0.1, {R: ((0.5, 0.5), None, "pinch")}), (0.4, {R: ((0.5, 0.5), None, "open")})], t0=end_of(seq)))
+    assert len(calls(air, "down")) == 1
+
+
 def test_6_fist_is_a_clutch(air):
     """握拳 0.3 秒：進暫停；握著拳移動 2 個手掌：游標不動；張開：0.4 秒後相對接續。"""
     seq = frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.3, {R: ((0.5, 0.5), (0.55, 0.5), "open")})])
