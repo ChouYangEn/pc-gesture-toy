@@ -7,7 +7,9 @@
 
 帶進去的東西（exe 旁邊的 _internal\\ 裡）：
 - gesture_toy 套件的每一個模組與資料檔（網頁 web/ 等）——用 collect_submodules／collect_data_files，
-  以後新增的模組、用字串載入的模組也不會漏。
+  以後新增的模組、用字串載入的模組也不會漏。手勢庫 gesture_toy.gestures.library 也在裡面：純 Python、
+  沒有資料檔（內建手勢的標準樣子是執行時用 library/synth.py 算的，所以 synth 一定要帶，下面另外寫明）；
+  使用者自己錄的手勢在 %APPDATA%\\GestureToy\\gestures\\（paths.gestures_dir），不在 exe 裡。
 - config/actions.example.toml：第一次啟動時複製成 %APPDATA%\\GestureToy\\actions.toml（paths.ensure_user_config）。
 - 手部模型 models/hand_landmarker.task（paths.bundle_root()/models，程式驗過 SHA-256 才用）：建置時用跟程式一樣的
   固定網址＋SHA-256 下載（gestures/model.py），exe 開鏡頭完全不連網。快取在 build/model/（或 GESTURE_TOY_MODEL_CACHE）。
@@ -57,6 +59,9 @@ datas = [
 datas += collect_data_files("gesture_toy")  # web/ 以及以後加進套件的任何資料檔
 binaries = []
 hiddenimports = collect_submodules("gesture_toy")
+# 手勢庫：衝突檢查與 --selftest 在函式裡才 import synth（collect_submodules 也會抓到，明寫一次以免被過濾掉）
+hiddenimports += ["gesture_toy.gestures.library", "gesture_toy.gestures.library.synth",
+                  "gesture_toy.gestures.library.__main__"]
 
 # ---------------------------------------------------------------- 鏡頭：MediaPipe（＋OpenCV、numpy 由各自的 hook 處理）
 if _have("mediapipe"):

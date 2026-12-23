@@ -16,6 +16,7 @@ import importlib.util
 import re
 import struct
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -23,7 +24,7 @@ import pytest
 
 from gesture_toy import __main__ as cli
 from gesture_toy import paths, selftest
-from gesture_toy.doctor import Report
+from gesture_toy.doctor import WARN, Report
 from gesture_toy.gestures import model as modelmod
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,8 +86,8 @@ def test_selftest_passes_from_the_source_checkout(monkeypatch, tmp_path, capsys)
     assert cli.main(["--selftest", str(report)]) == 0
     text = report.read_text(encoding="utf-8")
     assert "[XX]" not in text, text
-    for want in ("[OK] Python modules", "[OK] Web assets", "[OK] Config loads", "[OK] Local server",
-                 "Selftest passed"):
+    for want in ("[OK] Python modules", "[OK] Web assets", "[OK] Gesture library: 30 gestures", "[OK] Config loads",
+                 "[OK] Local server", "Selftest passed"):
         assert want in text, text
     assert text.strip() in capsys.readouterr().out.replace("\r\n", "\n")
 
@@ -101,6 +102,34 @@ def test_a_crashing_check_fails_the_selftest_but_the_others_still_run(monkeypatc
     text = report.read_text(encoding="utf-8")
     assert "[XX] Check 'boom' crashed: RuntimeError('kaboom')" in text
     assert "[OK] Web assets" in text and "Selftest FAILED" in text
+
+
+def test_selftest_runs_the_gesture_library_on_synthetic_hands(monkeypatch, tmp_path):
+    lines: list[str] = []
+    r = Report(lines.append)
+    t0 = time.monotonic()
+    selftest.check_gestures(r)
+    assert not r.failed and "fire once each" in "\n".join(lines)
+    assert time.monotonic() - t0 < 5  # 很快（沒有鏡頭、沒有網路）
+    # 引擎壞了（什麼都不觸發）＝[XX]
+    from gesture_toy.gestures.library import GestureEngine
+
+    monkeypatch.setattr(GestureEngine, "update", lambda self, frame: [])
+    r2 = Report(lines.append)
+    selftest.check_gestures(r2)
+    assert r2.failed and "did not fire" in lines[-1]
+
+
+def test_selftest_reports_recorded_gestures_that_cannot_be_read(monkeypatch, tmp_path):
+    from gesture_toy import paths
+
+    monkeypatch.setenv("GESTURE_TOY_HOME", str(tmp_path))
+    paths.gestures_dir().mkdir(parents=True)
+    (paths.gestures_dir() / "bad.json").write_text("{", encoding="utf-8")
+    lines: list[str] = []
+    r = Report(lines.append)
+    selftest.check_gestures(r)
+    assert not r.failed and r.counts[WARN] == 1 and "bad.json" in "\n".join(lines)
 
 
 def test_frozen_selftest_insists_on_the_bundled_camera_parts(frozen, tmp_path):
@@ -181,6 +210,7 @@ def test_spec_builds_a_one_folder_windowed_exe_with_everything_it_needs():
     ast.parse(text)
     for want in ("console=False", "exclude_binaries=True", "COLLECT(", "upx=False",
                  'collect_submodules("gesture_toy")', 'collect_data_files("gesture_toy")',
+                 '"gesture_toy.gestures.library.synth"',
                  'collect_dynamic_libs("mediapipe")', "ensure_model(", '"models"', "actions.example.toml"):
         assert want in text, want
     for rel in ("packaging/launcher.py", "packaging/gesture_toy.ico", "config/actions.example.toml"):

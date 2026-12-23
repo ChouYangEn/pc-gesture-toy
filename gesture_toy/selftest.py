@@ -5,6 +5,8 @@ doctor 檢查的是**這台電腦**（Python、.venv、pip、port）；selftest 
 
 - 不開鏡頭、不開視窗、不送鍵、不連網：手部模型用打包進 exe 的那一份（原始碼還沒下載過就跳過）。
 - 東西放在哪裡照 ``paths.py``：exe 的使用者資料一定不在 exe 旁邊（%APPDATA%／%LOCALAPPDATA% 底下）。
+- 手勢庫（``gestures/library``，純 Python）：目錄、舊名字、一小段合成的手（張開手掌停住→右滑、比讚）真的觸發，
+  走跟鏡頭一樣的路（``HandTracker`` → ``gestures/link.py`` → ``GestureEngine``）；自己錄的手勢讀得起來。幾十毫秒。
 - 本機 server 真的起一次（隨機 port、dry-run 平台、鏡頭關、不開視窗），用 http.client 打首頁、靜態檔、
   ``/api/state``，再關掉——uvicorn 有些模組是用字串載入的，打包漏掉只有真的起一次才看得到。
 - 一行一個結果，格式跟 doctor 一樣（``[OK]``／``[!!]``／``[XX]``／``[--]``）。給了 REPORT 就也寫進那個檔
@@ -138,6 +140,48 @@ def check_web(r: Report) -> None:
         r.add(FAIL, "index.html's <title> does not match runtime.WINDOW_TITLE (finding the window depends on it).")
         return
     r.add(OK, f"Web assets: index.html and {len(refs)} files it loads ({WEB_DIR})")
+
+
+def check_gestures(r: Report) -> None:
+    """手勢庫：目錄＝能綁的名字、舊名字對得上、合成的手照真的那條路跑一次會觸發（不開鏡頭、不碰設定）。"""
+    from .gestures import link, registry
+    from .gestures.hands import HandTracker
+    from .gestures.library import BUILTIN_IDS, CustomStore, GestureEngine, catalog
+    from .gestures.library.synth import Script, move, still
+    from .gestures.synthetic import library_frames
+
+    t0 = time.monotonic()
+    cat = catalog()
+    missing = [e["id"] for e in cat if registry.get(e["id"]) is None]
+    if len(cat) != len(BUILTIN_IDS) or missing:
+        r.add(FAIL, f"The gesture catalog and the binding names disagree: {missing or len(cat)}")
+        return
+    wrong = {old: new for old, new in registry.ALIASES.items() if registry.get(new) is None}
+    if wrong:
+        r.add(FAIL, f"Old gesture names point nowhere: {wrong}")
+        return
+    want = ["motion.swipe_right", "pose.thumbs_up"]
+    s = Script(seed=1, noise=0.01, variation=0.0)
+    s.add(0.8, still("open_palm", (0.35, 0.5))).add(0.2, move("open_palm", (0.35, 0.5), (0.75, 0.5)))
+    s.add(0.3, still("open_palm", (0.75, 0.5))).gone(0.6).add(1.2, still("thumbs_up", (0.5, 0.5))).gone(0.3)
+    engine = GestureEngine(link.engine_config(HandTracker().cfg), enabled=set(want))
+    tracker = HandTracker()
+    fired = []
+    for t, hands in library_frames(s.build()):
+        tracker.update(t, hands)
+        fired += [e.name for e in engine.update(link.to_frame(t, tracker.last)) if e.phase == "fire"]
+    ms = (time.monotonic() - t0) * 1000
+    if fired != want:
+        r.add(FAIL, f"The gesture library did not fire as expected on synthetic hands: got {fired}, want {want}")
+        return
+    r.add(OK, f"Gesture library: {len(cat)} gestures; a synthetic swipe and thumbs-up fire once each ({ms:.0f} ms)")
+    folder = paths.gestures_dir()
+    items, errors = CustomStore(folder).load_all()
+    if errors:
+        r.add(WARN, f"Some recorded gestures in {paths.display(folder)} cannot be read (they are skipped):",
+              *[f"  - {e}" for e in errors[:8]])
+    elif items:
+        r.add(INFO, f"Recorded gestures: {len(items)} in {paths.display(folder)}")
 
 
 def check_config(r: Report):
@@ -344,6 +388,7 @@ CHECKS: tuple[tuple[str, Callable], ...] = (
     ("locations", check_locations),
     ("imports", check_imports),
     ("web", check_web),
+    ("gestures", check_gestures),
 )
 
 
