@@ -274,7 +274,8 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
   寫著「● 鏡頭開啟中 · 影像不存檔、不上傳」，狀態球右上角紅點、收成一條時上面也有紅點；隨時可以關（狀態球、`C`、系統匣），
   關掉＝`VideoCapture.release()`，裝置被釋放。
 - 每一格畫面在 `gestures/camera.py` 的迴圈裡：翻轉 → 轉 RGB → 交給 MediaPipe → 拿到 21 個點 → **畫面就丟掉**。
-  不寫檔、不編碼成圖片、不送到網路、不送給網頁。`test_camera_frames_never_leave_memory` 確認整個套件沒有
+  不寫檔、不編碼成圖片、不送到網路、不送給網頁。v0.4.0 的「太暗了」提示：鏡頭執行緒每秒從一格裡隔幾個像素取點算**一個平均亮度**
+  （`capture.brightness`），只留那個數字、不留像素。`test_camera_frames_never_leave_memory` 確認整個套件沒有
   `imwrite`／`imencode`／`VideoWriter`／`imshow`。
 - 網頁的預覽只拿到每隻手 21 個點的座標、指標位置、有沒有捏（`test_landmarks_are_points_only_never_images`），
   可以用 `[camera] preview = false` 關掉（練習場、手勢盒開著時還是會送座標，它們就是要畫手）。

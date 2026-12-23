@@ -1085,6 +1085,14 @@
       return o;
     }
     function tag(text, tone) { return el('span', 'set-tag' + (tone ? ' tone-' + tone : ''), text); }
+    // [camera] num_hands = 1（P13，比較慢的電腦）：鏡頭只看一隻手，雙手手勢比不出來——說出來，綁了的不要默默沒反應
+    const ONE_HAND_TAG = '只看一隻手：不會觸發';
+    function oneHand() { return ((S().config || {}).camera || {}).num_hands === 1; }
+    function oneHandText(bound) {
+      return '鏡頭設成只看一隻手（[camera] num_hands = 1，比較省）：雙手手勢不會觸發'
+        + (bound.length ? '——綁了動作、現在不會有反應的：' + bound.join('、') : '')
+        + '。手勢鎖用狀態球裡的開關解開、空中滑鼠用 Esc 或快捷鍵停。要用雙手手勢：設定檔改成 num_hands = 2。';
+    }
     function practiceThis(id) { close(); core.openPanel('practice', { target: id }); }
     function simulateGesture(key) {
       api('/api/gestures/' + encodeURIComponent(key) + '/simulate', {})
@@ -1114,6 +1122,7 @@
       intro.append(acts);
       body.append(intro, sensitivityCard());
       (gestures.custom_errors || []).forEach((e) => body.append(note('讀不了的自訂手勢（跳過了）：' + e, 'warn')));
+      if (oneHand()) body.append(note(oneHandText(all.filter((g) => g.two_hands && bound.has(g.id)).map((g) => g.name)), 'warn'));
       const dangling = Object.keys(snap.bindings || {}).filter((k) => /(^|\.)custom\./.test(k) && !gestureById(k.replace(/^(left|right)\./, '')));
       if (dangling.length) {
         const n = note('設定檔綁了找不到的自訂手勢：' + dangling.join('、') + '（檔案被刪了？）', 'warn');
@@ -1286,6 +1295,7 @@
       const sub = parts.length ? parts.join(' · ') : (!g.bindable ? '連續的手勢：給縮放、拖曳用，不能綁' : g.how);
       t.append(el('b', '', g.name), el('small', '', sub));
       main.append(gestureOrb(g), t);
+      if (oneHand() && g.two_hands) main.append(tag(ONE_HAND_TAG, 'warn'));
       if (g.risk !== 'low') main.append(tag('誤觸：' + g.risk_label, RISK_TONE[g.risk]));
       const chev = el('span', 'set-chev');
       chev.innerHTML = ICON('chevron');
@@ -1328,11 +1338,14 @@
       const meta = [g.category_label, g.two_hands ? '兩隻手' : '一隻手', g.clutch ? '要先武裝' : '', g.fires ? '' : '連續'].filter(Boolean).join(' · ');
       t.append(el('b', '', g.name), el('small', '', meta));
       const tags = el('div', 'set-tags');
-      tags.append(tag('誤觸風險：' + g.risk_label, RISK_TONE[g.risk]), tag(g.evaluated ? '正在偵測' : '沒在偵測（沒綁）', g.evaluated ? 'ok' : ''));
+      const gone = oneHand() && g.two_hands;
+      tags.append(tag('誤觸風險：' + g.risk_label, RISK_TONE[g.risk]),
+        gone ? tag(ONE_HAND_TAG, 'warn') : tag(g.evaluated ? '正在偵測' : '沒在偵測（沒綁）', g.evaluated ? 'ok' : ''));
       t.append(tags);
       head.append(gestureOrb(g, true), t);
       body.append(head);
       body.append(el('p', 'set-how', g.how));
+      if (gone) body.append(note('鏡頭設成只看一隻手（[camera] num_hands = 1）：這個雙手手勢比不出來，綁了動作也不會有反應。要用它：設定檔改成 num_hands = 2。', 'warn'));
       const facts = [];
       const arm = (S().config || {}).gestures || { arm_hold: 0.5, arm_window: 2.5 };
       if (g.clutch) facts.push('為什麼要先武裝（張開手掌停住 ' + core.num(arm.arm_hold) + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；武裝後 ' + core.num(arm.arm_window) + ' 秒內做才算。');
