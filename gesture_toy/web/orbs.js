@@ -541,23 +541,27 @@
       camRow.setAttribute('aria-checked', st.on ? 'true' : 'false');
       if (!st.supported && !inst.available) camRow.classList.add('is-disabled');
 
+      // 有綁的手勢（不分手的那一個；最多 5 個，鎖另外一列）：「試試」＝不開鏡頭走一次同樣的綁定
       const g = S.config.gestures;
-      const binding = {};
-      (S.config.bindings || []).forEach((bd) => { binding[bd.gesture] = bd; });
-      ['swipe_up', 'swipe_left', 'swipe_right', 'swipe_down'].forEach((name) => {
-        if (!binding[name]) return;
-        const meta = core.GESTURE_META[name];
-        const t = el('span', 'o-try');
-        t.textContent = '試試';
-        add(meta.icon, meta.text + ' → ' + binding[name].label, '張開手掌停 ' + g.arm_hold + ' 秒，' + g.arm_window + ' 秒內' + meta.text,
-          t, () => core.simulate(name), '#f472b6');
-      });
+      const seen = new Set();
+      (S.config.bindings || []).filter((bd) => !/^(left|right)\./.test(bd.gesture) && bd.action !== 'ui.lock')
+        .slice(0, 5).forEach((bd) => {
+          if (seen.has(bd.gesture)) return;
+          seen.add(bd.gesture);
+          const meta = core.gestureMeta(bd.gesture);
+          const t = el('span', 'o-try');
+          t.textContent = '試試';
+          const m = ((S.state || {}).gesture_meta || {})[meta.id] || {};
+          const sub = m.clutch ? '張開手掌停 ' + g.arm_hold + ' 秒，' + g.arm_window + ' 秒內' + meta.text
+            : (meta.glyph ? meta.glyph + ' ' : '') + '比出來停住就觸發';
+          add(meta.icon, meta.text + ' → ' + bd.label, sub, t, () => core.simulate(bd.gesture), '#f472b6');
+        });
       lockShown = S.locked;
       const lk = el('span', 'o-switch');
       lk.setAttribute('aria-hidden', 'true');
       lk.dataset.on = S.locked ? 'true' : 'false';
       lk.append(el('span', 'o-switch-knob'));
-      const lockRow = add('lock', '手勢鎖', S.locked ? '鎖著：手勢不做任何事 · 雙手張開停住也能解開' : '開著：雙手張開停住 1 秒就鎖上',
+      const lockRow = add('lock', '手勢鎖', S.locked ? '鎖著：手勢不做任何事 · 雙手張開停住也能解開' : '開著：雙手張開停住 ' + (g.both_hold || 1) + ' 秒就鎖上',
         lk, () => core.run('ui.lock'), '#fbbf24');
       lockRow.setAttribute('role', 'switch');
       lockRow.setAttribute('aria-checked', S.locked ? 'true' : 'false');

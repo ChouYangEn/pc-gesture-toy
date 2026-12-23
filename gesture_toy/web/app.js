@@ -20,12 +20,19 @@
   const token = sessionStorage.getItem(TOKEN_KEY) || '';
 
   const TYPE_LABEL = { hotkey: '快捷鍵', command: '指令', url: '網址', open: '開啟', menu: '選單', ui: 'GestureToy' };
+  // 手勢的名字與圖示：正式名稱＝手勢庫目錄的 id（motion.swipe_up、pose.thumbs_up、custom.<id>），
+  // 名字從 server 來（/api/state 的 gesture_meta）；這裡只是還沒連上時的備用
   const GESTURE_META = {
-    swipe_up: { icon: 'arrow-up', text: '上滑' },
-    swipe_down: { icon: 'arrow-down', text: '下滑' },
-    swipe_left: { icon: 'arrow-left', text: '左揮' },
-    swipe_right: { icon: 'arrow-right', text: '右揮' },
+    'motion.swipe_up': { icon: 'arrow-up', text: '向上滑' },
+    'motion.swipe_down': { icon: 'arrow-down', text: '向下滑' },
+    'motion.swipe_left': { icon: 'arrow-left', text: '向左滑' },
+    'motion.swipe_right': { icon: 'arrow-right', text: '向右滑' },
+    'two.both_open': { icon: 'hands', text: '雙手張開停住' },
   };
+  const OLD_NAMES = { swipe_up: 'motion.swipe_up', swipe_down: 'motion.swipe_down', swipe_left: 'motion.swipe_left',
+    swipe_right: 'motion.swipe_right', both_palms: 'two.both_open' };
+  const HAND_COLOR = { left: '#22d3ee', right: '#f472b6' };
+  const HAND_NAME = { left: '左手', right: '右手' };
   const CAM_LABEL = {
     off: '鏡頭關閉', starting: '鏡頭啟動中', watching: '偵測中', idle: '偵測中',
     arming: '停住…', armed: '已武裝', cooldown: '觸發！', fired: '觸發！',
@@ -66,7 +73,12 @@
       throw new Error('forbidden');
     }
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.detail || data.error || r.statusText);
+    if (!r.ok) {
+      const err = new Error(data.detail || data.error || r.statusText);
+      err.status = r.status;
+      err.data = data; // 例如錄自訂手勢被拒絕時的 conflicts
+      throw err;
+    }
     return data;
   }
 
@@ -170,7 +182,24 @@
     if (c === 'starting') return 'starting';
     if (S.locked) return 'locked';
     if (performance.now() < S.flashUntil) return 'fired';
-    return S.det.state === 'idle' ? 'watching' : S.det.state;
+    // 「觸發！」只在真的有手勢觸發時亮（flashUntil）；偵測器自己的冷卻（例如沒綁的滑動）只是回到偵測中
+    return S.det.state === 'idle' || S.det.state === 'cooldown' ? 'watching' : S.det.state;
+  }
+
+  // 一個手勢的名字、圖示、emoji（名字從 server 的目錄來；舊名字 swipe_up 也認得）
+  function gestureMeta(id) {
+    const gid = OLD_NAMES[id] || id;
+    const m = ((S.state || {}).gesture_meta || {})[gid];
+    const base = GESTURE_META[gid] || {};
+    const icon = (m && m.icon) || base.icon || 'spark';
+    return { id: gid, icon: window.GTIcons.has(icon) ? icon : 'spark', text: (m && m.name) || base.text || gid,
+      glyph: (m && m.glyph) || '', hands: (m && m.hands) || 1, fires: !m || m.fires !== false };
+  }
+  // 手勢庫現在看到的姿勢（給狀態球的小字）：有手的那一隻，右手優先
+  function poseNow() {
+    const hands = (((S.det || {}).lib || {}).hands || []).filter((h) => h.present && h.pose);
+    const h = hands.find((x) => x.hand === 'right') || hands[0];
+    return h ? gestureMeta(h.pose).text : '';
   }
 
   // 給 layout 的一份狀態：哪一種、標題、小字、進度（0–1，武裝圈）
@@ -184,7 +213,7 @@
     let sub = '';
     if (vs === 'off') sub = '滑鼠鍵盤照樣能用';
     else if (vs === 'unavailable') sub = ((S.state || {}).camera_install || {}).available ? '還沒安裝 · 按 C 一鍵安裝' : '不能用 · 按 C 看原因';
-    else if (vs === 'watching') sub = S.points ? '張開手掌停住' : '把手舉到鏡頭前';
+    else if (vs === 'watching') sub = S.points ? (poseNow() ? '看到：' + poseNow() : '張開手掌停住') : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
     else if (vs === 'locked') sub = '雙手張開停住 1 秒解開';
@@ -203,6 +232,62 @@
 
   function renderStatus() {
     if (layout) layout.status(status());
+  }
+
+  // 整個畫面（練習場、錄自訂手勢）：兩隻手的骨架等比例放進 canvas、置中，標「左手／右手」。只有座標，沒有影像。
+  function fitCanvas(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    const w = Math.max(1, Math.round(r.width * dpr));
+    const h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w: r.width, h: r.height };
+  }
+  function drawStage(cv, opts) {
+    opts = opts || {};
+    const { ctx, w, h } = fitCanvas(cv);
+    ctx.clearRect(0, 0, w, h);
+    const aspect = S.aspect || 4 / 3;
+    let fw = w, fh = w / aspect;
+    if (fh > h) { fh = h; fw = h * aspect; }
+    const ox = (w - fw) / 2, oy = (h - fh) / 2;
+    const map = ([x, y]) => [ox + x * fw, oy + y * fh];
+    ctx.strokeStyle = 'rgba(255,255,255,.08)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 6]);
+    ctx.strokeRect(ox + 0.5, oy + 0.5, fw - 1, fh - 1);
+    ctx.setLineDash([]);
+    const k = Math.max(0.6, Math.min(1, fh / 360));
+    (S.hands || []).forEach((hd) => {
+      const color = opts.color || HAND_COLOR[hd.hand] || '#a3e635';
+      const P = hd.points.map(map);
+      ctx.lineCap = 'round';
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 14 * k;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3 * k;
+      ctx.beginPath();
+      CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); });
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#fff';
+      P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, ([4, 8, 12, 16, 20].includes(i) ? 4 : 2.6) * k, 0, Math.PI * 2); ctx.fill(); });
+      if (hd.pinch) {
+        const x = (P[4][0] + P[8][0]) / 2, y = (P[4][1] + P[8][1]) / 2;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2.5 * k;
+        ctx.beginPath(); ctx.arc(x, y, 13 * k, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (opts.labels !== false) {
+        ctx.font = '700 ' + Math.round(13 * k) + 'px ' + getComputedStyle(document.body).fontFamily;
+        ctx.fillStyle = color;
+        ctx.textAlign = 'center';
+        ctx.fillText(HAND_NAME[hd.hand] || '', P[0][0], P[0][1] + 24 * k);
+      }
+    });
+    return { w, h };
   }
 
   function toggleCamera() {
@@ -602,7 +687,8 @@
   const replaying = () => performance.now() < S.replayUntil;
 
   function onGesture(ev) {
-    const meta = GESTURE_META[ev.gesture] || (ev.gesture === 'both_palms' ? { icon: 'hands', text: '雙手張開' } : { icon: 'spark', text: ev.gesture });
+    const gm = gestureMeta(ev.gesture);
+    const meta = { icon: gm.icon, text: ev.name || gm.text };
     if (practice) practice.onEvent(ev);
     if (ev.practice) return; // 練習場：只是練習，不進紀錄
     if (ev.hand && !replaying()) meta.text = (ev.hand === 'left' ? '左手' : '右手') + meta.text;
@@ -670,8 +756,16 @@
   function handle(ev) {
     switch (ev.type) {
       case 'hello': S.replayUntil = performance.now() + 600; applyState(ev.state); break;
-      case 'camera': setCamera({ state: ev.state, message: ev.message }); break;
-      case 'detector': S.det = ev; S.detAt = performance.now(); if (practice) practice.onEvent(ev); break;
+      case 'camera':
+        setCamera({ state: ev.state, message: ev.message });
+        if (settings && settings.onEvent) settings.onEvent(ev);
+        break;
+      case 'detector':
+        S.det = ev; S.detAt = performance.now();
+        if (practice) practice.onEvent(ev);
+        if (settings && settings.onEvent) settings.onEvent(ev);
+        break;
+      case 'recording': if (settings && settings.onEvent) settings.onEvent(ev); break;
       case 'landmarks': S.points = ev.points; S.hands = ev.hands || []; if (ev.aspect) S.aspect = ev.aspect; break;
       case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
       case 'lock':
@@ -769,6 +863,7 @@
       if (layout.frame) layout.frame(now);
     }
     if (practice) practice.frame(now);
+    if (settings && settings.frame) settings.frame(now);
     requestAnimationFrame(frame);
   }
 
@@ -780,11 +875,11 @@
   }
   // ---------------------------------------------------------------- 練習場、手勢盒（practice.js）
   let practice = null;
-  function openPanel(name) {
+  function openPanel(name, opts) {
     if (!practice && window.GTPractice) practice = window.GTPractice(core);
     if (!practice) return;
     if (settings && settings.isOpen()) settings.close();
-    practice.open(name);
+    practice.open(name, opts);
   }
 
   // 設定畫面存檔後：server 會推 config 事件（畫面重畫），這裡只是把新的狀態補上
@@ -795,7 +890,7 @@
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
     openSettings, settingsSaved, iconImg, token, openPanel,
-    TYPE_LABEL, GESTURE_META, reduceMotion,
+    TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion,
   };
 
   // ---------------------------------------------------------------- 開始

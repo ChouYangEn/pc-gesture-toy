@@ -458,7 +458,7 @@ class Runtime:
         for e in self.engine.catalog():
             icon, glyph = registry.look(e["id"])
             out[e["id"]] = {"name": e["name"], "icon": icon, "glyph": glyph, "category": e["category"],
-                            "hands": e["hands"], "fires": e["fires"]}
+                            "hands": e["hands"], "fires": e["fires"], "clutch": e["clutch"]}
         return out
 
     def gesture_name(self, gesture: str) -> str:

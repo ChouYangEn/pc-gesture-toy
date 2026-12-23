@@ -131,9 +131,9 @@
       const binding = {};
       (cfg.bindings || []).forEach((b) => { binding[b.gesture] = b; });
       const rows = [{ icon: 'hand', title: '張開手掌停 ' + cfg.gestures.arm_hold + ' 秒', sub: '武裝；之後 ' + cfg.gestures.arm_window + ' 秒內的滑動才算', gesture: null }];
-      ['swipe_up', 'swipe_left', 'swipe_right', 'swipe_down'].forEach((g) => {
-        if (!binding[g]) return;
-        rows.push({ icon: core.GESTURE_META[g].icon, title: core.GESTURE_META[g].text, sub: binding[g].label, gesture: g });
+      Object.keys(binding).filter((g) => !/^(left|right)\./.test(g)).slice(0, 6).forEach((g) => {
+        const meta = core.gestureMeta(g);
+        rows.push({ icon: meta.icon, title: meta.text, sub: binding[g].label, gesture: g });
       });
       rows.forEach((r) => {
         const li = document.createElement('li');

@@ -81,3 +81,23 @@ def test_scripts_parse(js):
     r = subprocess.run(["node", "--check", str(js)], capture_output=True, text=True, encoding="utf-8",
                        shell=False, check=False)
     assert r.returncode == 0, r.stderr
+
+
+def test_scripts_use_the_canonical_gesture_names():
+    """手勢的正式名稱是手勢庫目錄的 id（motion.swipe_up）；舊名字只准出現在 app.js 的對照表裡。"""
+    for js in JS:
+        text = js.read_text(encoding="utf-8")
+        if js.name == "app.js":
+            text = re.sub(r"const OLD_NAMES = \{.*?\};", "", text, flags=re.S)
+        assert not re.search(r"'(swipe_(up|down|left|right)|both_palms)'", text), js.name
+
+
+def test_every_gesture_endpoint_the_pages_call_exists(client):
+    routes = {r.path for r in client.app.app.routes}
+    text = "".join(js.read_text(encoding="utf-8") for js in JS)
+    called = set(re.findall(r"'(/api/gestures/(?:record/[a-z]+))'", text))
+    assert called == {"/api/gestures/record/start", "/api/gestures/record/discard", "/api/gestures/record/cancel",
+                      "/api/gestures/record/finish"}
+    assert called <= routes
+    for verb in ("rename", "delete"):
+        assert f"'/{verb}'" in text and f"/api/gestures/custom/{{gid}}/{verb}" in routes

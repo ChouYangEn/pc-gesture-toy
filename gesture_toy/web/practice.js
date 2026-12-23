@@ -1,31 +1,30 @@
 // 練習場與手勢盒：兩個「大畫面」，共用一個 #practice 疊層。原生 JS，沒有框架。
 //
-//   window.GTPractice(core) → { open('practice'|'box'), close(), isOpen(), onKey(e), onEvent(ev), frame() }
+//   window.GTPractice(core) → { open('practice'|'box', {target}), close(), isOpen(), onKey(e), onEvent(ev), frame() }
 //
-// - 練習場：畫出兩隻手的骨架（只有座標，沒有影像）、每隻手現在的狀態（張開手掌…穩住 0.3s／已解鎖／上滑 ✓）、
-//   一步一步的練習（每個手勢做 3 次、計數、太慢太短的提示）。沒有鏡頭也能用「模擬」學流程。
-//   練習場開著時 server 只回報、不執行任何動作（runtime.handle_gesture）。
+// - 練習場：畫出兩隻手的骨架（只有座標，沒有影像）、每隻手現在的狀態，兩種練法：
+//   「一步一步」（解鎖、上滑、左揮、右揮、捏、雙手張開，每個做幾次、太慢太短的提示）、
+//   「任選一個手勢」（30 個內建＋自己錄的，挑一個照著說明比，數成功幾次）。
+//   右邊「手勢庫看到的」＝引擎的 snapshot：每隻手現在比的姿勢、五根手指伸直多少、停住的進度、武裝、拖曳、雙手。
+//   練習場開著時 server 會評估所有手勢，但只回報、不執行任何動作（runtime.handle_gesture）。
+//   沒有鏡頭也能用「模擬一次」學流程。
 // - 手勢盒：一顆球（[gesture_box] menu）的項目排成一格一格；食指尖是指標，停在哪一格就亮哪一格，捏一下＝執行
 //   （跟用滑鼠點一樣，走 POST /api/actions/{id}）。
 //
 // 設定檔來的字一律 textContent；innerHTML 只放 icons.js 的 SVG。
 'use strict';
 (function () {
-  const HAND_NAME = { left: '左手', right: '右手' };
-  const HAND_COLOR = { left: '#22d3ee', right: '#f472b6' };
-  const CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11],
-    [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
-  const GESTURE_TEXT = { swipe_up: '上滑', swipe_down: '下滑', swipe_left: '左揮', swipe_right: '右揮', both_palms: '雙手張開' };
+  const FINGERS = [['thumb', '拇'], ['index', '食'], ['middle', '中'], ['ring', '無'], ['pinky', '小']];
   const DRILL = [
     { key: 'arm', title: '解鎖', icon: 'hand', anim: 'arm', need: 3,
       how: '張開手掌（五指打開），對著鏡頭停住 0.5 秒：圈跑滿、變綠就是解鎖了。解鎖之後 2 秒內的滑動才算數。' },
-    { key: 'swipe_up', title: '上滑', icon: 'arrow-up', anim: 'up', need: 3,
+    { key: 'motion.swipe_up', title: '上滑', icon: 'arrow-up', anim: 'up', need: 3,
       how: '先解鎖，再把手由下往上快速滑一段：大約 1.5 個手掌遠、半秒內滑完。' },
-    { key: 'swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先解鎖，再快速往左揮。' },
-    { key: 'swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先解鎖，再快速往右揮。' },
+    { key: 'motion.swipe_left', title: '左揮', icon: 'arrow-left', anim: 'left', need: 3, how: '先解鎖，再快速往左揮。' },
+    { key: 'motion.swipe_right', title: '右揮', icon: 'arrow-right', anim: 'right', need: 3, how: '先解鎖，再快速往右揮。' },
     { key: 'pinch', title: '捏一下', icon: 'pinch', anim: 'pinch', need: 3,
       how: '拇指尖碰一下食指尖再放開。這是手勢盒裡的「點」。' },
-    { key: 'both_palms', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1,
+    { key: 'two.both_open', title: '雙手張開停住', icon: 'hands', anim: 'both', need: 1,
       how: '兩隻手都張開、一起停住 1 秒。平常它是手勢鎖（暫停所有手勢）；在練習場裡不會真的鎖。' },
   ];
   const MISS_TIP = {
@@ -33,18 +32,25 @@
     too_short: (d) => '再遠一點：大約 1.5 個手掌' + (d.distance ? '（這次只有需要的 ' + Math.round(d.distance * 100) + '%）' : '') + '。',
     diagonal: () => '斜掉了：直直地往上、往左或往右，不要斜著滑。',
   };
+  const FREE_NEED = 3;
 
   window.GTPractice = function (core) {
     const { S, $, ICON, api, toast } = core;
     const el = core.el;
+    const HAND_NAME = core.HAND_NAME;
+    const HAND_COLOR = core.HAND_COLOR;
     const root = $('#practice');
     const body = $('#pr-body');
     let mode = null;
+    let how = 'drill';         // drill＝一步一步｜free＝任選一個手勢
     let step = 0;
     let counts = {};
     let tip = '';
+    let target = null;         // 任選：練哪一個手勢（目錄的 id）
+    let catalog = null;        // GET /api/gestures 的 gestures
     let box = null;            // {tiles: [{a, el}], hover, hand}
     let lastPinch = 0;
+    let live = null;           // 「手勢庫看到的」那一塊的節點
 
     // ---------------------------------------------------------------- 共用
     function camOff() { return !core.camOn(); }
@@ -58,68 +64,28 @@
       n.append(b);
       return n;
     }
-    function fit(cv) {
-      const dpr = window.devicePixelRatio || 1;
-      const r = cv.getBoundingClientRect();
-      const w = Math.max(1, Math.round(r.width * dpr));
-      const h = Math.max(1, Math.round(r.height * dpr));
-      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-      const ctx = cv.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      return { ctx, w: r.width, h: r.height };
+    function libHand(name) {
+      return ((((S.det || {}).lib || {}).hands) || []).find((h) => h.hand === name) || null;
     }
-    // 整個畫面（不像狀態球那樣跟著手走）：等比例放進 canvas，置中
-    function frameMap(w, h) {
-      const aspect = S.aspect || 4 / 3;
-      let fw = w, fh = w / aspect;
-      if (fh > h) { fh = h; fw = h * aspect; }
-      const ox = (w - fw) / 2, oy = (h - fh) / 2;
-      return { map: ([x, y]) => [ox + x * fw, oy + y * fh], fw, fh, ox, oy };
-    }
-    function drawHands(ctx, w, h) {
-      const m = frameMap(w, h);
-      ctx.strokeStyle = 'rgba(255,255,255,.08)';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 6]);
-      ctx.strokeRect(m.ox + .5, m.oy + .5, m.fw - 1, m.fh - 1);
-      ctx.setLineDash([]);
-      (S.hands || []).forEach((hd) => {
-        const color = HAND_COLOR[hd.hand] || '#a3e635';
-        const P = hd.points.map(m.map);
-        ctx.lineCap = 'round';
-        ctx.shadowColor = color;
-        ctx.shadowBlur = 14;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); });
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = '#fff';
-        P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, [4, 8, 12, 16, 20].includes(i) ? 4 : 2.6, 0, Math.PI * 2); ctx.fill(); });
-        if (hd.pinch) { // 捏住：拇指與食指之間一圈光
-          const x = (P[4][0] + P[8][0]) / 2, y = (P[4][1] + P[8][1]) / 2;
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath(); ctx.arc(x, y, 13, 0, Math.PI * 2); ctx.stroke();
-        }
-        ctx.font = '700 13px ' + getComputedStyle(document.body).fontFamily;
-        ctx.fillStyle = color;
-        ctx.textAlign = 'center';
-        ctx.fillText(HAND_NAME[hd.hand] || '', P[0][0], P[0][1] + 24);
-      });
-    }
+    function gname(id) { return core.gestureMeta(id).text; }
     function handState(name) {
       const d = ((S.det || {}).hands || {})[name];
       const g = (S.config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
       const seen = (S.hands || []).find((x) => x.hand === name);
+      const lib = libHand(name);
       if (!seen) return { text: '沒看到', tone: 'off' };
       if (seen.pinch) return { text: '捏住', tone: 'pinch' };
-      if (!d) return { text: '看到了', tone: 'watching' };
-      if (d.state === 'arming') return { text: '張開手掌…穩住 ' + ((d.progress || 0) * g.arm_hold).toFixed(1) + 's', tone: 'arming' };
-      if (d.state === 'armed') return { text: '已解鎖 ' + (d.remaining || 0).toFixed(1) + 's：滑！', tone: 'armed' };
-      if (d.state === 'cooldown') return { text: '觸發！', tone: 'fired' };
+      if (d && d.state === 'arming') return { text: '張開手掌…穩住 ' + ((d.progress || 0) * g.arm_hold).toFixed(1) + 's', tone: 'arming' };
+      if (d && d.state === 'armed') return { text: '已解鎖 ' + (d.remaining || 0).toFixed(1) + 's：滑！', tone: 'armed' };
+      if (lib && lib.hold && !lib.hold.fired && lib.hold.progress < 1) {
+        return { text: gname(lib.hold.name) + ' 停住… ' + Math.round(lib.hold.progress * 100) + '%', tone: 'arming' };
+      }
+      if (lib && lib.pose) return { text: '看到：' + gname(lib.pose), tone: 'watching' };
       return { text: seen.open ? '張開手掌：停住就解鎖' : '看到了', tone: 'watching' };
+    }
+    function loadCatalog() {
+      if (catalog) return Promise.resolve(catalog);
+      return api('/api/gestures').then((g) => { catalog = g.gestures || []; return catalog; });
     }
 
     // ---------------------------------------------------------------- 練習場
@@ -150,12 +116,32 @@
       body.append(stage);
 
       const side = el('div', 'pr-side');
+      const tabs = el('div', 'set-seg pr-tabs');
+      tabs.setAttribute('role', 'radiogroup');
+      tabs.setAttribute('aria-label', '怎麼練');
+      [['drill', '一步一步', 'check'], ['free', '任選一個手勢', 'hand']].forEach(([k, label, icon]) => {
+        const b = el('button', 'set-seg-btn');
+        b.type = 'button';
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', how === k ? 'true' : 'false');
+        b.innerHTML = ICON(icon);
+        b.append(document.createTextNode(label));
+        b.addEventListener('click', () => { how = k; tip = ''; renderPractice(); });
+        tabs.append(b);
+      });
+      side.append(tabs);
+      if (how === 'free') renderFree(side); else renderDrill(side);
+      side.append(renderLive());
+      body.append(side);
+    }
+
+    function renderDrill(side) {
       const s = DRILL[step];
       if (!s) {
         const done = el('div', 'pr-card pr-done');
         const ic = el('span', 'pr-done-icon');
         ic.innerHTML = ICON('check');
-        done.append(ic, el('b', '', '全部練完了！'), el('p', 'pr-how', '手勢綁在「設定 → 手勢綁定」，想換成別的動作就去那裡。'));
+        done.append(ic, el('b', '', '全部練完了！'), el('p', 'pr-how', '試試「任選一個手勢」：30 個內建的都能練。綁動作在「設定 → 手勢」。'));
         const again = el('button', 'btn btn-primary', '再練一次');
         again.type = 'button';
         again.addEventListener('click', () => { step = 0; counts = {}; tip = ''; renderPractice(); });
@@ -170,30 +156,15 @@
         glyph.innerHTML = ICON(s.icon);
         hint.append(el('span', 'pr-hint-ring'), glyph);
         const n = counts[s.key] || 0;
-        const dots = el('div', 'pr-dots');
-        dots.setAttribute('aria-label', '完成 ' + n + ' / ' + s.need);
-        for (let i = 0; i < s.need; i++) dots.append(el('span', 'pr-dot' + (i < n ? ' is-on' : '')));
         const head = el('div', 'pr-card-head');
-        head.append(el('small', '', '第 ' + (step + 1) + ' 步，共 ' + DRILL.length + ' 步'), el('b', '', s.title), dots);
+        head.append(el('small', '', '第 ' + (step + 1) + ' 步，共 ' + DRILL.length + ' 步'), el('b', '', s.title), dots(n, s.need));
         const top = el('div', 'pr-card-top');
         top.append(hint, head);
-        card.append(top, el('p', 'pr-how', s.how));
-        const tipBox = el('div', 'pr-tip');
-        tipBox.id = 'pr-tip';
-        tipBox.setAttribute('role', 'status');
-        tipBox.textContent = tip;
-        tipBox.hidden = !tip;
-        card.append(tipBox);
+        let text = s.how;
+        if (s.key === 'two.both_open') text = text.replace('1 秒', (((S.config || {}).gestures || {}).both_hold || 1) + ' 秒');
+        card.append(top, el('p', 'pr-how', text), tipBox());
         const acts = el('div', 'pr-acts');
-        const sim = el('button', 'btn btn-small');
-        sim.type = 'button';
-        sim.innerHTML = ICON('spark');
-        sim.append('模擬一次');
-        sim.addEventListener('click', () => simulate(s));
-        const skip = el('button', 'btn btn-small btn-ghost', '跳過');
-        skip.type = 'button';
-        skip.addEventListener('click', () => { step += 1; tip = ''; renderPractice(); });
-        acts.append(sim, skip);
+        acts.append(simBtn(() => simulate(s)), smallBtn('跳過', 'btn-ghost', () => { step += 1; tip = ''; renderPractice(); }));
         card.append(acts);
         side.append(card);
       }
@@ -211,22 +182,179 @@
         list.append(li);
       });
       side.append(list);
-      body.append(side);
+    }
+
+    // 任選一個手勢：挑一個（分類、含自己錄的），照說明比；觸發一次＝一個點
+    function renderFree(side) {
+      const card = el('div', 'pr-card pr-free');
+      if (!catalog) {
+        card.append(el('p', 'pr-how', '讀取手勢清單…'));
+        side.append(card);
+        loadCatalog().then(() => { if (mode === 'practice' && how === 'free') renderPractice(); })
+          .catch((e) => toast('err', e.message));
+        return;
+      }
+      const g = catalog.find((x) => x.id === target) || catalog.find((x) => x.id === 'pose.thumbs_up') || catalog[0];
+      target = g.id;
+      const pick = el('select', 'set-input pr-pick');
+      pick.setAttribute('aria-label', '練哪一個手勢');
+      const groups = {};
+      catalog.forEach((x) => {
+        let og = groups[x.category];
+        if (!og) { og = el('optgroup'); og.label = x.category_label; groups[x.category] = og; pick.append(og); }
+        const o = el('option', '', (x.glyph ? x.glyph + ' ' : '') + x.name);
+        o.value = x.id;
+        og.append(o);
+      });
+      pick.value = g.id;
+      pick.addEventListener('change', () => { target = pick.value; tip = ''; renderPractice(); });
+      const hint = el('div', 'pr-hint pr-hint-emoji');
+      hint.setAttribute('aria-hidden', 'true');
+      hint.append(el('span', 'pr-hint-ring'), el('span', 'pr-hint-glyph', g.glyph || '✋'));
+      const n = counts['free:' + g.id] || 0;
+      const head = el('div', 'pr-card-head');
+      head.append(el('small', '', g.category_label + (g.clutch ? ' · 要先解鎖' : '') + (g.hands === 2 ? ' · 兩隻手' : '')),
+        el('b', '', g.name), dots(Math.min(n, FREE_NEED), FREE_NEED));
+      const top = el('div', 'pr-card-top');
+      top.append(hint, head);
+      card.dataset.anim = 'free';
+      card.append(pick, top, el('p', 'pr-how', g.how));
+      if (g.gate && !g.clutch) card.append(el('p', 'pr-note', '先比「' + gname(g.gate) + '」，再做這個動作。'));
+      if (!g.fires) card.append(el('p', 'pr-note', '連續的手勢：沒有「觸發」的那一下，看下面的數值（拖曳、縮放比例）在動就對了。'));
+      if (g.risk !== 'low' && g.risk_note) card.append(el('p', 'pr-note tone-' + g.risk, '誤觸風險' + g.risk_label + '：' + g.risk_note));
+      if (n >= FREE_NEED) card.append(el('p', 'pr-note tone-ok', '做到了 ' + n + ' 次 ✓ 想綁一個動作：設定 → 手勢 →「' + g.name + '」。'));
+      card.append(tipBox());
+      const acts = el('div', 'pr-acts');
+      const sim = simBtn(() => {
+        api('/api/gestures/' + encodeURIComponent(g.id) + '/simulate', {}).catch((e) => toast('err', e.message));
+      });
+      sim.disabled = !g.fires;
+      const next = smallBtn('下一個', 'btn-ghost', () => {
+        const i = catalog.findIndex((x) => x.id === g.id);
+        target = catalog[(i + 1) % catalog.length].id;
+        tip = '';
+        renderPractice();
+      });
+      acts.append(sim, next);
+      card.append(acts);
+      side.append(card);
+    }
+
+    // 手勢庫看到的：每隻手的姿勢、五根手指、停住的進度；雙手、拖曳、縮放
+    function renderLive() {
+      const wrap = el('div', 'pr-card pr-live');
+      wrap.append(el('small', 'pr-live-title', '手勢庫看到的'));
+      const cols = el('div', 'pr-live-cols');
+      live = { hands: {}, extra: el('div', 'pr-live-extra') };
+      ['left', 'right'].forEach((h) => {
+        const col = el('div', 'pr-live-hand');
+        col.style.setProperty('--c', HAND_COLOR[h]);
+        const name = el('b', 'pr-live-name', '—');
+        const bars = el('div', 'pr-fingers');
+        const fill = {};
+        FINGERS.forEach(([f, label]) => {
+          const b = el('span', 'pr-finger');
+          const bar = el('i');
+          b.append(bar, el('small', '', label));
+          bars.append(b);
+          fill[f] = bar;
+        });
+        const hold = el('div', 'pr-hold');
+        const holdBar = el('i');
+        const holdText = el('small', 'pr-hold-text', '');
+        hold.append(holdBar);
+        col.append(el('small', 'pr-live-side', HAND_NAME[h]), name, bars, hold, holdText);
+        cols.append(col);
+        live.hands[h] = { col, name, fill, holdBar, holdText };
+      });
+      wrap.append(cols, live.extra);
+      return wrap;
+    }
+    function updateLive() {
+      if (!live) return;
+      const lib = (S.det || {}).lib || {};
+      ['left', 'right'].forEach((h) => {
+        const n = live.hands[h];
+        const d = libHand(h);
+        const present = !!(d && d.present) && core.camOn();
+        n.col.classList.toggle('is-off', !present);
+        const meta = present && d.pose ? core.gestureMeta(d.pose) : null;
+        const text = !present ? '沒看到' : meta ? (meta.glyph ? meta.glyph + ' ' : '') + meta.text : '認不出來';
+        if (n.name.textContent !== text) n.name.textContent = text;
+        FINGERS.forEach(([f]) => {
+          const v = present && d.fingers ? d.fingers[f] || 0 : 0;
+          n.fill[f].style.height = Math.round(v * 100) + '%';
+          n.fill[f].dataset.tone = v >= 0.6 ? 'ext' : v <= 0.4 ? 'curl' : 'mid';
+        });
+        let p = 0;
+        let ht = '';
+        if (present && d.hold) { p = d.hold.progress; ht = gname(d.hold.name) + (d.hold.fired ? ' ✓' : ' 停住 ' + Math.round(p * 100) + '%'); }
+        else if (present && d.clutch && d.clutch.state === 'arming') { p = d.clutch.progress || 0; ht = '解鎖中 ' + Math.round(p * 100) + '%'; }
+        else if (present && d.clutch && d.clutch.state === 'armed') { p = 1; ht = '已解鎖：滑、推、拉'; }
+        else if (present && d.drag) ht = '拖曳 dx ' + d.drag.dx + ' · dy ' + d.drag.dy;
+        else if (present && d.pinched) ht = '捏住';
+        n.holdBar.style.width = Math.round(p * 100) + '%';
+        if (n.holdText.textContent !== ht) n.holdText.textContent = ht;
+      });
+      const extra = [];
+      (lib.two || []).forEach((t) => extra.push(gname(t.name) + ' ' + Math.round(t.progress * 100) + '%'));
+      if (lib.zoom) extra.push('雙手縮放 ×' + lib.zoom.ratio);
+      if (lib.last) extra.push('上一個：' + gname(lib.last.name) + (HAND_NAME[lib.last.hand] ? '（' + HAND_NAME[lib.last.hand] + '）' : ''));
+      const t = extra.join(' · ');
+      if (live.extra.textContent !== t) live.extra.textContent = t;
+    }
+
+    function dots(n, need) {
+      const d = el('div', 'pr-dots');
+      d.setAttribute('aria-label', '完成 ' + n + ' / ' + need);
+      for (let i = 0; i < need; i++) d.append(el('span', 'pr-dot' + (i < n ? ' is-on' : '')));
+      return d;
+    }
+    function tipBox() {
+      const tb = el('div', 'pr-tip');
+      tb.id = 'pr-tip';
+      tb.setAttribute('role', 'status');
+      tb.textContent = tip;
+      tb.hidden = !tip;
+      return tb;
+    }
+    function smallBtn(label, cls, onClick) {
+      const b = el('button', 'btn btn-small ' + (cls || ''), label);
+      b.type = 'button';
+      b.addEventListener('click', onClick);
+      return b;
+    }
+    function simBtn(onClick) {
+      const b = el('button', 'btn btn-small');
+      b.type = 'button';
+      b.innerHTML = ICON('spark');
+      b.append('模擬一次');
+      b.addEventListener('click', onClick);
+      return b;
     }
     function simulate(s) {
       if (s.key === 'arm') { count('arm', null, '解鎖', true); return; }
       if (s.key === 'pinch') { count('pinch', 'right', '捏', true); return; }
-      api('/api/gestures/' + s.key + '/simulate', {}).catch((e) => toast('err', e.message));
+      api('/api/gestures/' + encodeURIComponent(s.key) + '/simulate', {}).catch((e) => toast('err', e.message));
     }
     function count(key, hand, text, simulated) {
-      showFlash((hand ? HAND_NAME[hand] + ' ' : '') + text + ' ✓' + (simulated ? '（模擬）' : ''), hand);
+      const label = (hand ? HAND_NAME[hand] + ' ' : '') + text + ' ✓' + (simulated ? '（模擬）' : '');
+      showFlash(label, hand);
+      if (how === 'free') {
+        if (key !== target) return;
+        counts['free:' + key] = (counts['free:' + key] || 0) + 1;
+        tip = '';
+        renderPractice();
+        showFlash(label, hand);
+        return;
+      }
       const s = DRILL[step];
       if (!s || s.key !== key) return;
       counts[key] = (counts[key] || 0) + 1;
       tip = '';
       if (counts[key] >= s.need) step += 1;
       renderPractice();
-      showFlash((hand ? HAND_NAME[hand] + ' ' : '') + text + ' ✓' + (simulated ? '（模擬）' : ''), hand);
+      showFlash(label, hand);
     }
     function showFlash(text, hand) {
       const f = $('#pr-flash');
@@ -241,6 +369,7 @@
       $('#pr-title').textContent = '手勢盒';
       root.classList.add('is-box');
       body.textContent = '';
+      live = null;
       const cfg = S.config;
       const menuId = (cfg.gesture_box || {}).menu;
       const menu = cfg.actions[menuId];
@@ -323,10 +452,10 @@
       if (!mode) return;
       if (mode === 'practice') {
         if (ev.type === 'gesture') {
-          count(ev.gesture, ev.hand || null, GESTURE_TEXT[ev.gesture] || ev.gesture, ev.source === 'simulate');
+          count(ev.gesture, ev.hand || null, ev.name || gname(ev.gesture), ev.source === 'simulate');
         } else if (ev.type === 'detector') {
-          (ev.hand_events || []).forEach((h) => { if (h.kind === 'armed') count('arm', h.hand, '已解鎖', false); });
-        } else if (ev.type === 'pinch' && ev.down) {
+          (ev.hand_events || []).forEach((h) => { if (h.kind === 'armed' && how === 'drill') count('arm', h.hand, '已解鎖', false); });
+        } else if (ev.type === 'pinch' && ev.down && how === 'drill') {
           count('pinch', ev.hand, '捏', false);
         } else if (ev.type === 'miss') {
           const f = MISS_TIP[ev.reason];
@@ -350,9 +479,7 @@
       if (mode === 'box') { boxFrame(); return; }
       const cv = $('#pr-canvas');
       if (!cv) return;
-      const { ctx, w, h } = fit(cv);
-      ctx.clearRect(0, 0, w, h);
-      drawHands(ctx, w, h);
+      core.drawStage(cv);
       ['left', 'right'].forEach((hn) => {
         const chip = $('#pr-chip-' + hn);
         if (!chip) return;
@@ -360,12 +487,14 @@
         if (chip.lastChild.textContent !== st.text) chip.lastChild.textContent = st.text;
         chip.dataset.tone = st.tone;
       });
+      updateLive();
       const lock = $('#pr-lock');
       if (lock) lock.hidden = !S.locked;
     }
 
     // ---------------------------------------------------------------- 開關
-    function open(m) {
+    function open(m, opts) {
+      opts = opts || {};
       mode = m === 'box' ? 'box' : 'practice';
       root.hidden = false;
       root.classList.remove('is-leaving');
@@ -373,13 +502,19 @@
       root.classList.add('is-in');
       document.body.classList.add('has-practice');
       api('/api/ui/panel', { panel: mode }).catch(() => {});
-      if (mode === 'practice') { step = 0; counts = {}; tip = ''; renderPractice(); } else renderBox();
+      catalog = null; // 每次打開重讀（可能剛錄了一個新的）
+      if (mode === 'practice') {
+        step = 0; counts = {}; tip = '';
+        if (opts.target) { how = 'free'; target = opts.target; }
+        renderPractice();
+      } else renderBox();
       setTimeout(() => { const b = $('#pr-close'); if (b) b.focus({ preventScroll: true }); }, 60);
     }
     function close() {
       if (!mode) return;
       mode = null;
       box = null;
+      live = null;
       root.classList.remove('is-in');
       root.classList.add('is-leaving');
       document.body.classList.remove('has-practice');
@@ -390,7 +525,7 @@
     return {
       open, close, frame, onEvent,
       isOpen: () => !!mode,
-      refresh() { if (mode === 'box') renderBox(); else if (mode === 'practice') renderPractice(); },
+      refresh() { if (mode === 'box') renderBox(); else if (mode === 'practice') { catalog = null; renderPractice(); } },
       onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } },
     };
   };

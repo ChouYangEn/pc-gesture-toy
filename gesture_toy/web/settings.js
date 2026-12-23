@@ -2,7 +2,7 @@
 //
 //   window.GTSettings(core) → { open({view, edit, focus}), close(), isOpen(), onKey(e) }
 //
-// 跟 server 講話只有 /api/settings*（讀、寫、匯入匯出、備份、圖示、選檔）與 /api/gestures（能綁的手勢清單）。
+// 跟 server 講話只有 /api/settings*（讀、寫、匯入匯出、備份、圖示、選檔）與 /api/gestures*（手勢目錄、錄自訂手勢）。
 // 寫入一律是「一串修改」（ops）＋讀到的版本（rev）；server 用跟讀檔同一個驗證器檢查，不合格就整批不寫，
 // 把問題列表回來，這裡原樣顯示。這個畫面**不執行任何東西**：「存檔並試跑」＝先存，再用 id 跑（POST /api/actions/{id}）。
 //
@@ -46,7 +46,7 @@
     let snap = null;          // GET /api/settings
     let byId = {};            // id → 設定檔裡的那一張表（原樣）
     let stack = [];           // [{view, …}]，最後一個是現在的畫面
-    let gestures = null;      // GET /api/gestures
+    let gestures = null;      // GET /api/gestures（目錄、綁定、參數、錄製狀態）；null＝要重新讀
     let profiles = null;      // GET /api/settings/profiles
     let recording = null;     // 正在錄快捷鍵：{onKeys}
     let openNow = false;
@@ -247,7 +247,8 @@
       foot.hidden = true;
       backBtn.hidden = stack.length <= 1;
       root.dataset.view = v.view;
-      const views = { home: viewHome, menu: viewMenu, edit: viewEdit, icons: viewIcons, bindings: viewBindings,
+      const views = { home: viewHome, menu: viewMenu, edit: viewEdit, icons: viewIcons, bindings: viewGestures,
+        gestures: viewGestures, gesture: viewGesture, record: viewRecord,
         data: viewData, importPreview: viewImport, loose: viewLoose, shell: viewShell };
       (views[v.view] || viewHome)(v);
       body.classList.remove('slide-fwd', 'slide-back');
@@ -277,7 +278,7 @@
       body.append(section('更多'));
       const more = el('div', 'set-list set-links');
       more.append(
-        linkRow('hand', '手勢綁定', '哪個手勢做什麼（可以分左右手）', () => go({ view: 'bindings' })),
+        linkRow('hand', '手勢', '30 個內建＋自己錄的：綁動作、分左右手、門檻、錄新的', () => go({ view: 'gestures' })),
         linkRow('sidebar', '浮動與收起', '貼在右邊、滑鼠碰邊緣展開、系統匣', () => go({ view: 'shell' })),
         linkRow('download', '匯入／匯出、備份', '分享一整組、還原到之前的樣子', () => go({ view: 'data' })),
       );
@@ -956,56 +957,452 @@
       setTimeout(() => search.focus(), 60);
     }
 
-    // ---------------------------------------------------------------- 手勢綁定
-    function viewBindings() {
-      setTitle('手勢綁定');
-      if (!gestures) {
-        body.append(note('讀取中…'));
-        api('/api/gestures').then((g) => { gestures = g; render(); }).catch((e) => toast('err', e.message));
-        return;
-      }
-      body.append(note('一個手勢一個動作。「分左右手」可以讓左手、右手的同一個手勢做不同的事；沒分＝哪隻手都可以。'));
-      const options = [['', '（不綁）']]
+    // ---------------------------------------------------------------- 手勢：30 個內建＋自己錄的（GET /api/gestures）
+    // 一列一個手勢（照分類）→ 點進去：綁哪個動作（分左右手）、試試、參數（門檻）、自己錄的改名／刪除。
+    // 錄新的手勢是一步一步的（viewRecord）：要開著鏡頭，錄的時候手勢不會觸發任何動作。
+    const CAT_COLOR = { static: '#8b5cf6', motion: '#22d3ee', two: '#f472b6', custom: '#fbbf24' };
+    const RISK_TONE = { low: 'ok', medium: 'warn', high: 'err' };
+    const PARAM_NAME = {
+      hold: '停住幾秒', cooldown: '觸發後冷卻（秒）', distance: '至少滑多遠（手掌）', min_distance: '最短距離（畫面高）',
+      time: '要在幾秒內做完', axis_ratio: '方向要多直（倍）', blur_ratio: '模糊時走幾成就算', ratio: '變大／變小幾倍',
+      max_shift: '最多橫移（手掌）', min_turn: '至少轉幾度', min_radius: '圈最小（手掌）', roundness: '要多圓（0～1）',
+      min_time: '最快幾秒', max_time: '最慢幾秒', amplitude: '揮多大（手掌）', reversals: '來回幾次', window: '在幾秒內',
+      confirm: '確認（秒）', release: '放開多久算結束（秒）', min_cutoff: '平滑 min_cutoff', beta: '平滑 beta',
+      min_change: '至少多幾個手掌',
+    };
+    const MAIN_PARAMS = ['hold', 'cooldown', 'distance', 'time', 'amplitude', 'reversals', 'min_turn', 'ratio', 'window'];
+    let gfilter = 'all';
+
+    function loadGestures() { return api('/api/gestures').then((g) => { gestures = g; return g; }); }
+    function gestureById(id) { return ((gestures || {}).gestures || []).find((g) => g.id === id) || null; }
+    function handName(h) { return h === 'left' ? '左手' : '右手'; }
+    function bindingParts(id) {
+      const b = snap.bindings || {};
+      const out = [];
+      if (b[id]) out.push('→ ' + labelOf(b[id]));
+      ['left', 'right'].forEach((h) => { if (b[h + '.' + id]) out.push(handName(h) + ' → ' + labelOf(b[h + '.' + id])); });
+      return out;
+    }
+    function boundIds() { return new Set(Object.keys(snap.bindings || {}).map((k) => k.replace(/^(left|right)\./, ''))); }
+    function actionOptions(empty) {
+      return [['', empty || '（不綁）']]
         .concat((snap.builtin || []).map((b) => [b.id, b.label, 'GestureToy']))
         .concat(snap.launcher.filter((id) => byId[id]).map((id) => [id, byId[id].label, '右邊的球']))
         .concat(Object.values(byId).filter((a) => !snap.launcher.includes(a.id)).map((a) => [a.id, a.label + '（' + (TYPE_NAME[a.type] || a.type) + '）', '其他動作']));
-      const groups = {};
-      (gestures.gestures || []).forEach((g) => { (groups[g.group] = groups[g.group] || []).push(g); });
-      Object.entries(groups).forEach(([group, list]) => {
-        body.append(section(group));
-        const ul = el('ol', 'set-list');
-        list.forEach((g) => {
-          const li = el('li', 'set-item set-bind');
-          const o = el('span', 'set-orb is-plain');
-          o.innerHTML = ICON(window.GTIcons.has(g.icon) ? g.icon : 'hand');
-          const t = el('span', 'set-item-text');
-          t.append(el('b', '', g.label), el('small', '', g.hint || g.name));
-          const sel = select(options, snap.bindings[g.name] || '');
-          sel.setAttribute('aria-label', g.label + ' 綁到');
-          sel.addEventListener('change', () => save([{ op: 'set_bindings', bindings: { [g.name]: sel.value || null } }],
-            sel.value ? g.label + ' → ' + labelOf(sel.value) : g.label + '：不綁了').then(() => render()));
-          const tryBtn = btn('試試', 'btn-small', () => api('/api/gestures/' + encodeURIComponent(g.name) + '/simulate', {}).catch((e) => toast('err', e.message)));
-          li.append(o, t, tryBtn, sel);
-          ul.append(li);
-          if (!g.two_hands) {
-            const split = gestures.hands.some((h) => snap.bindings[h + '.' + g.name]);
-            const det = el('details', 'set-hands');
-            det.open = split;
-            det.append(el('summary', '', '分左右手'));
-            gestures.hands.forEach((h) => {
-              const key = h + '.' + g.name;
-              const hs = select([['', '（跟上面一樣）']].concat(options.slice(1)), snap.bindings[key] || '');
-              hs.addEventListener('change', () => save([{ op: 'set_bindings', bindings: { [key]: hs.value || null } }],
-                (h === 'left' ? '左手' : '右手') + g.label + (hs.value ? ' → ' + labelOf(hs.value) : '：跟著上面')).then(() => render()));
-              det.append(field(h === 'left' ? '左手' : '右手', hs));
-            });
-            const li2 = el('li', 'set-hands-row');
-            li2.append(det);
-            ul.append(li2);
-          }
+    }
+    function gestureOrb(g, big) {
+      const o = el('span', 'set-orb set-gorb' + (big ? ' is-big' : ''));
+      o.style.setProperty('--c', CAT_COLOR[g.category] || '#8b5cf6');
+      o.append(el('span', 'set-orb-icon is-emoji', g.glyph || '✋'));
+      return o;
+    }
+    function tag(text, tone) { return el('span', 'set-tag' + (tone ? ' tone-' + tone : ''), text); }
+    function practiceThis(id) { close(); core.openPanel('practice', { target: id }); }
+    function simulateGesture(key) {
+      api('/api/gestures/' + encodeURIComponent(key) + '/simulate', {})
+        .then((r) => toast(r.action ? 'ok' : 'info', r.action ? '試了：' + labelOf(r.action) : '這個手勢還沒綁動作'))
+        .catch((e) => toast('err', e.message));
+    }
+
+    function viewGestures() {
+      setTitle('手勢');
+      if (!gestures) {
+        body.append(note('讀取中…'));
+        loadGestures().then(() => render()).catch((e) => toast('err', e.message));
+        return;
+      }
+      const all = gestures.gestures || [];
+      const bound = boundIds();
+      const intro = el('div', 'set-card set-intro');
+      intro.append(el('b', '', all.length + ' 個手勢可以綁：30 個內建＋你自己錄的'),
+        el('small', '', '只有綁了動作的手勢會被偵測（綁得少、誤觸少）。點一個手勢：綁動作、分左右手、調門檻、試試。'));
+      const acts = el('div', 'set-row');
+      const rec = btn('錄一個自己的手勢', 'btn-small btn-primary', () => go({ view: 'record' }), 'plus');
+      rec.disabled = readonly();
+      acts.append(rec, btn('練習場', 'btn-small', () => practiceThis(null), 'target'));
+      intro.append(acts);
+      body.append(intro);
+      (gestures.custom_errors || []).forEach((e) => body.append(note('讀不了的自訂手勢（跳過了）：' + e, 'warn')));
+      const dangling = Object.keys(snap.bindings || {}).filter((k) => /(^|\.)custom\./.test(k) && !gestureById(k.replace(/^(left|right)\./, '')));
+      if (dangling.length) {
+        const n = note('設定檔綁了找不到的自訂手勢：' + dangling.join('、') + '（檔案被刪了？）', 'warn');
+        const fix = btn('拿掉這些綁定', 'btn-small', () => {
+          const b = {};
+          dangling.forEach((k) => { b[k] = null; });
+          save([{ op: 'set_bindings', bindings: b }], '拿掉了').then(() => render());
         });
-        body.append(ul);
+        fix.disabled = readonly();
+        const r = el('div', 'set-row');
+        r.append(fix);
+        n.append(r);
+        body.append(n);
+      }
+      const filters = [['all', '全部 ' + all.length], ['bound', '已綁 ' + bound.size]]
+        .concat((gestures.categories || []).map((c) => [c.id, c.label + ' ' + all.filter((g) => g.category === c.id).length]));
+      const seg = segmented(filters, gfilter, (k) => { gfilter = k; drawList(); }, '顯示哪些手勢');
+      seg.classList.add('set-filter');
+      body.append(seg);
+      const wrap = el('div', 'set-glist');
+      body.append(wrap);
+      function drawList() {
+        wrap.textContent = '';
+        let shown = 0;
+        (gestures.categories || []).forEach((c) => {
+          const list = all.filter((g) => g.category === c.id && (gfilter === 'all' || gfilter === c.id || (gfilter === 'bound' && bound.has(g.id))));
+          if (!list.length) {
+            if (c.id === 'custom' && (gfilter === 'all' || gfilter === 'custom')) {
+              wrap.append(section(c.label));
+              wrap.append(note('還沒有自己錄的手勢。按上面的「錄一個自己的手勢」：比 5 次、存起來，就能跟內建的一樣綁動作。'));
+            }
+            return;
+          }
+          shown += list.length;
+          wrap.append(section(c.label, el('span', 'set-count', list.length + ' 個')));
+          const ul = el('ol', 'set-list');
+          list.forEach((g) => ul.append(gestureRow(g, bound.has(g.id))));
+          wrap.append(ul);
+        });
+        if (!shown && gfilter === 'bound') wrap.append(note('還沒有綁任何手勢。點一個手勢，選它要做的事。'));
+      }
+      drawList();
+    }
+    function gestureRow(g, isBound) {
+      const li = el('li', 'set-item set-gesture' + (isBound ? ' is-bound' : ''));
+      li.dataset.id = g.id;
+      const main = el('button', 'set-item-main');
+      main.type = 'button';
+      const t = el('span', 'set-item-text');
+      const parts = bindingParts(g.id);
+      const sub = parts.length ? parts.join(' · ') : (!g.bindable ? '連續的手勢：給縮放、拖曳用，不能綁' : g.how);
+      t.append(el('b', '', g.name), el('small', '', sub));
+      main.append(gestureOrb(g), t);
+      if (g.risk !== 'low') main.append(tag('誤觸：' + g.risk_label, RISK_TONE[g.risk]));
+      const chev = el('span', 'set-chev');
+      chev.innerHTML = ICON('chevron');
+      main.append(chev);
+      main.addEventListener('click', () => go({ view: 'gesture', id: g.id }));
+      li.append(main);
+      return li;
+    }
+
+    // 綁定：揮手這種誤觸風險高、又不用先武裝的，綁之前先問一次
+    function bindGesture(g, key, value, sel) {
+      const label = (key.startsWith('left.') ? '左手' : key.startsWith('right.') ? '右手' : '') + g.name;
+      const doIt = () => save([{ op: 'set_bindings', bindings: { [key]: value || null } }],
+        value ? label + ' → ' + labelOf(value) : label + '：不綁了').then(() => loadGestures()).then(() => render());
+      if (value && g.risk === 'high' && !g.clutch) {
+        const m = core.modal({
+          title: '「' + g.name + '」很容易誤觸', icon: 'shield', tone: 'warn',
+          body: [el('p', 'modal-text', g.risk_note || '誤觸風險高。'),
+            el('p', 'modal-note', '它不用先張開手掌武裝：任何時候比到都會觸發。只綁不怕被誤觸的動作（叫出選單、手勢鎖），不要綁關機、刪除這類的。')],
+          actions: [{ label: '取消', onClick: () => { m.close(); if (sel) sel.value = (snap.bindings || {})[key] || ''; } },
+            { label: '還是要綁', primary: true, onClick: () => { m.close(); doIt(); } }],
+        });
+        return;
+      }
+      doIt();
+    }
+
+    function viewGesture(v) {
+      if (!gestures) {
+        body.append(note('讀取中…'));
+        loadGestures().then(() => render()).catch((e) => toast('err', e.message));
+        return;
+      }
+      const g = gestureById(v.id);
+      if (!g) { go(null, 'back'); return; }
+      setTitle(g.name);
+      const head = el('div', 'set-card set-menu-head set-ghead');
+      const t = el('div', 'set-item-text');
+      const meta = [g.category_label, g.two_hands ? '兩隻手' : '一隻手', g.clutch ? '要先武裝' : '', g.fires ? '' : '連續'].filter(Boolean).join(' · ');
+      t.append(el('b', '', g.name), el('small', '', meta));
+      const tags = el('div', 'set-tags');
+      tags.append(tag('誤觸風險：' + g.risk_label, RISK_TONE[g.risk]), tag(g.evaluated ? '正在偵測' : '沒在偵測（沒綁）', g.evaluated ? 'ok' : ''));
+      t.append(tags);
+      head.append(gestureOrb(g, true), t);
+      body.append(head);
+      body.append(el('p', 'set-how', g.how));
+      const facts = [];
+      const arm = (S().config || {}).gestures || { arm_hold: 0.5, arm_window: 2 };
+      if (g.clutch) facts.push('為什麼要先武裝（張開手掌停住 ' + arm.arm_hold + ' 秒）：抓頭、拿杯子這種動作才不會誤觸；武裝後 ' + arm.arm_window + ' 秒內做才算。');
+      if (g.gate && !g.clutch) facts.push('要先比「' + core.gestureMeta(g.gate).text + '」。');
+      if (g.uses) facts.push('建議用途：' + g.uses);
+      facts.forEach((f) => body.append(el('small', 'set-help set-fact', f)));
+      if (g.risk_note) body.append(note((g.risk === 'high' ? '誤觸風險高：' : g.risk === 'medium' ? '要注意：' : '') + g.risk_note, g.risk === 'low' ? '' : 'warn'));
+
+      body.append(section('綁哪個動作'));
+      if (!g.bindable) {
+        body.append(note('這是連續的手勢：只送位置、比例，沒有「觸發」的那一下，所以不能綁動作。在練習場看得到它的數值。'));
+      } else {
+        const sel = select(actionOptions(), (snap.bindings || {})[g.id] || '');
+        sel.disabled = readonly();
+        sel.setAttribute('aria-label', g.name + ' 綁到');
+        sel.addEventListener('change', () => bindGesture(g, g.id, sel.value, sel));
+        body.append(field(g.two_hands ? '兩隻手一起比' : '哪隻手都可以', sel,
+          g.two_hands ? '雙手手勢不分左右手。' : '左手、右手要做不同的事：打開下面的「分左右手」。'));
+        if (!g.two_hands) {
+          const split = ['left', 'right'].some((h) => (snap.bindings || {})[h + '.' + g.id]);
+          const det = el('details', 'set-hands set-hands-wide');
+          det.open = split;
+          det.append(el('summary', '', '分左右手'));
+          const row = el('div', 'set-row-2');
+          ['left', 'right'].forEach((h) => {
+            const key = h + '.' + g.id;
+            const hs = select(actionOptions('（跟上面一樣）'), (snap.bindings || {})[key] || '');
+            hs.disabled = readonly();
+            hs.addEventListener('change', () => bindGesture(g, key, hs.value, hs));
+            row.append(field(handName(h), hs));
+          });
+          det.append(row);
+          body.append(det);
+        }
+      }
+      const tryRow = el('div', 'set-row');
+      if (g.bindable) tryRow.append(btn('試試（不用開鏡頭）', 'btn-small', () => simulateGesture(g.id), 'spark'));
+      tryRow.append(btn('到練習場練這個', 'btn-small', () => practiceThis(g.id), 'target'));
+      body.append(tryRow);
+
+      const keys = Object.keys(g.limits || {});
+      if (keys.length) {
+        body.append(section('參數', el('span', 'set-count', '空白＝用預設')));
+        const mine = (snap.params || {})[g.id] || {};
+        const inputs = {};
+        const errBox = el('div', 'set-errors');
+        errBox.hidden = true;
+        const mk = (k) => {
+          const [lo, hi] = g.limits[k];
+          const i = input(mine[k] !== undefined ? mine[k] : '', String(g.effective[k] !== undefined ? g.effective[k] : g.params[k]), 'number');
+          i.min = String(lo);
+          i.max = String(hi);
+          i.step = hi - lo >= 20 ? '1' : '0.05';
+          i.disabled = readonly();
+          inputs[k] = i;
+          const eff = g.effective[k];
+          const help = '預設 ' + g.params[k] + (eff !== undefined && eff !== g.params[k] && mine[k] === undefined ? '（設定檔的 [gestures] 改成 ' + eff + '）' : '') + ' · ' + lo + '～' + hi;
+          return field(PARAM_NAME[k] || k, i, help);
+        };
+        const main = keys.filter((k) => MAIN_PARAMS.includes(k));
+        const rest = keys.filter((k) => !MAIN_PARAMS.includes(k));
+        const grid = el('div', 'set-row-2 set-params');
+        main.forEach((k) => grid.append(mk(k)));
+        body.append(grid);
+        if (rest.length) {
+          const adv = el('details', 'set-adv');
+          adv.append(el('summary', '', '進階（' + rest.length + '）'));
+          const g2 = el('div', 'set-row-2 set-params');
+          rest.forEach((k) => g2.append(mk(k)));
+          adv.append(g2);
+          body.append(adv);
+        }
+        const saveParams = (reset) => {
+          const values = {};
+          keys.forEach((k) => {
+            const raw = reset ? '' : String(inputs[k].value).trim();
+            if (raw === '' && mine[k] === undefined) return;
+            values[k] = raw === '' ? null : Number(raw);
+          });
+          if (!Object.keys(values).length) { toast('info', reset ? '本來就是預設' : '沒有改什麼'); return; }
+          save([{ op: 'set_gesture_params', gesture: g.id, values }], reset ? '回到預設了' : '參數存好了', errBox)
+            .then((ok) => { if (ok) loadGestures().then(() => render()); });
+        };
+        const r = el('div', 'set-row');
+        const sb = btn('儲存參數', 'btn-small btn-primary', () => saveParams(false), 'check');
+        const rb = btn('回到預設', 'btn-small btn-ghost', () => saveParams(true), 'refresh');
+        sb.disabled = rb.disabled = readonly();
+        r.append(sb, rb);
+        body.append(r, errBox);
+      }
+
+      if (g.custom) {
+        body.append(section('你錄的手勢'));
+        const when = g.custom.created ? new Date(g.custom.created).toLocaleDateString('zh-TW') : '';
+        body.append(el('small', 'set-help set-fact', (g.custom.kind === 'pose' ? '靜態姿勢' : '動作') + ' · 錄了 ' + g.custom.samples + ' 次' + (when ? ' · ' + when : '')
+          + ' · 存在 ' + (gestures.custom_folder || 'gestures') + '（只有從 21 個點算出來的數字，沒有影像）'));
+        const name = input(g.name, '名字');
+        name.maxLength = 24;
+        const rn = btn('改名', 'btn-small', () => {
+          api('/api/gestures/custom/' + encodeURIComponent(g.id.slice(7)) + '/rename', { name: name.value })
+            .then(() => { toast('ok', '改好了'); return loadGestures(); }).then(() => render()).catch((e) => toast('err', e.message));
+        }, 'pencil');
+        const row = el('div', 'set-row');
+        row.append(name, rn);
+        body.append(field('名字', row));
+        const del = btn('刪除這個手勢', 'btn-small btn-danger', () => deleteCustom(g), 'trash');
+        del.disabled = readonly();
+        body.append(del);
+      }
+      const foot2 = el('small', 'set-help set-fact');
+      foot2.append(document.createTextNode('設定檔裡寫 '));
+      foot2.append(el('code', 'set-code', g.id));
+      if ((g.aliases || []).length) foot2.append(document.createTextNode('（舊名字 ' + g.aliases.join('、') + ' 也認得）'));
+      if (!g.two_hands && g.bindable) foot2.append(document.createTextNode('；只綁一隻手：前面加 left. 或 right.'));
+      body.append(foot2);
+    }
+    function deleteCustom(g) {
+      const keys = Object.keys(snap.bindings || {}).filter((k) => k.replace(/^(left|right)\./, '') === g.id);
+      const lines = [el('p', 'modal-text', '「' + g.name + '」的檔案會刪掉，之後不會再認得這個手勢。')];
+      if (keys.length) lines.push(el('p', 'modal-note', '它綁著 ' + keys.map((k) => labelOf(snap.bindings[k])).join('、') + '：綁定會一起拿掉。'));
+      const m = core.modal({
+        title: '刪除「' + g.name + '」？', icon: 'trash', tone: 'err', body: lines,
+        actions: [{ label: '取消' }, { label: '刪除', danger: true, onClick: () => {
+          m.close();
+          api('/api/gestures/custom/' + encodeURIComponent(g.id.slice(7)) + '/delete', {}).then(() => {
+            const ops = [];
+            if (keys.length) { const b = {}; keys.forEach((k) => { b[k] = null; }); ops.push({ op: 'set_bindings', bindings: b }); }
+            const p = (snap.params || {})[g.id];
+            if (p) { const vals = {}; Object.keys(p).forEach((k) => { vals[k] = null; }); ops.push({ op: 'set_gesture_params', gesture: g.id, values: vals }); }
+            return ops.length && !readonly() ? save(ops) : true;
+          }).then(() => loadGestures()).then(() => { toast('ok', '刪掉了'); go(null, 'back'); })
+            .catch((e) => toast('err', '刪不了：' + e.message));
+        } }],
       });
+    }
+
+    // ---------------------------------------------------------------- 錄一個自己的手勢（一步一步）
+    // 表單（靜態姿勢／動作、名字、幾次）→ 錄（鏡頭看你的手：停住…第 3/5 次 OK…）→ 完成（存檔）或被拒絕（跟哪個太像）。
+    // 狀態在 server（引擎的 recorder），這裡只畫：每一格的 detector 事件帶著 lib.recording。
+    function S() { return core.S; }
+    function liveRec() { return ((S().det || {}).lib || {}).recording || null; }
+    function camWatching() { return (S().camera || {}).state === 'watching'; }
+    function viewRecord(v) {
+      setTitle('錄一個自己的手勢');
+      if (!v.stage) v.stage = liveRec() || (gestures && gestures.recording) ? 'live' : 'form';
+      if (v.stage === 'saved') { recordSaved(v); return; }
+      if (v.stage === 'live') { recordLive(v); return; }
+      recordForm(v);
+    }
+    function recordForm(v) {
+      if (!v.form) v.form = { kind: 'pose', name: '', samples: 5, start: 'still' };
+      const f = v.form;
+      body.append(note('比 5 次同一個手勢，GestureToy 從你的手學會它；之後就能跟內建的一樣綁動作。只存從 21 個點算出來的數字，不存影像。'));
+      if (!camWatching()) {
+        const n = note('鏡頭沒開：錄自訂手勢要看得到你的手。打開鏡頭再錄；不想開鏡頭的話，可以先到練習場用「模擬一次」看內建手勢怎麼比。', 'warn');
+        const r = el('div', 'set-row');
+        r.append(btn('開鏡頭', 'btn-small btn-primary', () => core.toggleCamera(), 'camera'), btn('練習場（模擬）', 'btn-small', () => practiceThis(null), 'target'));
+        n.append(r);
+        body.append(n);
+      }
+      body.append(section('要錄什麼'));
+      const kinds = segmented([['pose', '靜態姿勢', 'hand'], ['motion', '一個動作', 'refresh']], f.kind, (k) => { f.kind = k; render(); }, '要錄什麼');
+      body.append(kinds);
+      body.append(el('small', 'set-help set-fact', f.kind === 'pose'
+        ? '手比一個形狀停住（例如爪子、食指＋中指＋大拇指）。每次停住 0.4 秒後自動錄 1 秒；每一次換個角度或距離。'
+        : '一個有形狀的動作（打勾、Z、三角形）：先停住，做完再停住。直線就是內建的滑動，會被拒絕。'));
+      const name = input(f.name, '例如：爪子、打勾');
+      name.maxLength = 24;
+      name.addEventListener('input', () => { f.name = name.value; });
+      body.append(field('名字', name, '畫面上、紀錄裡顯示的名字（之後可以改）。'));
+      body.append(field('錄幾次', segmented([[3, '3 次'], [5, '5 次（建議）'], [8, '8 次']], f.samples, (k) => { f.samples = k; }, '錄幾次'),
+        '次數多、角度多，之後換個姿勢坐也認得；至少 3 次才能完成。'));
+      if (f.kind === 'motion') {
+        body.append(field('怎麼開始', segmented([['still', '手先停住'], ['clutch', '先張開手掌武裝']], f.start, (k) => { f.start = k; }, '怎麼開始'),
+          '「先張開手掌武裝」比較不會誤觸（跟內建的滑動一樣），但要多一個步驟。'));
+      }
+      const errBox = el('div', 'set-errors');
+      errBox.hidden = true;
+      const go1 = btn('開始錄', 'btn-primary set-add', () => {
+        api('/api/gestures/record/start', { kind: f.kind, name: f.name, samples: f.samples, start: f.kind === 'motion' ? f.start : 'still' })
+          .then(() => { v.stage = 'live'; v.conflict = null; render(); })
+          .catch((e) => showProblems(errBox, [e.message], '還不能開始：'));
+      }, 'camera');
+      go1.disabled = readonly() || !camWatching();
+      body.append(go1, errBox);
+    }
+    function recordLive(v) {
+      const rec = liveRec() || (gestures && gestures.recording) || { sample: 0, total: 5, message: '把手放到鏡頭前', log: [], progress: 0 };
+      const card = el('div', 'set-card set-rec');
+      const stage = el('div', 'set-rec-stage');
+      const cv = el('canvas', 'set-rec-canvas');
+      cv.id = 'set-rec-canvas';
+      const ring = el('div', 'set-rec-ring');
+      ring.id = 'set-rec-ring';
+      const count = el('b', 'set-rec-count');
+      count.id = 'set-rec-count';
+      ring.append(count, el('small', '', '次'));
+      stage.append(cv, ring);
+      const msg = el('div', 'set-rec-msg');
+      msg.id = 'set-rec-msg';
+      msg.setAttribute('role', 'status');
+      const dots = el('div', 'pr-dots set-rec-dots');
+      dots.id = 'set-rec-dots';
+      const head = el('div', 'set-rec-head');
+      const hn = el('b', '', rec.name ? '「' + rec.name + '」' : '');
+      hn.id = 'set-rec-name';
+      const hk = el('small', '', rec.kind === 'motion' ? '動作' : rec.kind ? '靜態姿勢' : '');
+      hk.id = 'set-rec-kind';
+      head.append(hn, hk);
+      card.append(head, stage, msg, dots);
+      body.append(card);
+      if (v.conflict) {
+        const box = el('div', 'set-errors set-conflict');
+        box.append(el('b', '', v.conflict.error || '跟別的手勢太像'));
+        const ul = el('ul');
+        (v.conflict.conflicts || []).forEach((c) => ul.append(el('li', '', c.reason)));
+        box.append(ul, el('small', 'set-help', '換一個明顯不一樣的手型（或動作的形狀）。可以丟掉最後一次重錄，或整個重來。'));
+        body.append(box);
+      }
+      body.append(section('最近'));
+      const log = el('ol', 'set-rec-log');
+      log.id = 'set-rec-log';
+      body.append(log);
+      if (!camWatching()) body.append(note('鏡頭沒開：錄不了。打開鏡頭就會接著錄。', 'warn'));
+      foot.hidden = false;
+      const discard = btn('丟掉上一次', 'btn-small btn-ghost', () => api('/api/gestures/record/discard', {}).then(() => { v.conflict = null; render(); }).catch((e) => toast('err', e.message)), 'x');
+      discard.id = 'set-rec-discard';
+      const cancel = btn('取消', 'btn-small btn-ghost', () => api('/api/gestures/record/cancel', {}).then(() => { v.stage = 'form'; v.conflict = null; render(); }).catch((e) => toast('err', e.message)));
+      const finish = btn('完成', 'btn-primary', () => {
+        api('/api/gestures/record/finish', {}).then((g) => {
+          v.stage = 'saved';
+          v.gesture = g;
+          v.conflict = null;
+          return loadGestures();
+        }).then(() => render()).catch((e) => {
+          if (e.data && e.data.conflicts) { v.conflict = e.data; render(); } else toast('err', e.message);
+        });
+      }, 'check');
+      finish.id = 'set-rec-finish';
+      foot.append(discard, cancel, el('span', 'set-foot-gap'), finish);
+      updateRecording(rec);
+    }
+    function updateRecording(rec) {
+      rec = rec || liveRec();
+      const msg = $('#set-rec-msg');
+      if (!rec || !msg) return;
+      msg.textContent = rec.message || '';
+      msg.dataset.state = rec.state || '';
+      if (rec.name) $('#set-rec-name').textContent = '「' + rec.name + '」';
+      if (rec.kind) $('#set-rec-kind').textContent = rec.kind === 'motion' ? '動作' : '靜態姿勢';
+      $('#set-rec-count').textContent = rec.sample + '/' + rec.total;
+      $('#set-rec-ring').style.setProperty('--p', String(Math.min(1, (rec.sample + (rec.progress || 0)) / Math.max(1, rec.total))));
+      const dots = $('#set-rec-dots');
+      if (dots.childElementCount !== rec.total) {
+        dots.textContent = '';
+        for (let i = 0; i < rec.total; i++) dots.append(el('span', 'pr-dot'));
+      }
+      [...dots.children].forEach((d, i) => d.classList.toggle('is-on', i < rec.sample));
+      const log = $('#set-rec-log');
+      const lines = (rec.log || []).slice().reverse();
+      if (log.dataset.sig !== lines.join('\n')) {
+        log.dataset.sig = lines.join('\n');
+        log.textContent = '';
+        lines.forEach((l) => log.append(el('li', /OK/.test(l) ? 'is-ok' : /重來|太|不穩|不在|動/.test(l) ? 'is-warn' : '', l)));
+      }
+      const fin = $('#set-rec-finish');
+      if (fin) fin.disabled = !rec.can_finish;
+      const dis = $('#set-rec-discard');
+      if (dis) dis.disabled = !rec.sample;
+    }
+    function recordSaved(v) {
+      const g = gestureById(v.gesture.id) || v.gesture;
+      const card = el('div', 'set-card set-rec-done');
+      const ic = el('span', 'pr-done-icon');
+      ic.innerHTML = ICON('check');
+      card.append(ic, el('b', '', '錄好了「' + g.name + '」'), el('small', 'set-help', '存在 ' + ((gestures || {}).custom_folder || 'gestures') + '。綁一個動作它就會開始被偵測。'));
+      const r = el('div', 'set-row');
+      r.append(btn('綁一個動作', 'btn-small btn-primary', () => go({ view: 'gesture', id: g.id }, 'replace'), 'bolt'),
+        btn('到練習場試試', 'btn-small', () => practiceThis(g.id), 'target'));
+      card.append(r);
+      body.append(card);
     }
 
     // ---------------------------------------------------------------- 匯入／匯出、備份
@@ -1212,8 +1609,34 @@
           back();
         }
       },
-      // 設定被別人改了（記事本、另一個視窗）：開著的話重新讀
-      refresh() { if (openNow && !body.querySelector('.set-preview')) load().then(() => render()).catch(() => {}); },
+      // 設定被別人改了（記事本、另一個視窗）：開著的話重新讀（手勢的目錄也重讀：綁定改了，正在偵測的就不一樣了）
+      refresh() {
+        if (!openNow || body.querySelector('.set-preview')) return;
+        const v = stack[stack.length - 1] || {};
+        const reload = ['gestures', 'gesture', 'record', 'bindings'].includes(v.view) ? loadGestures().catch(() => {}) : Promise.resolve();
+        Promise.all([load(), reload]).then(() => render()).catch(() => {});
+      },
+      // 錄自訂手勢的畫面跟著鏡頭的每一格更新（detector 事件帶著 lib.recording）
+      onEvent(ev) {
+        if (!openNow) return;
+        const v = stack[stack.length - 1];
+        if (!v || v.view !== 'record') return;
+        if (ev.type === 'detector' && v.stage === 'live') {
+          const rec = (ev.lib || {}).recording;
+          if (rec) updateRecording(rec);
+        } else if (ev.type === 'recording' && ev.state === 'cancelled' && v.stage === 'live') {
+          v.stage = 'form';
+          toast('info', ev.message || '錄製取消了');
+          render();
+        } else if (ev.type === 'camera' && v.stage !== 'saved') {
+          render();
+        }
+      },
+      frame() {
+        if (!openNow) return;
+        const cv = $('#set-rec-canvas');
+        if (cv) core.drawHand(cv, 200, '#fbbf24', 2.6); // 跟著手走、放大：錄的時候看得清楚手指
+      },
     };
   };
 })();
