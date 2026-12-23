@@ -7,6 +7,9 @@
 這裡沒有真的鏡頭：``FakeCV2`` 是假的 OpenCV，``Bench`` 記下每一次打開與放開，而且**跟真的 DirectShow 一樣**——
 同一支鏡頭還有人開著時再開，打得開，但一改解析度就丟那個例外、放開時也丟。所以「從頭到尾最多一個打開的鏡頭」
 （``bench.max_open == 1``、``bench.violations == []``）就是擁有者那個錯不會再發生的證明。
+
+擁有者後來也說「偵測的範圍變小很多」：16:9 的鏡頭被要 640×480（4:3）時，常常從感光元件中間切一塊，左右少四分之一。
+假鏡頭照這樣做（``Bench.modes``、``FakeCap.fov``），證明自動模式挑的是完整視野的 16:9，而且夠快（MJPG）。
 """
 
 from __future__ import annotations
@@ -58,12 +61,18 @@ class Bench:
         self.sets: list[tuple[int, float]] = []  # 每一次 set（屬性、值）
         self.read_hook = None                   # (cap, 第幾次 read) -> (ok, frame)；可以丟例外
         self.read_gate: threading.Event | None = None  # 設了就卡在 read 裡（驅動卡住）
+        # 鏡頭的模式（16:9 的感光元件）：打開時是 640×480（很多鏡頭的預設），4:3 的模式是從中間切的
+        self.default_mode = (640, 480)
+        self.modes = [(640, 480), (1280, 720), (960, 540), (848, 480), (640, 360)]
+        self.modes_by_api: dict[int, list] = {}      # 某個後端只給得出某些模式
+        self.fps: dict[tuple[int, int], tuple[float, float]] = {}  # 模式 → (沒壓縮的 fps, MJPG 的 fps)；沒寫＝很快
+        self.mjpg_ok = True
 
     def cv2(self) -> SimpleNamespace:
         bench = self
         return SimpleNamespace(
             error=FakeCV2Error, CAP_ANY=0, CAP_DSHOW=700, CAP_MSMF=1400,
-            CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5, COLOR_BGR2RGB=4,
+            CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5, CAP_PROP_FOURCC=6, COLOR_BGR2RGB=4,
             VideoCapture=lambda device, api=0: FakeCap(bench, device, api),
             flip=lambda frame, code: frame, cvtColor=lambda frame, code: frame,
         )
@@ -76,7 +85,9 @@ class FakeCap:
         self.released = False
         self.contended = False
         self.n = 0
-        self.props = {3: 640.0, 4: 480.0, 5: 30.0}
+        self.mode = bench.default_mode
+        self.pending_w: int | None = None
+        self.fourcc = 0
         me = str(threading.get_ident())
         with bench.lock:
             if self.opened:
@@ -95,22 +106,47 @@ class FakeCap:
         self.bench.sets.append((prop, float(value)))
         if self.contended or prop in self.bench.set_raises:
             raise FakeCV2Error(CONTENDED)
-        self.props[prop] = float(value)
+        if prop == 3:  # 跟 DirectShow 一樣：寬先記著，設了高才真的換
+            self.pending_w = int(value)
+            return True
+        if prop == 4:
+            want = (self.pending_w or self.mode[0], int(value))
+            if want in self.bench.modes_by_api.get(self.api, self.bench.modes):
+                self.mode = want
+                return True
+            return False  # 不支援：維持原本的
+        if prop == 6:
+            if self.bench.mjpg_ok:
+                self.fourcc = int(value)
+            return self.bench.mjpg_ok
         return True
 
     def get(self, prop: int) -> float:
-        return self.props.get(prop, 0.0)
+        return {3: float(self.mode[0]), 4: float(self.mode[1]), 5: self.rate(), 6: float(self.fourcc)}.get(prop, 0.0)
+
+    def frame(self) -> Frame:
+        return Frame(self.mode[1], self.mode[0])
+
+    def rate(self) -> float:
+        raw, mjpg = self.bench.fps.get(self.mode, (250.0, 250.0))
+        return mjpg if self.fourcc == cameramod.MJPG else raw
+
+    @property
+    def fov(self) -> float:
+        """看得到感光元件寬度的幾成：16:9 的模式是全部，4:3 的是從中間切的 3/4。"""
+        w, h = self.mode
+        return 1.0 if w / h > 1.6 else 0.75
 
     def read(self):
         if self.bench.read_gate is not None:
             self.bench.read_gate.wait()
-        time.sleep(0.004)
+        time.sleep(1.0 / self.rate())
         self.n += 1
         if self.api in self.bench.no_frames:
             return False, None
         if self.bench.read_hook is not None:
             return self.bench.read_hook(self, self.n)
-        return True, Frame(int(self.props[4]), int(self.props[3]))
+        return True, Frame(self.mode[1], self.mode[0])
 
     def release(self) -> None:
         with self.bench.lock:
@@ -164,6 +200,7 @@ def bench(monkeypatch):
     monkeypatch.setattr(cameramod, "RETRY_DELAYS", (0.02, 0.02))
     monkeypatch.setattr(cameramod, "RELEASE_COOLDOWN", 0.01)
     monkeypatch.setattr(cameramod, "PROBE_SECONDS", 0.2)
+    monkeypatch.setattr(cameramod, "SAMPLE_SECONDS", 0.15)
     monkeypatch.setattr("gesture_toy.runtime.camera_support", lambda: (True, ""))
     yield b
     assert not [t for t in threading.enumerate() if isinstance(t, cameramod.CameraWorker) and t.is_alive()], \
@@ -213,7 +250,7 @@ def test_a_set_that_raises_is_best_effort_and_the_note_names_the_resolution(benc
             assert wait_for(lambda: sink.frames > 5)
             state, msg = sink.last
             assert state == "watching"
-            assert msg.startswith("整個畫面 1280×480")  # 鏡頭真的給的大小一定在最前面（小地圖用 /(\d+×\d+)/ 抓第一個）
+            assert msg.startswith("整個畫面 640×480（4:3）")  # 鏡頭真的給的大小一定在最前面（小地圖用 /(\d+×\d+)/ 抓第一個）
             assert "這支鏡頭不支援 1280×720，已改用它預設的解析度" in msg
         finally:
             stop(w)
@@ -222,22 +259,27 @@ def test_a_set_that_raises_is_best_effort_and_the_note_names_the_resolution(benc
 
 
 def test_a_camera_that_already_gives_the_size_is_not_reconfigured(bench):
-    """DirectShow 每改一次解析度都要重建一次（擁有者的例外就丟在這裡）：已經是 640×480、30 fps 就一個 set 都不送。"""
-    sink = Sink()
-    w = worker(bench, sink)
-    w.start()
-    try:
-        assert wait_for(lambda: sink.frames > 3)
-    finally:
-        stop(w)
-    assert bench.sets == []
+    """DirectShow 每改一次解析度都要重建一次（擁有者的例外就丟在這裡）：已經是要的大小就一個 set 都不送。"""
+    bench.default_mode = (1280, 720)
+    for size in ({}, {"width": 1280, "height": 720}):  # 自動、指定
+        bench.sets.clear()
+        sink = Sink()
+        w = worker(bench, sink, **size)
+        w.start()
+        try:
+            assert wait_for(lambda: sink.frames > 3)
+        finally:
+            stop(w)
+        assert bench.sets == [], size
 
+    bench.default_mode = (640, 480)
     bench.sets.clear()
     w = worker(bench, Sink(), width=1280, height=720)
     w.start()
-    assert wait_for(lambda: len(bench.sets) >= 2)
+    assert wait_for(lambda: len(bench.sets) >= 4)
     stop(w)
-    assert bench.sets == [(3, 1280.0), (4, 720.0)]  # 寬高一起改（DirectShow 要兩個都設了才真的換）
+    # 大畫面先要 MJPG，寬高一起改（DirectShow 要兩個都設了才真的換），再要 30 fps
+    assert bench.sets == [(6, float(cameramod.MJPG)), (3, 1280.0), (4, 720.0), (5, 30.0)]
 
 
 def test_a_release_that_raises_does_not_kill_the_thread_or_hide_the_reason(bench):
@@ -271,7 +313,7 @@ def test_directshow_trouble_falls_back_to_media_foundation(bench, trouble, caplo
         def boom(cap, n):
             if cap.api == cv2.CAP_DSHOW:
                 raise FakeCV2Error(CONTENDED)
-            return True, Frame(480, 640)
+            return True, cap.frame()
         bench.read_hook = boom
     sink = Sink()
     w = worker(bench, sink, os_name="nt")
@@ -293,13 +335,128 @@ def test_windows_tries_directshow_then_media_foundation_then_any():
     assert cameramod.backends("posix") == ("CAP_ANY",)
 
 
+# ---------------------------------------------------------------- 視野：自動用最寬的 16:9，不要被切成 4:3
+
+def run_until_watching(bench: Bench, sink: Sink, **kw) -> tuple[cameramod.CameraWorker, FakeCap]:
+    w = worker(bench, sink, **kw)
+    w.start()
+    assert wait_for(lambda: sink.last[0] == "watching" and "整個畫面" in sink.last[1])
+    assert len(bench.open_caps) == 1
+    return w, bench.open_caps[0]
+
+
+@pytest.mark.parametrize("size", [{}, {"width": 0, "height": 0}, {"width": 640, "height": 480}])
+def test_auto_uses_the_full_16_9_view_not_a_cropped_4_3(bench, size):
+    """擁有者：「偵測的範圍變小很多」。鏡頭打開時是 640×480（從 16:9 中間切的），自動要換成完整的 16:9；
+    設定檔裡寫著舊版預設的 640×480 也一樣當自動。"""
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink, **size)
+    try:
+        assert cap.mode == (1280, 720) and cap.fov == 1.0
+        assert sink.last[1].startswith("整個畫面 1280×720（16:9，寬視野）")
+        assert "切" not in sink.last[1]  # 寬畫面：沒有警告
+    finally:
+        stop(w)
+
+
+def test_without_mjpg_720p_is_too_slow_so_auto_steps_down_to_a_smaller_16_9(bench):
+    bench.fps = {(1280, 720): (10.0, 30.0), (960, 540): (30.0, 30.0)}  # 沒壓縮的 720p 只有 10 fps（USB 2.0 常見）
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink)
+    try:
+        assert cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG  # 要得到 MJPG：720p 有 30 fps
+    finally:
+        stop(w)
+
+    bench.mjpg_ok = False
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink)
+    try:
+        assert cap.mode == (960, 540) and cap.fov == 1.0  # 要不到：換小一點、一樣完整視野的 16:9
+        assert sink.last[1].startswith("整個畫面 960×540（16:9，寬視野）")
+    finally:
+        stop(w)
+
+    bench.mjpg_ok, bench.default_mode = True, (1280, 720)  # 一打開就是 720p 但沒壓縮、太慢：要 MJPG，不用降
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink)
+    try:
+        assert cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG
+    finally:
+        stop(w)
+
+
+def test_a_backend_that_only_gives_4_3_is_dropped_for_one_that_gives_16_9(bench):
+    cv2 = bench.cv2()
+    bench.modes_by_api = {cv2.CAP_DSHOW: [(640, 480)]}  # 這支鏡頭用 DirectShow 只給得出切過的 4:3
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink, os_name="nt")
+    try:
+        assert cap.api == cv2.CAP_MSMF and cap.mode == (1280, 720) and w.backend == "Media Foundation"
+    finally:
+        stop(w)
+    assert [k for k, _, _ in bench.events] == ["open", "release", "open", "release"]  # 先放開 DirectShow 才開下一個
+    assert bench.max_open == 1 and not bench.violations
+
+
+def test_a_4_3_only_camera_goes_back_to_the_first_backend_and_says_why(bench):
+    bench.modes = [(640, 480)]  # 老的 4:3 鏡頭：哪個後端都只有 4:3
+    cv2 = bench.cv2()
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink, os_name="nt")
+    try:
+        assert cap.api == cv2.CAP_DSHOW and cap.mode == (640, 480)  # 一樣好：用第一個（DirectShow）
+        msg = sink.last[1]
+        assert msg.startswith("整個畫面 640×480（4:3）") and "這支鏡頭沒有給 16:9" in msg
+    finally:
+        stop(w)
+    assert [(k, a) for k, a, _ in bench.events][:3] == [("open", 700), ("release", 700), ("open", 1400)]
+    assert bench.opens == 3 and bench.max_open == 1
+
+
+def test_an_explicit_size_is_kept_and_a_4_3_one_is_flagged(bench):
+    bench.modes.append((800, 600))
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink, width=800, height=600)
+    try:
+        assert cap.mode == (800, 600)
+        assert "800×600 是設定裡指定的：16:9 的鏡頭給 4:3 常常是從中間切的" in sink.last[1]
+    finally:
+        stop(w)
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink, width=640, height=360)  # 小畫面、一樣完整視野
+    try:
+        assert cap.mode == (640, 360) and "切" not in sink.last[1]
+    finally:
+        stop(w)
+
+
+def test_camera_size_in_the_config_zero_means_auto_and_both_must_be_given():
+    base = '[[actions]]\nid = "a"\ntype = "url"\nlabel = "a"\nurl = "https://example.com/"\n'
+    auto = configmod.parse(base).camera
+    assert (auto.width, auto.height) == (0, 0) and cameramod.wanted_size(auto) is None
+    assert cameramod.wanted_size(configmod.parse(base + "[camera]\nwidth = 640\nheight = 480\n").camera) is None
+    assert cameramod.wanted_size(configmod.parse(base + "[camera]\nwidth = 1280\nheight = 720\n").camera) == (1280, 720)
+    with pytest.raises(configmod.ConfigError, match="width 和 height 要一起寫"):
+        configmod.parse(base + "[camera]\nwidth = 1280\n")
+    with pytest.raises(configmod.ConfigError, match="0＝自動"):
+        configmod.parse(base + "[camera]\nwidth = 100\nheight = 100\n")
+
+
+def test_the_status_line_starts_with_the_size_and_names_the_ratio():
+    assert cameramod.status_text(1280, 720, 30.4) == "整個畫面 1280×720（16:9，寬視野） · 30 fps"
+    assert cameramod.status_text(640, 480).startswith("整個畫面 640×480（4:3）")
+    assert cameramod.Shot(1280, 720, 10).rank() > cameramod.Shot(640, 480, 30).rank()  # 寬的優先
+    assert cameramod.Shot(960, 540, 30).rank() > cameramod.Shot(1280, 720, 10).rank()  # 一樣寬：夠快的優先
+
+
 def test_intermittent_read_failures_keep_watching_without_reopening(bench):
     def flaky(cap, n):
         if n % 5 == 0:
             raise FakeCV2Error("讀不到這一格")
         if n % 3 == 0:
             return False, None
-        return True, Frame(480, 640)
+        return True, cap.frame()
     bench.read_hook = flaky
     sink = Sink()
     w = worker(bench, sink)
@@ -317,7 +474,7 @@ def test_intermittent_read_failures_keep_watching_without_reopening(bench):
 
 def test_lost_frames_reopen_retry_with_a_message_then_stop_with_a_hint(bench, monkeypatch):
     monkeypatch.setattr(cameramod, "READ_FAILURES_MAX", 5)
-    bench.read_hook = lambda cap, n: (True, Frame(480, 640)) if n <= 3 else (False, None)  # 每次重開都只撐 3 格
+    bench.read_hook = lambda cap, n: (True, cap.frame()) if n <= 3 else (False, None)  # 每次重開都只撐 3 格
     sink = Sink()
     w = worker(bench, sink)
     w.start()
@@ -380,7 +537,7 @@ url = "https://example.com/1"
 [camera]
 enabled = true
 width = {width}
-height = 480
+height = {height}
 preview = {preview}
 
 [gestures]
@@ -389,7 +546,7 @@ sensitivity = "{sensitivity}"
 
 
 def make_runtime(tmp_path, platform, **kw) -> tuple[Runtime, Path]:
-    vals = {"width": 640, "preview": "true", "sensitivity": "easy", **kw}
+    vals = {"width": 0, "height": 0, "preview": "true", "sensitivity": "easy", **kw}
     path = write_config(tmp_path / "actions.toml", CONFIG.format(**vals))
     rt = Runtime(configmod.load(path), platform, token=TOKEN, port=PORT, home=tmp_path)
     return rt, path
@@ -399,7 +556,7 @@ def rewrite(path: Path, bump: float, **kw) -> None:
     """改設定檔（跟人用編輯器存檔一樣），mtime 往後推，熱重載才看得到。"""
     import os
 
-    vals = {"width": 640, "preview": "true", "sensitivity": "easy", **kw}
+    vals = {"width": 0, "height": 0, "preview": "true", "sensitivity": "easy", **kw}
     path.write_text(CONFIG.format(**vals), encoding="utf-8")
     os.utime(path, (time.time() + bump, time.time() + bump))
 
@@ -414,12 +571,12 @@ def test_a_reload_that_changes_the_camera_joins_the_old_thread_before_opening_ag
         rt.camera_on()
         assert wait_for(lambda: watching(rt))
         old = rt._camera
-        rewrite(path, 5, width=1280)
+        rewrite(path, 5, width=960, height=540)
         assert rt.reload_if_changed() is True  # 擁有者 log 裡那一行「設定檔已重新載入」
         assert not old.is_alive()  # 回來的時候舊的已經結束（放開了）
         new = rt._camera
-        assert new is not old and new.settings.width == 1280
-        assert wait_for(lambda: watching(rt) and "1280×480" in rt.camera_state["message"])
+        assert new is not old and new.settings.width == 960
+        assert wait_for(lambda: watching(rt) and "960×540" in rt.camera_state["message"])
         kinds = [k for k, _, _ in bench.events]
         assert kinds == ["open", "release", "open"]  # 先放開、才打開
         assert bench.max_open == 1 and bench.violations == []
@@ -451,7 +608,7 @@ def test_saving_in_the_settings_screen_and_the_file_watcher_restart_the_camera_o
     try:
         rt.camera_on()
         assert wait_for(lambda: watching(rt))
-        rewrite(path, 5, width=1280)
+        rewrite(path, 5, width=960, height=540)
         new = configmod.load(path)
         threads = [threading.Thread(target=rt.settings_applied, args=(new,)),
                    threading.Thread(target=rt.reload_if_changed)]

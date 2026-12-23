@@ -650,9 +650,14 @@
       const preview = ((S.config || {}).camera || {}).preview !== false;
       let count = '鏡頭關著';
       if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
-      const size = /(\d+×\d+)/.exec(S.camera.message || '');
+      // 鏡頭真的給的大小、寬高比、fps（camera.status_text：「整個畫面 1280×720（16:9，寬視野） · 30 fps · 提醒」）
+      const parts = String(S.camera.message || '').split(' · ');
+      const head = /(\d+×\d+)(?:（([^）]*)）)?/.exec(parts[0] || '');
+      const fps = parts.slice(1).find((x) => / fps$/.test(x));
+      const warn = parts.slice(1).filter((x) => !/ fps$/.test(x)).join('；');
+      const size = head ? '（' + [head[1], head[2], fps].filter(Boolean).join('，') + '）' : '';
       const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
-        : '偵測整個畫面、兩隻手' + (size ? '（' + size[1] + '）' : '') + '；上面的圓只是放大跟著手';
+        : '偵測整個畫面、兩隻手' + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
       setText($('#o-cover-count'), count);
       setText($('#o-cover-note'), note);
       map.parentNode.dataset.n = String(hands.length);

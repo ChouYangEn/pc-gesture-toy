@@ -170,8 +170,8 @@ class CameraSettings:
     enabled: bool = True  # 啟動時開鏡頭——只在鏡頭套件與手部模型都已經在的時候（runtime.start）；寫 false 就不開
     device: int = 0
     mirror: bool = True
-    width: int = 640
-    height: int = 480
+    width: int = 0   # 0＝自動：用鏡頭最寬的視野（16:9 優先；gestures/camera.py 的 AUTO_MODES）。舊版預設的 640×480 也當自動
+    height: int = 0
     preview: bool = True
     model_path: str = ""
     min_detection_confidence: float = 0.6
@@ -400,6 +400,17 @@ def _app(tbl: dict, p: _P) -> AppSettings:
     )
 
 
+def _size(tbl: dict, key: str, lo: int, hi: int, p: _P) -> int:
+    """[camera] width／height：0＝自動，不然要在範圍裡；兩個要一起寫（只寫一個的話不知道你要什麼比例）。"""
+    v = _get(tbl, key, int, 0, "[camera]", p, lo=0, hi=hi)
+    if 0 < v < lo:
+        p.add(f"[camera].{key}", f"0＝自動，不然要在 {lo}～{hi} 之間，現在是 {v!r}")
+        return 0
+    if v and not tbl.get("height" if key == "width" else "width"):
+        p.add("[camera]", f"width 和 height 要一起寫（或都不寫＝自動，用鏡頭最寬的視野），現在只有 {key} = {v}")
+    return v
+
+
 def _camera(tbl: dict, p: _P) -> CameraSettings:
     _unknown(tbl, [f.name for f in fields(CameraSettings)], "[camera]", p)
     w = "[camera]"
@@ -407,8 +418,8 @@ def _camera(tbl: dict, p: _P) -> CameraSettings:
         enabled=_get(tbl, "enabled", bool, True, w, p),
         device=_get(tbl, "device", int, 0, w, p, lo=0, hi=63),
         mirror=_get(tbl, "mirror", bool, True, w, p),
-        width=_get(tbl, "width", int, 640, w, p, lo=160, hi=3840),
-        height=_get(tbl, "height", int, 480, w, p, lo=120, hi=2160),
+        width=_size(tbl, "width", 160, 3840, p),
+        height=_size(tbl, "height", 120, 2160, p),
         preview=_get(tbl, "preview", bool, True, w, p),
         model_path=_get(tbl, "model_path", str, "", w, p),
         min_detection_confidence=_get(tbl, "min_detection_confidence", float, 0.6, w, p, lo=0.0, hi=1.0),
