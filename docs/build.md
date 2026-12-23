@@ -191,6 +191,13 @@ GESTURE_TOY_HOME=/tmp/gt dist/GestureToy/GestureToy --selftest selftest.txt
 - pywebview、pystray（＋pythonnet）：**有裝才帶**——懸浮視窗、系統匣是選配，沒裝照樣建得起來。
 - `THIRD-PARTY-LICENSES.txt`：被打包進去的每一個套件與 Python 本身的授權全文（`packaging/notices.py` 從 PyInstaller
   實際收進去的模組反查套件），以及本專案的 `LICENSE.txt`。安裝程式把這兩個檔放在**安裝資料夾的最上層**。
+  套件 metadata 以外也被散布的，一樣寫進去：
+  - **手部模型** `hand_landmarker.task`：名稱、來源網址、SHA-256，授權 Apache-2.0（Google 官方的 model card 寫的；全文＝`LICENSE.txt`）。
+  - **WebView2 SDK**（pywebview 自己帶的 `Microsoft.Web.WebView2.Core.dll`、`…WinForms.dll`、`WebView2Loader.dll`）：
+    微軟的 BSD 式授權與 NOTICE，原文從 NuGet 套件 `Microsoft.Web.WebView2` 拿、放在 `packaging/third_party/`（來源與版本寫在那裡的 README）。
+    pywebview 升級、帶的 SDK 換版本時要一起換。
+  - **pystray**（LGPL-3.0）：`COPYING`＋`COPYING.LGPL` 兩份全文；spec 用 `module_collection_mode={"pystray": "py"}`
+    把它收成一般的 `.py` 檔（`_internal\pystray\`），不壓進 PYZ，使用者換得掉自己改過的版本（LGPL 的要求）。
 - 入口是 `packaging/launcher.py`：視窗程式沒有主控台，它負責「出錯時跳框＋寫 log」，`--selftest`、`--stop` 時絕不跳框。
 - 圖示 `packaging/gesture_toy.ico` 是原創的（一顆發光的球、往上滑的箭頭與拖影、一顆小星，顏色跟網頁一樣），
   由 `packaging/make_icon.py` 畫出來；改圖就改那支程式再跑一次。安裝程式、捷徑、「應用程式」清單都用 exe 裡的這個圖示。
@@ -364,7 +371,8 @@ gh release view v0.3.0 --repo <owner>/<repo> --json tagName,isPrerelease,url,ass
 | `packaging/gesture_toy.spec` | PyInstaller 的設定：帶什麼、怎麼帶 |
 | `packaging/prune.py` | 瘦身的規則與理由；`python packaging/prune.py <資料夾或 zip>` 量一份建好的程式 |
 | `packaging/launcher.py` | exe 的入口：沒有主控台時的錯誤框、log、`--selftest`／`--stop` 不跳框 |
-| `packaging/notices.py` | 產生 `THIRD-PARTY-LICENSES.txt` |
+| `packaging/notices.py` | 產生 `THIRD-PARTY-LICENSES.txt`（套件、Python、手部模型、WebView2 SDK、pystray 的 LGPL） |
+| `packaging/third_party/` | 套件 metadata 裡沒有的授權原文（WebView2 SDK 的 LICENSE／NOTICE，從 NuGet 拿的）與來源 |
 | `packaging/gesture_toy.iss` | Inno Setup 的安裝程式腳本（UTF-8；AppId 永遠不准改） |
 | `packaging/build.ps1` | 找／下載 Inno Setup、編安裝程式、`.sha256`、大小上限（ASCII） |
 | `packaging/smoke_test.ps1` | 靜默裝、跑、升級、解除安裝一輪的冒煙測試（ASCII） |

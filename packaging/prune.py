@@ -63,7 +63,8 @@ KEEP: tuple[str, ...] = (
 )
 
 # 不管哪一條規則都不准碰：GestureToy 自己的程式與網頁、手部模型、範例設定、授權
-NEVER: tuple[str, ...] = ("gesture_toy/*", "models/*", "config/*", "*license*", "*notice*", "*.dist-info/*")
+NEVER: tuple[str, ...] = ("gesture_toy/*", "models/*", "config/*", "*license*", "*licence*", "*copying*", "*notice*",
+                          "*.dist-info/*")
 
 
 def _norm(name: str) -> str:

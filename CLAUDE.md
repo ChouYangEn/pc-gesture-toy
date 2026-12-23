@@ -119,7 +119,8 @@ config/actions.example.toml   種子（第一次啟動時複製成你的設定�
 tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright）、build-installer.bat（自己建 exe 與安裝程式）
-packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單、CI 報告工具；
+packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單（notices.py＋
+                              third_party/：套件 metadata 以外的授權原文、手部模型的來源與授權）、CI 報告工具；
                               安裝程式：gesture_toy.iss（Inno Setup）、build.ps1（編它）、smoke_test.ps1（裝／升級／解除安裝一輪）（docs/build.md）
 .github/workflows/windows.yml Windows CI：pytest、start.bat check、建 exe、--selftest、安裝程式、冒煙測試、發 prerelease（Setup＋.sha256）
 docs/                         research.md、security.md、trial-week.md、roadmap.md、build.md、gestures.md、screenshots/

@@ -456,7 +456,7 @@ def test_prune_leaves_out_what_gesturetoy_never_loads(prune):
 
 def test_prune_never_touches_gesturetoy_the_model_or_licenses(prune):
     for name in ("gesture_toy/web/tests/x.js", "models/__pycache__/x", "config/tests/x.toml",
-                 "matplotlib/tests/LICENSE", "foo/testdata/NOTICE.txt"):
+                 "matplotlib/tests/LICENSE", "foo/testdata/NOTICE.txt", "foo/tests/COPYING.LGPL"):
         assert prune.rule_for(name) is None, name
 
 
@@ -510,6 +510,56 @@ def test_license_file_lists_bundled_packages_with_their_texts(tmp_path):
     text = out.read_text(encoding="utf-8")
     assert text.startswith("GestureToy.exe bundles") and "\nPython 3." in text
     assert "License: " in text and "pytest" not in names  # 只列真的被打包的
+    assert "Microsoft Edge WebView2" not in text and "hand_landmarker" not in text  # 沒打包就不寫
+
+
+def test_license_file_keeps_lgpl_texts_the_model_and_the_webview2_sdk(tmp_path):
+    """pystray 的 COPYING.LGPL（副檔名 .lgpl 以前被濾掉）、手部模型（Apache-2.0，官方 model card）、
+    pywebview 帶的 WebView2 SDK（授權不在 pywebview 的 metadata 裡：放在 packaging/third_party/）。"""
+    import importlib.util
+
+    from gesture_toy.gestures.model import MODEL_NAME, MODEL_SHA256, MODEL_URL
+
+    notices = _load(PACKAGING / "notices.py", "notices")
+    names = ["fastapi.routing", "webview/lib/Microsoft.Web.WebView2.Core.dll",
+             "webview\\lib\\Microsoft.Web.WebView2.WinForms.dll", "webview/lib/runtimes/win-x64/native/WebView2Loader.dll",
+             "webview/lib/runtimes/win-arm64/native/WebView2Loader.dll"]
+    have_pystray = importlib.util.find_spec("pystray") is not None
+    if have_pystray:
+        names.append("pystray._win32")
+    out = tmp_path / "THIRD-PARTY-LICENSES.txt"
+    listed = notices.write(out, names, skip=("gesture-toy",), model=(MODEL_NAME, MODEL_URL, MODEL_SHA256))
+    text = out.read_text(encoding="utf-8")
+    # 手部模型：名稱、來源、SHA-256、授權與 model card
+    assert f"hand model {MODEL_NAME}" in listed
+    assert f"Source: {MODEL_URL}" in text and f"SHA-256: {MODEL_SHA256}" in text
+    assert "MediaPipe Hand Landmarker model" in text and "Apache License, Version 2.0" in text
+    assert notices.HAND_MODEL_CARD.startswith("https://storage.googleapis.com/mediapipe-assets/Model%20Card%20Hand")
+    # WebView2 SDK：三種檔都列出來、授權與 NOTICE 原文都在
+    assert "Microsoft Edge WebView2 SDK" in listed
+    assert notices.webview2_files(names) == ["Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",
+                                             "WebView2Loader.dll"]
+    lic = (PACKAGING / "third_party" / "webview2-LICENSE.txt").read_text(encoding="utf-8")
+    assert lic.startswith("Copyright (C) Microsoft Corporation. All rights reserved.") and "Redistribution" in lic
+    assert lic.strip() in text and "Antlr3.Runtime" in text
+    if have_pystray:
+        assert "GNU LESSER GENERAL PUBLIC LICENSE" in text and "COPYING.LGPL" in text
+        assert "GNU GENERAL PUBLIC LICENSE" in text  # COPYING（LGPL 是 GPL 加上額外的許可）
+        assert "plain Python source files in _internal\\pystray\\" in text
+
+
+def test_license_suffix_filter_takes_license_named_extensions_but_not_code():
+    notices = _load(PACKAGING / "notices.py", "notices")
+    for ok in (".lgpl", ".gpl", ".txt", ""):
+        assert ok in notices.TEXT_SUFFIXES
+    for bad in (".py", ".pyc", ".dll", ".pyd", ".so", ".json"):
+        assert bad not in notices.TEXT_SUFFIXES
+
+
+def test_spec_ships_pystray_as_replaceable_source_and_names_the_model():
+    text = SPEC.read_text(encoding="utf-8")
+    assert 'module_collection_mode={"pystray": "py"}' in text
+    assert "model=(MODEL_NAME, MODEL_URL, MODEL_SHA256)" in text
 
 
 # ---------------------------------------------------------------- GitHub Release（同一個 run 的最後一步）
