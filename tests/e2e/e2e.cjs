@@ -2129,7 +2129,135 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
   }
 
   // ============================================================ v0.4.0 P6 四組用鍵的工具（那一包的；P0 先留位置，只改這一段）
+  // 全新的設定資料夾（v0.4.0 的種子）：第一次的選擇照預設、再勾簡報。dry-run 的前景是記事本（platform/dryrun.py）：
+  // 瀏覽器、簡報的鍵不送；視窗、截圖的鍵從啟動器按要先收起、把焦點還給記事本、才送（app 的 log 看得到 dry-run 的順序）
   if (want('p6')) {
+    app = await startApp(['--camera', 'off'], { seed: true });
+    page = await open(browser, app.url, SIDEBAR);
+    shotPage = page;
+    const reshow = async () => {
+      await api(page, '/api/ui/show', {});
+      await page.waitForFunction(() => document.body.classList.contains('is-shown'), null, { timeout: 5000 });
+      await settled(page, 350);
+      await clearToasts(page);
+    };
+    const openOrb = async (id) => {
+      await page.click('.o-slot[data-id="' + id + '"] .o-orb');
+      await page.waitForSelector('.o-row[data-id^="' + id + '."], .o-row[data-id^="mouse."]', { timeout: 5000 });
+      await settled(page, 300);
+    };
+    const rowsOf = () => page.$$eval('.o-row[data-id]', (rs) => rs.map((r) => r.dataset.id));
+    const hidden = () => page.waitForFunction(() => document.body.classList.contains('is-hidden'), null, { timeout: 5000 })
+      .then(() => true, () => false);
+    // app 的 log 裡 dry-run 平台記下的事（[dry-run] ('hotkey', ('win', 'left'))…），從 since 之後
+    const dry = (since) => app.log().slice(since).split('\n').filter((l) => l.includes('[dry-run]')).map((l) => l.slice(l.indexOf('[dry-run]')));
+
+    await step('p6: every kit orb lists its items with icons and keycaps; slides is off until you tick it', async () => {
+      await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 5000 });
+      ok(!(await page.isChecked('.kit-pick input[value="slides"]')), 'slides is not ticked by default');
+      await page.click('.kit-pick:has(input[value="slides"])');
+      await page.click('.modal-actions >> text=開始用');
+      await page.waitForSelector('.o-slot[data-id="kit.slides"]', { timeout: 5000 });
+      const st = await api(page, '/api/state');
+      ok(st.config.launcher.join() === 'kit.media,kit.browser,kit.windows,kit.capture,kit.slides,my',
+        'home row (' + st.config.launcher + ')');
+      const want = {
+        'kit.browser': ['mouse.back', 'mouse.forward', 'kit.browser.refresh', 'kit.browser.new_tab', 'kit.browser.next_tab',
+          'kit.browser.prev_tab', 'kit.browser.reopen_tab', 'kit.browser.zoom_in', 'kit.browser.zoom_out',
+          'kit.browser.zoom_reset', 'kit.browser.address', 'kit.browser.find', 'kit.browser.page_down', 'kit.browser.page_up'],
+        'kit.windows': ['kit.windows.show_desktop', 'kit.windows.task_view', 'kit.windows.switch_app', 'kit.windows.snap_left',
+          'kit.windows.snap_right', 'kit.windows.maximize', 'kit.windows.restore', 'kit.windows.desktop_prev',
+          'kit.windows.desktop_next', 'kit.windows.other_screen'],
+        'kit.capture': ['kit.capture.snip', 'kit.capture.clipboard', 'kit.capture.screen', 'kit.capture.window'],
+        'kit.slides': ['kit.slides.start', 'kit.slides.next', 'kit.slides.prev', 'kit.slides.black', 'kit.slides.end'],
+      };
+      for (const [orb, ids] of Object.entries(want)) {
+        await openOrb(orb);
+        const rows = await rowsOf();
+        ok(JSON.stringify(rows) === JSON.stringify(ids), orb + ' rows (' + rows + ')');
+        const bolts = await page.$$eval('.o-row[data-id] .o-row-icon svg', (ss) => ss.length);
+        ok(bolts === ids.length, orb + ': every row has a drawn icon');
+        ok(!(await page.$('.o-row[data-id$="close_tab"], .o-row[data-id$=".close"], .o-row[data-id$="close_desktop"]')),
+          orb + ': nothing that closes things is on by default');
+        await page.keyboard.press('Escape');
+        await settled(page, 200);
+      }
+      await openOrb('kit.browser');
+      const caps = await page.$$eval('.o-row[data-id="kit.browser.zoom_in"] kbd', (ks) => ks.map((k) => k.textContent));
+      ok(JSON.stringify(caps) === '["Ctrl","="]', 'zoom keycaps read Ctrl + = (' + caps + ')');
+      ok(/側鍵/.test(await page.textContent('.o-row[data-id="mouse.back"]')), 'back says it is the side button');
+      await page.keyboard.press('Escape');
+    });
+
+    await step('p6: from the launcher: browser keys are not sent to notepad; the side button hides the launcher first', async () => {
+      await openOrb('kit.browser');
+      await page.click('.o-row[data-id="kit.browser.refresh"]');
+      await waitToast(page, /不是瀏覽器.*notepad/);
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'not sent: the launcher stays');
+      const since = app.log().length;
+      await page.click('.o-row[data-id="mouse.back"]');
+      ok(await hidden(), 'the side button collapsed the launcher first (the cursor may be on it)');
+      await waitToast(page, /側鍵/);
+      ok(!dry(since).some((l) => l.includes("'hotkey'")), 'a side button is not a key');
+      await reshow();
+    });
+
+    await step('p6: window and capture keys: hide, give the focus back to the window before, then send', async () => {
+      for (const [orb, id, keys] of [['kit.windows', 'kit.windows.snap_left', "('win', 'left')"],
+        ['kit.capture', 'kit.capture.snip', "('win', 'shift', 's')"]]) {
+        await openOrb(orb);
+        const since = app.log().length;
+        await page.click('.o-row[data-id="' + id + '"]');
+        ok(await hidden(), id + ': the launcher collapsed');
+        await settled(page, 400);
+        const seen = dry(since);
+        const at = (what) => seen.findIndex((l) => l.includes(what));
+        ok(at("'minimize'") >= 0 && at("'minimize'") < at("'restore_foreground', 'notepad.exe'")
+          && at("'restore_foreground'") < at(keys), id + ': hide → give the focus back → send (' + seen.join(' | ') + ')');
+        await reshow();
+      }
+    });
+
+    await step('p6: a dangerous item you show asks again from the launcher, then sends', async () => {
+      const snap = await settingsOf(page);
+      const r = await api(page, '/api/settings/apply', { rev: snap.rev,
+        ops: [{ op: 'kits_hide', kit: 'windows', item: 'kit.windows.close', hidden: false }] });
+      ok(r.status === 200, 'showing a hidden item is a settings op');
+      await settled(page, 500);
+      await openOrb('kit.windows');
+      ok((await rowsOf()).includes('kit.windows.close'), 'close window is in the orb now');
+      const since = app.log().length;
+      await page.click('.o-row[data-id="kit.windows.close"]');
+      await waitToast(page, /再按一次確認/);
+      ok(await page.evaluate(() => document.body.classList.contains('is-shown')), 'the first press only asks');
+      ok(!dry(since).some((l) => l.includes("'f4'")), 'nothing was sent yet');
+      // 第二下：確認的提示（toast）現在疊在最下面那一列上（「toast 不蓋住主要按鈕」那一條；要修在 P4／P5 的網頁：提示寫在那一列上，1.9），
+      // 這裡直接按那一顆，量的是「3 秒內再按一次＝送出」
+      await page.$eval('.o-row[data-id="kit.windows.close"]', (b) => b.click());
+      const sent = await hidden();
+      ok(sent, 'the second press within 3 seconds sends (' + (await toastText(page)) + ')');
+      await settled(page, 400);
+      ok(dry(since).some((l) => l.includes("('alt', 'f4')")), 'Alt+F4 went out');
+      await reshow();
+    });
+
+    await step('p6: slide keys only go to slides or a browser; the settings page offers the suggested gestures', async () => {
+      await openOrb('kit.slides');
+      await page.click('.o-row[data-id="kit.slides.next"]');
+      await waitToast(page, /簡報軟體或瀏覽器/);
+      await page.keyboard.press('Escape');
+      const list = await api(page, '/api/kits/list');
+      const browserKit = list.kits.find((k) => k.id === 'browser');
+      ok(browserKit.suggested.map((s) => s.gesture + '=' + s.action).join() ===
+        'fingers.1000.swipe_left=mouse.back,fingers.1000.swipe_right=mouse.forward,motion.v_swipe_right=kit.browser.next_tab,'
+        + 'motion.v_swipe_left=kit.browser.prev_tab', 'browser suggestions (' + browserKit.suggested.map((s) => s.gesture) + ')');
+      ok(browserKit.suggested.every((s) => s.can_bind) && (await api(page, '/api/state')).config.bindings.length === 3,
+        'suggested, not bound');
+      ok(list.kits.find((k) => k.id === 'edit').items.find((i) => i.id === 'kit.edit.cut').danger, 'cut is marked dangerous');
+      await clearToasts(page);
+    });
+    await page.context().close();
+    await stopApp(app);
   }
 
   // ============================================================ v0.4.0 P7 媒體與聲音（那一包的；P0 先留位置，只改這一段）

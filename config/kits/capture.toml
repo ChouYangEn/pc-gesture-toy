@@ -1,12 +1,19 @@
-# GestureToy 內建工具組：截圖（kit.capture）——**P5 放的空殼**，P6 補完（docs/plans/v040-experience.md 1.7）。
+# GestureToy 內建工具組：截圖與錄影（kit.capture）
 #
-# P6 要做的：打開截圖的資料夾、預設收起的錄影（Xbox Game Bar：Win+Alt+R、Win+Alt+G、Win+G）與勾出來時的說明、建議手勢。
-# 啟動器不能出現在截圖裡：先收、等它真的不見、再送鍵（after_run 照類型＝收起）。寫法與規矩：docs/kits.md。
+# 內建工具組＝一顆做好的球（寫法與規矩：docs/kits.md；這一組每一項：docs/kits.md「截圖」；設計：
+# docs/plans/v040-experience.md 1.7）。全部是 Windows 內建的鍵（剪取工具、PrtScn、Xbox Game Bar）。
+#
+# - **啟動器不能出現在截圖裡**：從啟動器按會先收起、**等它真的不見**（外殼「沉下去」的動畫播完、縮成一條）、
+#   把焦點還給原本的視窗，才送鍵（gesture_toy/kitsend.py）。「目前的視窗」截的就是那個視窗。
+# - 錄影預設收起：要 Xbox Game Bar 開著（公司電腦常被關掉）、桌面與檔案總管錄不了、會產生很大的檔。
+#   設定 → 內建工具組 → 截圖，勾出來才會出現。
+# - Windows 11 的「用 PrtScn 鍵開啟螢幕擷取」（預設開）打開時，PrtScn 跟「截一塊」一樣；要「整個螢幕到剪貼簿」
+#   就到 Windows 設定 → 協助工具 → 鍵盤 把它關掉，或改用「整個螢幕存成檔案」。
 
 [pack]
 id = "capture"
 name = "截圖"
-summary = "截一塊、截整個螢幕"
+summary = "截一塊、整個螢幕、目前的視窗（錄影在 Xbox Game Bar，預設收起）"
 menu = "kit.capture"
 
 [pack.suggested_bindings]
@@ -17,6 +24,8 @@ order = 40
 home = true
 default = true
 version = "0.4.0"
+# 預設收起：截圖的資料夾（第一次截圖之後才有）、Xbox Game Bar 的錄影（說明見上面）
+hidden = ["kit.capture.folder", "kit.capture.record", "kit.capture.record_last", "kit.capture.game_bar"]
 
 [launcher]
 items = ["kit.capture"]
@@ -28,8 +37,9 @@ label = "截圖"
 icon = "scissors"
 color = "#38bdf8"
 category = "截圖"
-hint = "先收起啟動器再截"
-items = ["kit.capture.snip", "kit.capture.screen"]
+hint = "先收起啟動器再截，截圖裡不會有它"
+items = ["kit.capture.snip", "kit.capture.clipboard", "kit.capture.screen", "kit.capture.window",
+         "kit.capture.folder", "kit.capture.record", "kit.capture.record_last", "kit.capture.game_bar"]
 
 [[actions]]
 id = "kit.capture.snip"
@@ -38,15 +48,75 @@ label = "截一塊"
 icon = "scissors"
 color = "#38bdf8"
 category = "截圖"
-hint = "Win+Shift+S：選範圍，截好的在剪貼簿"
+hint = "拉一個範圍（也可以選視窗、全螢幕），截好的在剪貼簿"
 keys = ["win", "shift", "s"]
+
+[[actions]]
+id = "kit.capture.clipboard"
+type = "hotkey"
+label = "整個螢幕到剪貼簿"
+icon = "capture-screen"
+color = "#38bdf8"
+category = "截圖"
+hint = "整個螢幕複製起來，到別的地方貼上"
+keys = ["printscreen"]
 
 [[actions]]
 id = "kit.capture.screen"
 type = "hotkey"
-label = "截整個螢幕"
+label = "整個螢幕存成檔案"
 icon = "image"
 color = "#38bdf8"
 category = "截圖"
-hint = "Win+PrtScn：存成檔案（圖片\\螢幕擷取畫面）"
+hint = "存到「圖片」裡的「螢幕擷取畫面」（螢幕會暗一下）"
 keys = ["win", "printscreen"]
+
+[[actions]]
+id = "kit.capture.window"
+type = "hotkey"
+label = "這個視窗到剪貼簿"
+icon = "capture-window"
+color = "#38bdf8"
+category = "截圖"
+hint = "只截你原本在用的那一個視窗"
+keys = ["alt", "printscreen"]
+
+[[actions]]
+id = "kit.capture.folder"
+type = "url"
+label = "打開截圖的資料夾"
+icon = "folder"
+color = "#38bdf8"
+category = "截圖"
+hint = "「圖片\\螢幕擷取畫面」（搬到 OneDrive 的也找得到）；第一次存成檔案之後才有這個資料夾"
+url = "shell:Screenshots"
+
+[[actions]]
+id = "kit.capture.record"
+type = "hotkey"
+label = "開始／停止錄影"
+icon = "video"
+color = "#f87171"
+category = "截圖"
+hint = "Xbox Game Bar 錄目前的視窗；要 Game Bar 開著，桌面與檔案總管錄不了，檔案很大"
+keys = ["win", "alt", "r"]
+
+[[actions]]
+id = "kit.capture.record_last"
+type = "hotkey"
+label = "錄下剛剛 30 秒"
+icon = "clock"
+color = "#38bdf8"
+category = "截圖"
+hint = "Xbox Game Bar：要先在它的設定打開「背景錄製」"
+keys = ["win", "alt", "g"]
+
+[[actions]]
+id = "kit.capture.game_bar"
+type = "hotkey"
+label = "打開 Game Bar"
+icon = "game"
+color = "#38bdf8"
+category = "截圖"
+hint = "錄影、截圖、音量的小工具（公司電腦可能被關掉）"
+keys = ["win", "g"]

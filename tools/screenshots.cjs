@@ -699,5 +699,37 @@ const scrollSettings = (page, y) => page.evaluate((y) => document.querySelector(
   app.child.kill();
   }
 
+  // 13) 內建工具組（P6）：全新的設定資料夾（v0.4.0 的種子），第一次的選擇多勾簡報、編輯也放一顆球到首頁，
+  //    每一顆打開拍一張（440 px 寬）：預設開著的項目、鍵帽、圖示
+  const KIT_SHOTS = ['kit-browser.jpg', 'kit-windows.jpg', 'kit-capture.jpg', 'kit-edit.jpg', 'kit-slides.jpg'];
+  if (anyOf(...KIT_SHOTS)) {
+  app = await startApp(8853, ['--camera', 'off']);
+  page = await open(browser, app.url, SIDEBAR);
+  await page.waitForSelector('.modal .kit-chooser .kit-pick', { timeout: 10000 });
+  await page.click('.kit-pick:has(input[value="slides"])');
+  await page.click('.modal-actions >> text=開始用');
+  await page.waitForSelector('.o-slot[data-id="kit.slides"]');
+  await page.evaluate(() => {
+    const h = { 'X-GestureToy-Token': sessionStorage.getItem('gesturetoy.token'), 'Content-Type': 'application/json' };
+    return fetch('/api/settings', { headers: h }).then((r) => r.json()).then((s) => fetch('/api/settings/apply', {
+      method: 'POST', headers: h, body: JSON.stringify({ rev: s.rev, ops: [{ op: 'kits_enable', kit: 'edit', home: true }] }) }));
+  });
+  await page.waitForSelector('.o-slot[data-id="kit.edit"]');
+  await page.waitForTimeout(800);
+  for (const kid of ['browser', 'windows', 'capture', 'edit', 'slides']) {
+    if (!wanted('kit-' + kid + '.jpg')) continue;
+    await page.click('.o-slot[data-id="kit.' + kid + '"] .o-orb');
+    await page.waitForSelector('.o-row[data-id]');
+    await page.mouse.move(60, 840);
+    await page.waitForTimeout(1300);
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+    await shot(page, 'kit-' + kid + '.jpg');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+  }
+  await page.context().close();
+  app.child.kill();
+  }
+
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

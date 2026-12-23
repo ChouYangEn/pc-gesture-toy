@@ -613,7 +613,7 @@ def _type_text(a: Any) -> str:
     if a.type == "hotkey":
         return "送 " + shown(a.keys)
     return {"url": "網址", "open": "開啟", "command": "CLI／程式", "menu": "選單", "media": "媒體",
-            "ui": "GestureToy"}.get(a.type, a.type)
+            "ui": "GestureToy", "mouse": "滑鼠側鍵"}.get(a.type, a.type)  # mouse.*：P6 的上一頁／下一頁
 
 
 def _gesture_trigger(cfg: Any, key: str, aid: str, catalog: dict, conflicts: dict) -> dict:
