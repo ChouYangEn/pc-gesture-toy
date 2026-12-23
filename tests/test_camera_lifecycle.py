@@ -78,6 +78,7 @@ class Bench:
         self.modes_by_api: dict[int, list] = {}      # 某個後端只給得出某些模式
         self.fps: dict[tuple[int, int], tuple[float, float]] = {}  # 模式 → (沒壓縮的 fps, MJPG 的 fps)；沒寫＝很快
         self.mjpg_ok = True
+        self.dim_fps: float | None = None  # 房間暗：自動曝光時最多這麼快（手動的快快門就不受限）
 
     def cv2(self) -> SimpleNamespace:
         bench = self
@@ -86,6 +87,7 @@ class Bench:
             CAP_PROP_FRAME_WIDTH=3, CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5, CAP_PROP_FOURCC=6, COLOR_BGR2RGB=4,
             VideoCapture=lambda device, api=0: FakeCap(bench, device, api),
             flip=lambda frame, code, dst=None: frame, cvtColor=lambda frame, code, dst=None: frame,
+            CAP_PROP_AUTO_EXPOSURE=21, CAP_PROP_EXPOSURE=15,
             INTER_AREA=3, resize=lambda frame, size, interpolation=None, dst=None: frame,
         )
 
@@ -103,6 +105,8 @@ class FakeCap:
         self.mode = bench.default_mode
         self.pending_w: int | None = None
         self.fourcc = 0
+        self.manual_exposure = False
+        self.exposure: float | None = None
         me = str(threading.get_ident())
         with bench.lock:
             if self.opened:
@@ -132,6 +136,12 @@ class FakeCap:
                 self.mode = want
                 return True
             return False  # 不支援：維持原本的
+        if prop == 21:
+            self.manual_exposure = float(value) < 0.5
+            return True
+        if prop == 15:
+            self.exposure = float(value)
+            return True
         if prop == 6:
             if self.bench.mjpg_ok:
                 self.fourcc = int(value)
@@ -146,7 +156,10 @@ class FakeCap:
 
     def rate(self) -> float:
         raw, mjpg = self.bench.fps.get(self.mode, (250.0, 250.0))
-        return mjpg if self.fourcc == cameramod.MJPG else raw
+        rate = mjpg if self.fourcc == cameramod.MJPG else raw
+        if self.bench.dim_fps is not None and not self.manual_exposure:
+            rate = min(rate, self.bench.dim_fps)
+        return rate
 
     @property
     def fov(self) -> float:
@@ -230,6 +243,7 @@ def bench(monkeypatch):
     monkeypatch.setattr(cameramod, "RELEASE_COOLDOWN", 0.01)
     monkeypatch.setattr(cameramod, "PROBE_SECONDS", 0.2)
     monkeypatch.setattr(cameramod, "SAMPLE_SECONDS", 0.15)
+    monkeypatch.setattr(cameramod, "SAMPLE_WARMUP", 0.05)
     monkeypatch.setattr("gesture_toy.runtime.camera_support", lambda: (True, ""))
     yield b
     assert not [t for t in threading.enumerate() if isinstance(t, cameramod.CameraWorker) and t.is_alive()], \
@@ -423,6 +437,29 @@ def test_without_mjpg_720p_is_too_slow_so_auto_steps_down_to_a_smaller_16_9(benc
     w, cap = run_until_watching(bench, sink)
     try:
         assert cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG
+    finally:
+        stop(w)
+
+
+def test_a_dim_room_gets_a_fast_shutter_instead_of_8_fps(bench):
+    """2026-12-23 擁有者：「1280×720 · 8 fps」。每個大小都只有 8 fps（房間暗、自動曝光拉長快門）：改用固定快門。"""
+    bench.dim_fps = 8.0
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink)
+    try:
+        assert cap.manual_exposure and cap.exposure == cameramod.FAST_EXPOSURE
+        assert "fps" in sink.last[1] and "只有" not in sink.last[1]
+    finally:
+        stop(w)
+
+
+def test_a_fast_shutter_that_does_not_help_goes_back_to_auto(bench):
+    bench.fps = {m: (8.0, 8.0) for m in bench.modes}  # 真的就是慢的鏡頭（跟亮度無關）
+    sink = Sink()
+    w, cap = run_until_watching(bench, sink)
+    try:
+        assert not cap.manual_exposure  # 沒幫助：還原成自動曝光
+        assert "只有 8 fps" in sink.last[1]
     finally:
         stop(w)
 
