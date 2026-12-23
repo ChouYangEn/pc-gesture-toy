@@ -11,8 +11,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import sys
 import urllib.request
 from pathlib import Path
+from typing import Callable
 
 log = logging.getLogger(__name__)
 
@@ -32,8 +34,21 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def ensure_model(cache_dir: Path, custom_path: str = "") -> Path:
-    """回傳模型檔路徑；沒有就下載。有寫 ``custom_path`` 就只用它（不驗、不下載）。"""
+def bundled_model() -> Path | None:
+    """打包成 exe 時一起包進去的模型（驗過 SHA-256 才算）。"""
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return None
+    p = Path(base) / "models" / MODEL_NAME
+    return p if p.is_file() and sha256_of(p) == MODEL_SHA256 else None
+
+
+def ensure_model(cache_dir: Path, custom_path: str = "",
+                 progress: Callable[[int, int], None] | None = None) -> Path:
+    """回傳模型檔路徑；沒有就下載。有寫 ``custom_path`` 就只用它（不驗、不下載）。
+
+    ``progress(已下載, 總共)``：下載時回報進度（給網頁的進度條）。
+    """
     if custom_path:
         p = Path(os.path.expandvars(os.path.expanduser(custom_path)))
         if not p.is_file():
@@ -42,13 +57,22 @@ def ensure_model(cache_dir: Path, custom_path: str = "") -> Path:
     target = cache_dir / MODEL_NAME
     if target.is_file() and sha256_of(target) == MODEL_SHA256:
         return target
+    bundled = bundled_model()
+    if bundled is not None:
+        return bundled
     cache_dir.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".part")
     log.info("下載手部模型（約 7.8 MB，只有第一次）：%s", MODEL_URL)
     try:
         with urllib.request.urlopen(MODEL_URL, timeout=60) as resp, open(tmp, "wb") as out:
+            headers = getattr(resp, "headers", None)
+            total = int((headers.get("Content-Length") if headers else 0) or 0)
+            got = 0
             while chunk := resp.read(1 << 16):
                 out.write(chunk)
+                got += len(chunk)
+                if progress:
+                    progress(got, total)
         got = sha256_of(tmp)
         if got != MODEL_SHA256:
             raise RuntimeError(f"模型檔的 SHA-256 對不上（拿到 {got}），不使用")

@@ -137,6 +137,7 @@ def test_there_is_no_arbitrary_command_endpoint(client):
         (("POST",), "/api/actions/{action_id}"),
         (("POST",), "/api/gestures/{gesture}/simulate"),
         (("POST",), "/api/camera"),
+        (("POST",), "/api/camera/install"),
         (("POST",), "/api/ui/hide"),
         (("GET",), "/api/events"),
         ((), "/static"),

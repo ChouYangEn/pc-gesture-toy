@@ -69,6 +69,13 @@ class Runtime:
         self._last_landmark_push = 0.0
         self._hand_visible = False
 
+        from .camera_install import CameraInstaller  # 放在這裡：它 import doctor，doctor 又會回頭找 runtime
+
+        self.installer = CameraInstaller(
+            publish=self.hub.publish, model_dir=home / "models",
+            model_path=lambda: self.config.camera.model_path, on_done=self.camera_on,
+        )
+
         self.ui_visible = True
         self._own_window = False  # 我們自己開的 --app 視窗（不是一般分頁）：只有這種才可以貼到右邊
         self._hotkey_stop = None
@@ -92,6 +99,7 @@ class Runtime:
             "camera": self.camera_state,
             "camera_supported": ok,
             "camera_unsupported_reason": why,
+            "camera_install": self.installer.public(),
             "fake_camera": self.fake_camera,
             "detector": snap,
             "gestures": list(GESTURES),

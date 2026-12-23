@@ -470,7 +470,6 @@ body[data-layout="orbs"] .toasts {
   top: auto; bottom: 16px; left: 14px; right: calc(var(--rail-w) + 14px); transform: none; justify-items: end;
 }
 body[data-layout="orbs"] .toast { max-width: 100%; font-size: 13px; padding: 8px 14px; }
-body[data-layout="orbs"] .toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body[data-layout="orbs"] .drawer {
   top: 12px; bottom: 12px; left: 12px; right: calc(var(--rail-w) + 8px); width: auto; max-width: 640px; margin-left: auto;
   z-index: 7; transform: translateX(calc(100% + var(--rail-w) + 40px));

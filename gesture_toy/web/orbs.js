@@ -511,11 +511,13 @@
       sw.setAttribute('aria-hidden', 'true');
       sw.dataset.on = st.on ? 'true' : 'false';
       sw.append(el('span', 'o-switch-knob'));
-      const camRow = add('camera', '鏡頭', st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
-        : '套件未安裝：start-camera.bat', sw, () => core.toggleCamera(), '#22d3ee');
+      const inst = (S.state || {}).camera_install || {};
+      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
+        : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
+      const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
       camRow.setAttribute('role', 'switch');
       camRow.setAttribute('aria-checked', st.on ? 'true' : 'false');
-      if (!st.supported) camRow.classList.add('is-disabled');
+      if (!st.supported && !inst.available) camRow.classList.add('is-disabled');
 
       const g = S.config.gestures;
       const binding = {};

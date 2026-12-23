@@ -47,6 +47,7 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
    | `POST /api/actions/{id}` | 執行設定檔裡的那一個動作 |
    | `POST /api/gestures/{name}/simulate` | 模擬一個**已知名稱**的手勢（跟真的手勢走同一條綁定） |
    | `POST /api/camera` | `{"on": true｜false}` |
+   | `POST /api/camera/install` | 一鍵安裝鏡頭套件。**沒有參數**：argv 寫死成 `[這個 python, -m, pip, install, -r, <repo>/requirements-camera.txt]`（`camera_install.pip_argv`、`shell=False`），只在 `.venv` 裡、Python 3.11～3.15、不是 exe 時才提供；請求內容一律不看（`test_endpoint_takes_no_parameters`）。進度用 SSE 的 `camera_install` 事件推 |
    | `POST /api/ui/hide` | 把啟動器視窗縮小 |
 
 9. **回應 header**：嚴格的 CSP（`default-src 'self'`、不准 inline script／style、`frame-ancestors 'none'`）、

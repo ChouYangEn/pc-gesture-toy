@@ -156,7 +156,7 @@
     }
     let sub = '';
     if (vs === 'off') sub = '滑鼠鍵盤照樣能用';
-    else if (vs === 'unavailable') sub = 'pip install -r requirements-camera.txt';
+    else if (vs === 'unavailable') sub = ((S.state || {}).camera_install || {}).available ? '還沒安裝 · 按 C 一鍵安裝' : '不能用 · 按 C 看原因';
     else if (vs === 'watching') sub = S.points ? '張開手掌停住' : '把手舉到鏡頭前';
     else if (vs === 'arming') sub = '別動…';
     else if (vs === 'armed') sub = '現在滑！';
@@ -178,10 +178,7 @@
   }
 
   function toggleCamera() {
-    if (!camSupported()) {
-      toast('err', (S.state || {}).camera_unsupported_reason || '鏡頭套件未安裝');
-      return;
-    }
+    if (!camSupported()) { offerCameraInstall(); return; }
     const on = !camOn();
     api('/api/camera', { on }).then((r) => setCamera(r.camera)).catch((e) => toast('err', e.message));
   }
@@ -273,16 +270,228 @@
   }
 
   // ---------------------------------------------------------------- toast／抽屜
+  // 字一定完整顯示（會換行，不截斷）：指令、路徑被切掉就沒用了。字越多停越久，點一下就收掉。
   function toast(kind, text) {
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
+    el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     el.innerHTML = ICON(kind === 'err' ? 'x' : kind === 'ok' ? 'check' : 'spark');
     const span = document.createElement('span');
     span.textContent = text;
     el.append(span);
     $('#toasts').append(el);
     while ($('#toasts').children.length > 3) $('#toasts').firstElementChild.remove();
-    setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 400); }, kind === 'err' ? 4200 : 2200);
+    const leave = () => { el.classList.add('leaving'); setTimeout(() => el.remove(), 400); };
+    el.addEventListener('click', leave);
+    const base = kind === 'err' ? 4200 : 2200;
+    setTimeout(leave, Math.min(14000, base + String(text).length * (kind === 'err' ? 70 : 30)));
+  }
+
+  // ---------------------------------------------------------------- 對話框
+  // 一個時間只有一個。opts：{title, icon, tone, body: [node…], actions: [{label, primary, danger, onClick}], onClose, wide}
+  // 鍵盤：Tab 只在框裡轉、Esc 關（closable 不是 false 的話）。關掉之後焦點回到打開前的地方。
+  let modalNow = null;
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function modal(opts) {
+    if (modalNow) modalNow.close(true);
+    const layer = $('#modal-layer');
+    const back = document.activeElement;
+    const box = el('div', 'modal' + (opts.wide ? ' is-wide' : '') + (opts.tone ? ' tone-' + opts.tone : ''));
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    const head = el('div', 'modal-head');
+    if (opts.icon) { const ic = el('span', 'modal-icon'); ic.innerHTML = ICON(opts.icon); head.append(ic); }
+    const h = el('h2', 'modal-title', opts.title || '');
+    h.id = 'modal-title';
+    box.setAttribute('aria-labelledby', 'modal-title');
+    head.append(h);
+    const body = el('div', 'modal-body');
+    const acts = el('div', 'modal-actions');
+    box.append(head, body, acts);
+    layer.textContent = '';
+    layer.append(box);
+    layer.hidden = false;
+    document.body.classList.add('has-modal');
+    const m = {
+      box, body,
+      setTitle(t) { h.textContent = t; },
+      setIcon(name, tone) {
+        const ic = head.querySelector('.modal-icon');
+        if (ic) ic.innerHTML = ICON(name);
+        box.className = 'modal' + (opts.wide ? ' is-wide' : '') + (tone ? ' tone-' + tone : '');
+      },
+      setBody(nodes) { body.textContent = ''; (nodes || []).forEach((n) => body.append(n)); },
+      setActions(list) {
+        acts.textContent = '';
+        (list || []).forEach((a) => {
+          const b = el('button', 'btn' + (a.primary ? ' btn-primary' : '') + (a.danger ? ' btn-danger' : ''), a.label);
+          b.type = 'button';
+          b.addEventListener('click', () => a.onClick ? a.onClick(m) : m.close());
+          acts.append(b);
+        });
+        const first = acts.querySelector('.btn-primary') || acts.querySelector('.btn');
+        if (first) setTimeout(() => first.focus({ preventScroll: true }), 30);
+      },
+      close(silent) {
+        if (modalNow !== m) return;
+        modalNow = null;
+        layer.hidden = true;
+        layer.textContent = '';
+        document.body.classList.remove('has-modal');
+        if (back && back.focus) back.focus({ preventScroll: true });
+        if (!silent && opts.onClose) opts.onClose();
+      },
+      closable: opts.closable !== false,
+    };
+    m.setBody(opts.body);
+    m.setActions(opts.actions || [{ label: '好', primary: true }]);
+    modalNow = m;
+    return m;
+  }
+  function onModalKey(e) {
+    if (!modalNow) return false;
+    if (e.key === 'Escape') { e.preventDefault(); if (modalNow.closable) modalNow.close(); return true; }
+    if (e.key === 'Tab') {
+      const f = [...modalNow.box.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+        .filter((n) => !n.disabled && n.offsetParent !== null);
+      if (!f.length) return true;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    }
+    return true; // 對話框開著：其他鍵都不給版面
+  }
+
+  // ---------------------------------------------------------------- 一鍵安裝鏡頭套件
+  // 沒裝鏡頭套件時按鏡頭開關：問一次「要不要幫你裝」→ 進度 → 不用重開直接開鏡頭。失敗就說真正的原因與手動指令。
+  let install = null; // {m, steps, log}
+  const INSTALL_STEPS = [['pip', '下載並安裝 MediaPipe 和 OpenCV'], ['model', '下載手部模型'], ['starting', '打開鏡頭']];
+  function para(text, cls) { return el('p', cls || 'modal-text', text); }
+  function codeLine(text) {
+    const wrap = el('div', 'modal-code');
+    const c = el('code', '', text);
+    const b = el('button', 'btn btn-small', '複製');
+    b.type = 'button';
+    b.addEventListener('click', () => {
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(() => { b.textContent = '已複製'; }).catch(() => { b.textContent = '請手動選取'; });
+    });
+    wrap.append(c, b);
+    return wrap;
+  }
+  function offerCameraInstall() {
+    const ci = (S.state || {}).camera_install || {};
+    if (ci.running) { showInstallProgress(); return; }
+    if (!ci.available) {
+      modal({
+        title: '鏡頭現在不能用', icon: 'camera', tone: 'warn',
+        body: [para((S.state || {}).camera_unsupported_reason || ci.reason || '鏡頭套件未安裝'),
+          ...(ci.reason && ci.reason !== (S.state || {}).camera_unsupported_reason ? [para(ci.reason, 'modal-note')] : [])],
+      });
+      return;
+    }
+    modal({
+      title: '開鏡頭之前，要先裝一點東西', icon: 'camera',
+      body: [
+        para('鏡頭需要另外安裝 MediaPipe 和 OpenCV（約 ' + ci.estimate_mb + ' MB），再下載一次手部模型（約 ' + ci.model_mb + ' MB）。要現在幫你裝嗎？'),
+        para('只裝進 GestureToy 自己的 .venv，不動系統的 Python；裝完不用重開，鏡頭直接打開。影像一樣只在記憶體裡、不存檔、不上傳。', 'modal-note'),
+      ],
+      actions: [
+        { label: '先不要' },
+        { label: '幫我裝', primary: true, onClick: () => startCameraInstall() },
+      ],
+    });
+  }
+  function startCameraInstall() {
+    showInstallProgress();
+    api('/api/camera/install', {}).catch((e) => onCameraInstall({ phase: 'failed', message: e.message, tail: [],
+      manual: ((S.state || {}).camera_install || {}).manual || '' }));
+  }
+  function showInstallProgress() {
+    const m = modal({ title: '正在安裝鏡頭套件', icon: 'camera', tone: 'busy', closable: true,
+      onClose: () => { install = null; }, body: [], actions: [{ label: '在背景繼續' }] });
+    const steps = el('ol', 'steps');
+    INSTALL_STEPS.forEach(([k, label], i) => {
+      const li = el('li', 'step');
+      li.dataset.step = k;
+      const n = el('span', 'step-dot', String(i + 1));
+      const t = el('span', 'step-text');
+      t.append(el('b', '', label), el('small', 'step-sub', ''));
+      li.append(n, t);
+      steps.append(li);
+    });
+    const bar = el('div', 'bar is-indeterminate');
+    bar.append(el('span', 'bar-fill'));
+    const log = el('pre', 'modal-log');
+    log.setAttribute('aria-live', 'polite');
+    m.setBody([steps, bar, log]);
+    install = { m, steps, bar, log, lines: [] };
+    const st = (S.state || {}).camera_install || {};
+    if (st.running) markStep('pip', '');
+  }
+  function markStep(phase, sub, failed) {
+    if (!install) return;
+    const order = INSTALL_STEPS.map((x) => x[0]);
+    const at = order.indexOf(phase);
+    install.steps.querySelectorAll('.step').forEach((li, i) => {
+      li.classList.toggle('is-done', at > i || phase === 'done');
+      li.classList.toggle('is-active', at === i && !failed);
+      li.classList.toggle('is-failed', at === i && !!failed);
+      if (at === i && sub !== undefined) li.querySelector('.step-sub').textContent = sub;
+    });
+  }
+  function onCameraInstall(ev) {
+    if (S.state) S.state.camera_install = Object.assign({}, S.state.camera_install, { running: !['done', 'failed'].includes(ev.phase) });
+    if (ev.phase === 'done') {
+      api('/api/state').then((st) => { S.state.camera_supported = st.camera_supported; S.state.camera_install = st.camera_install; renderStatus(); }).catch(() => {});
+    }
+    if (!install) {
+      if (ev.phase === 'done') toast('ok', '鏡頭套件裝好了，鏡頭已打開');
+      else if (ev.phase === 'failed') toast('err', '鏡頭套件沒裝成功：' + (ev.message || '') + '。手動：' + (ev.manual || ''));
+      return;
+    }
+    const m = install.m;
+    if (ev.line) {
+      install.lines.push(ev.line);
+      install.lines = install.lines.slice(-6);
+      install.log.textContent = install.lines.join('\n');
+    }
+    if (ev.phase === 'pip') {
+      markStep('pip', ev.step || '');
+      install.bar.className = 'bar is-indeterminate';
+    } else if (ev.phase === 'model') {
+      markStep('model', (ev.pct || 0) + '%');
+      install.bar.className = 'bar';
+      install.bar.firstChild.style.width = (ev.pct || 0) + '%';
+    } else if (ev.phase === 'starting') {
+      markStep('starting', ev.step || '');
+      install.bar.className = 'bar is-indeterminate';
+    } else if (ev.phase === 'done') {
+      markStep('done');
+      m.setTitle('鏡頭開好了');
+      m.setIcon('check', 'ok');
+      install.bar.className = 'bar is-full';
+      install.log.hidden = true;
+      m.body.append(para('張開手掌、對著鏡頭停住 0.5 秒試試看：狀態球的圈會跑滿、變綠。', 'modal-note'));
+      m.setActions([{ label: '好', primary: true }]);
+    } else if (ev.phase === 'failed') {
+      const order = INSTALL_STEPS.map((x) => x[0]);
+      const cur = install.steps.querySelector('.step.is-active');
+      markStep(cur ? cur.dataset.step : order[0], ev.message || '', true);
+      m.setTitle('沒裝成功');
+      m.setIcon('x', 'err');
+      install.bar.className = 'bar is-failed';
+      const nodes = [para('原因：' + (ev.message || '不明'))];
+      if (ev.tail && ev.tail.length) { install.log.textContent = ev.tail.join('\n'); }
+      nodes.push(para('可以在 GestureToy 的資料夾裡開一個終端機，自己執行：', 'modal-note'), codeLine(ev.manual || ''));
+      nodes.forEach((n) => m.body.append(n));
+      m.setActions([{ label: '關閉', primary: true }]);
+    }
   }
   function openDrawer(title, code, output) {
     S.lastOutput = { title, code, output };
@@ -423,6 +632,7 @@
       case 'landmarks': S.points = ev.points; if (ev.aspect) S.aspect = ev.aspect; break;
       case 'gesture': onGesture(ev); break;
       case 'action': onAction(ev); break;
+      case 'camera_install': onCameraInstall(ev); break;
       case 'ui':
         if (ev.op === 'show') setVisible(true, { menu: ev.menu });
         else if (ev.op === 'hide') setVisible(false);
@@ -467,6 +677,7 @@
 
   // ---------------------------------------------------------------- 鍵盤
   function onKey(e) {
+    if (onModalKey(e)) return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (!S.config || !layout) return;
     if (!S.visible) {
@@ -504,7 +715,7 @@
   const core = {
     S, $, ICON, api, toast, run, simulate, hide, toggleCamera, setVisible,
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
-    openDrawer, closeDrawer, reopenDrawer, drawerOpen,
+    openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
     TYPE_LABEL, GESTURE_META, reduceMotion,
   };
 

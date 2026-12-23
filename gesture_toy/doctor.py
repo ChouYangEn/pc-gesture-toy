@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from . import config as configmod
-from .runtime import WINDOW_TITLE  # runtime 只用標準庫；認「port 上是不是我們自己」靠首頁的標題
 
 OK, WARN, FAIL, INFO, BUSY = "OK", "!!", "XX", "--", ".."
 
@@ -296,6 +295,7 @@ def probe_port(port: int, timeout: float = 1.0) -> str:
 
     用首頁的 ``<title>`` 認自己（首頁不需要 token、沒有秘密）。直接用 http.client，不經過系統的 proxy 設定。
     """
+    from .runtime import WINDOW_TITLE  # 放在這裡：runtime → camera_install → doctor，模組層 import 會繞圈
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.3)
         if s.connect_ex(("127.0.0.1", port)) != 0:

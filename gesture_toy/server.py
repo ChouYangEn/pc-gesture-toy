@@ -162,6 +162,15 @@ def create_app(rt: Runtime, *, reload_interval: float = 1.0) -> FastAPI:
         state = await run_in_threadpool(rt.camera_on if on else rt.camera_off)
         return {"camera": state}
 
+    @app.post("/api/camera/install", dependencies=guarded)
+    async def camera_install() -> JSONResponse:
+        """一鍵安裝鏡頭套件。沒有參數：argv 是寫死的（camera_install.pip_argv），請求內容一律不看。"""
+        ok, why = await run_in_threadpool(rt.installer.start)
+        if not ok:
+            return JSONResponse({"started": False, "reason": why, "manual": rt.installer.public()["manual"]},
+                                status_code=409)
+        return JSONResponse({"started": True}, status_code=202)
+
     @app.post("/api/ui/hide", dependencies=guarded)
     async def ui_hide() -> dict:
         await run_in_threadpool(rt.ui_hide, "ui")
