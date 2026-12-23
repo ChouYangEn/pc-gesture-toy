@@ -63,6 +63,7 @@ USER_TYPES = ("hotkey", "command", "url", "open", "menu")
 BROWSERS = ("auto", "edge", "chrome", "default", "none")
 WINDOW_MODES = ("sidebar", "app", "fullscreen")  # sidebar＝貼在主螢幕右邊、整個高度
 LAYOUTS = ("orbs", "grid")                       # orbs＝右邊一排球；grid＝舊的方塊格
+EFFECTS = ("light", "full")                      # light＝效能優先（預設：沒有一直在動的裝飾）；full＝會動的背景、呼吸的光
 SHELLS = ("auto", "webview", "browser")          # 畫面住在哪種視窗（→ gesture_toy/shell）
 DOCKS = ("edge", "tray", "minimize")             # 收起時：縮成右邊一條｜藏到系統匣｜縮到工作列
 START_VIEWS = ("status", "rail")                 # 啟動時：狀態那一疊打開（鏡頭狀態、手勢）｜只有一排球
@@ -237,6 +238,7 @@ class AppSettings:
     window: str = "sidebar"
     sidebar_width: int = 440
     layout: str = "orbs"
+    effects: str = "light"
     open_on_start: bool = True
     summon_hotkey: tuple[str, ...] = ("ctrl", "alt", "space")
     shell_mode: str = "auto"  # 設定檔裡寫 [app] shell（欄位不叫 shell：免得跟 subprocess 的 shell= 搞混）
@@ -371,6 +373,7 @@ class Config:
             "summon_hotkey": [keymod.display(k) for k in self.app.summon_hotkey],
             "gesture_box": {"menu": self.box_menu()},
             "layout": self.app.layout,
+            "effects": self.app.effects,
             "window": self.app.window,
             "start_view": self.app.start_view,
             "navigation": {"enabled": self.navigation.enabled, "hand": self.navigation.hand,
@@ -514,6 +517,7 @@ def _app(tbl: dict, p: _P) -> AppSettings:
         window=_get(tbl, "window", str, "sidebar", "[app]", p, choices=WINDOW_MODES),
         sidebar_width=_get(tbl, "sidebar_width", int, 440, "[app]", p, lo=320, hi=1600),
         layout=_get(tbl, "layout", str, "orbs", "[app]", p, choices=LAYOUTS),
+        effects=_get(tbl, "effects", str, "light", "[app]", p, choices=EFFECTS),
         open_on_start=_get(tbl, "open_on_start", bool, True, "[app]", p),
         summon_hotkey=hotkey,
         shell_mode=_get(tbl, "shell", str, "auto", "[app]", p, choices=SHELLS),

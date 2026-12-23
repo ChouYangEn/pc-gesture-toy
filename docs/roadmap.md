@@ -49,7 +49,7 @@ v0.3.0 是內部測試版（GitHub 上是 **draft**，0.4.0 之前都不公開�
 計畫只有一份：[plans/v040-experience.md](plans/v040-experience.md)（§11 是範圍與工作包 P0～P14、S-A、S-B）；
 工作包之間的約定（事件名、平台層的方法、設定的空殼、掛載點、誰擁有哪個檔）在 [plans/v040-contract.md](plans/v040-contract.md)。
 已經併進來的：媒體控制與按 YouTube 自己的「略過」（[media.md](media.md)）、擴充組（[packs.md](packs.md)）。
-版本是 `0.4.0.dev0`（CI 照樣建成 draft），發版時才改成 0.4.0。
+版本是 `0.4.0`：第一個公開的版本（CI 發成公開的 prerelease）。
 
 ## 沒做的、之後可以做的
 

@@ -9,8 +9,8 @@ body.is-nav .orbs-root .o-slot.is-focus .o-orb {
     inset 0 -10px 16px -8px color-mix(in srgb, var(--c) 80%, transparent),
     0 0 0 3px rgba(7, 8, 18, .85), 0 0 0 5px color-mix(in srgb, var(--c) 70%, white 30%),
     0 0 26px 6px color-mix(in srgb, var(--c) 55%, transparent);
-  animation: nav-glow 1.6s ease-in-out infinite;
 }
+body[data-effects="full"].is-nav .orbs-root .o-slot.is-focus .o-orb { animation: nav-glow 1.6s ease-in-out infinite; }
 body.is-nav .orbs-root .o-status.is-focus .o-status-orb {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25), 0 0 0 3px rgba(7, 8, 18, .85), 0 0 0 5px rgba(255, 255, 255, .8),
     0 0 26px 4px color-mix(in srgb, var(--state) 60%, transparent);
@@ -71,7 +71,6 @@ body.has-settings .nav-count, body.is-hidden .nav-count { display: none; }
   padding: 4px 11px 5px; border-radius: 14px;
   background: rgba(12, 14, 30, .86); border: 1px solid rgba(34, 211, 238, .35);
   box-shadow: 0 12px 30px -12px rgba(0, 0, 0, .8), 0 0 24px -10px rgba(34, 211, 238, .7);
-  backdrop-filter: blur(10px);
   animation: nav-hint-in .32s var(--ease-out);
 }
 .nav-hint-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -98,8 +97,8 @@ body.is-nav .orbs-root .o-top { visibility: hidden; } /* 提示蓋在最上面�
   background: linear-gradient(100deg, color-mix(in srgb, var(--ind) 28%, transparent), color-mix(in srgb, var(--ind) 10%, transparent)), rgba(7, 12, 22, .93);
   border: 2px solid color-mix(in srgb, var(--ind) 88%, transparent);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--ind) 18%, transparent), 0 12px 32px -10px color-mix(in srgb, var(--ind) 70%, transparent);
-  animation: air-pulse 1.8s ease-in-out infinite;
 }
+body[data-effects="full"] .air-banner { animation: air-pulse 1.8s ease-in-out infinite; }
 .air-banner-icon { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--ind) 20%, transparent); color: var(--ind); }
 .air-banner-icon .ico { width: 18px; height: 18px; }
 .air-banner-words { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
@@ -111,9 +110,10 @@ body.is-nav .orbs-root .o-top { visibility: hidden; } /* 提示蓋在最上面�
   color: #fff; background: rgba(251, 113, 133, .35); border: 1px solid rgba(251, 113, 133, .8);
 }
 .air-banner-stop:hover, .air-banner-stop:focus-visible { background: rgba(251, 113, 133, .6); outline: none; }
-.air-banner.is-click { animation: air-click .3s ease-out, air-pulse 1.8s ease-in-out infinite .3s; }
+.air-banner.is-click { animation: air-click .3s ease-out; }
+body[data-effects="full"] .air-banner.is-click { animation: air-click .3s ease-out, air-pulse 1.8s ease-in-out infinite .3s; }
 @keyframes air-pulse { 50% { border-color: color-mix(in srgb, var(--ind) 60%, white); box-shadow: 0 0 0 7px color-mix(in srgb, var(--ind) 12%, transparent), 0 12px 32px -10px color-mix(in srgb, var(--ind) 75%, transparent); } }
-@keyframes air-click { 40% { transform: scale(.985); filter: brightness(1.4); } }
+@keyframes air-click { 40% { transform: scale(.985); } }
 body.is-airmouse .orbs-root .o-top { visibility: hidden; } /* 橫幅蓋在最上面那一列 */
 body.has-settings .air-banner, body.has-practice .air-banner { top: auto; bottom: 8px; right: 8px; }
 body.is-airmouse .set, body.is-airmouse .pr { bottom: 64px; }

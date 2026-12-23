@@ -127,7 +127,7 @@ button.ctl-chip:disabled { cursor: default; opacity: .6; }
 /* ---- 小抄（現在可以做什麼；按 ?） ---- */
 .ctl-sheet-wrap {
   position: fixed; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding: 14px 10px;
-  background: rgba(3, 4, 10, .62); backdrop-filter: blur(6px);
+  background: rgba(3, 4, 10, .84);
 }
 .ctl-sheet {
   width: min(440px, 100%); max-height: calc(100vh - 28px); display: flex; flex-direction: column; overflow: hidden;
@@ -154,7 +154,7 @@ button.ctl-chip:disabled { cursor: default; opacity: .6; }
 /* ---- 打字搜尋（啟動器裡直接打字） ---- */
 .ctl-search {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; padding: 12px 10px;
-  background: rgba(3, 4, 10, .58); backdrop-filter: blur(6px);
+  background: rgba(3, 4, 10, .84);
 }
 .ctl-search > * { width: min(440px, 100%); }
 .ctl-search-box {

@@ -159,6 +159,7 @@ class Runtime:
         # 直到設定檔的 [camera] enabled 自己變了（人明確改了鏡頭的設定）——override_camera、_keep_camera_override
         self._camera_override: tuple[bool, bool] | None = None
         self._last_detector_push = 0.0
+        self._detector_sent: dict | None = None  # 上一次推給網頁的 detector（不含時鐘）：一樣就不再推
         self._last_landmark_push = 0.0
         self._hand_visible = False
         self._n_hands = 0
@@ -736,10 +737,15 @@ class Runtime:
                                   **{k: v for k, v in ev.data.items() if k in MISS_FIELDS}})
         if push:
             self._last_detector_push = t
-            self.hub.publish({"type": "detector", **snap, "locked": self.locked,
-                              "events": [e.kind for e in events],
-                              "hand_events": [{"kind": e.kind, "hand": e.data.get("hand")} for e in events],
-                              "fired": [{"gesture": e.name, "hand": e.hand} for e in fired]})
+            # 跟上一次推的一模一樣（沒有手、沒在倒數：只有手勢庫的時鐘 lib.t 在走）就不推——鏡頭開著、沒有手是最常見的狀態，
+            # 以前照樣每秒 10 筆，網頁就每秒重畫 10 次（tests/test_perf_budget.py）
+            same = {**snap, "lib": {k: v for k, v in snap["lib"].items() if k != "t"}, "locked": self.locked}
+            if events or fired or same != self._detector_sent:
+                self._detector_sent = same
+                self.hub.publish({"type": "detector", **snap, "locked": self.locked,
+                                  "events": [e.kind for e in events],
+                                  "hand_events": [{"kind": e.kind, "hand": e.data.get("hand")} for e in events],
+                                  "fired": [{"gesture": e.name, "hand": e.hand} for e in fired]})
         if not n_hands:
             self._n_hands = 0
             if self._hand_visible:

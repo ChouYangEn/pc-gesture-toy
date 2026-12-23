@@ -1236,8 +1236,8 @@ class KitsExt(Extension):
                 self.rt.ui_hide("after_run")
         # S-A：執行完讓開了（這裡收的、或送鍵之前就先收的）——接下來一下子叫出的手勢不執行，選球的最後一下、
         # 收手不會又把它叫回來（handoff.SUMMON_QUIET）。設定、練習場開著時不算（沒有讓開）
-        handoff = getattr(self.rt, "handoff", None)
-        if handoff is not None and getattr(self.rt, "panel", "none") == "none":
+        handoff = self.rt.handoff
+        if handoff is not None and self.rt.panel == "none":
             handoff.ran()
 
 

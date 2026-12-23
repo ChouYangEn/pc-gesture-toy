@@ -699,6 +699,7 @@
       words.append(b, sm, priv);
       cam.append(lens, words);
       head.append(cam, coverageBox());
+      Promise.resolve().then(updateCoverage);  // 這一疊接上畫面之後馬上填字（不等下一格：一秒只畫 20 格、沒事時更慢）
 
       let i = 0;
       const add = (icon, label, sub, meta, action, color) => {
@@ -841,11 +842,13 @@
       ['left', 'right'].forEach((h) => {
         const dot = map.querySelector('.o-cover-dot[data-hand="' + h + '"]');
         const hd = hands.find((x) => x.hand === h);
-        dot.hidden = !hd;
+        if (dot.hidden !== !hd) dot.hidden = !hd;
         if (!hd) return;
         const c = [0, 5, 9, 13, 17].reduce((a, i) => [a[0] + hd.points[i][0] / 5, a[1] + hd.points[i][1] / 5], [0, 0]);
-        dot.style.left = (Math.min(1, Math.max(0, c[0])) * 100).toFixed(1) + '%';
-        dot.style.top = (Math.min(1, Math.max(0, c[1])) * 100).toFixed(1) + '%';
+        const left = Math.round(Math.min(1, Math.max(0, c[0])) * 100) + '%';
+        const top = Math.round(Math.min(1, Math.max(0, c[1])) * 100) + '%';
+        if (dot.style.left !== left) dot.style.left = left;
+        if (dot.style.top !== top) dot.style.top = top;
       });
       const preview = ((S.config || {}).camera || {}).preview !== false;
       let count = '鏡頭關著';
@@ -862,7 +865,7 @@
         : '偵測整個畫面、' + handsSeen + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
       setText($('#o-cover-count'), count);
       setText($('#o-cover-note'), note);
-      map.parentNode.dataset.n = String(hands.length);
+      setData(map.parentNode, 'n', String(hands.length));
     }
 
     function openStatus(how) {

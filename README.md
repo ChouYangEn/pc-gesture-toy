@@ -1,6 +1,6 @@
 # GestureToy ✦ 生活啟動器
 
-> **測試版（Beta）· v0.4.0 開發中**（最近一個測試版是 v0.3.0）：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
+> **測試版（Beta）· v0.4.0**（第一個公開的版本）：可以裝、可以每天用，但還在實驗。滑鼠、鍵盤、設定畫面都測得很完整；**鏡頭手勢、用手操作工具列、
 > 實驗室的空中滑鼠只用合成的手測過，還沒在真的 webcam 上試過**（門檻可能要依你的鏡頭與光線調：設定 → 手勢 → 滑動的靈敏度）。
 > 遇到問題請開 [issue](https://github.com/ChouYangEn/pc-gesture-toy/issues/new/choose)。 *Beta: works with mouse and keyboard;
 > webcam gestures are tested on synthetic hands only so far.*
@@ -110,7 +110,7 @@ Windows 上的一個「生活啟動器」：貼在螢幕**右邊的一排發光�
 
 - **安裝程式（不用裝 Python，建議）**：**下載 `GestureToy-Setup-x.y.z.exe` → 安裝 → 從開始功能表開**。
   GitHub 上這個 repo 的 **Releases** → 最新的 **GestureToy vX.Y.Z Beta (Windows x64)** → **Assets** → **GestureToy-Setup-X.Y.Z.exe**
-  （**第一個公開的安裝程式是 v0.4.0**；在那之前請用下面的 start.bat），
+  （第一個公開的安裝程式是 v0.4.0），
   雙擊、照著精靈按下一步（不用系統管理員），裝完從 **開始** 功能表的 **GestureToy** 開。鏡頭套件與手部模型都包在裡面。
   細節在下面「[不想裝 Python：安裝程式](#不想裝-python安裝程式)」。
 - **start.bat（從原始碼跑、要改程式）**：`git clone https://github.com/ChouYangEn/pc-gesture-toy.git`（或 **Code → Download ZIP**），
@@ -367,12 +367,13 @@ private = false           # true＝無痕（Chrome）／InPrivate（Edge）／�
 window = "sidebar"     # sidebar＝貼在主螢幕右邊、整個高度（預設）| app＝一般小視窗 | fullscreen＝全螢幕
 sidebar_width = 440    # 側邊欄的寬度，單位是「100% 縮放時的像素」；Windows 縮放 150% 時實際是 660 個像素
 layout = "orbs"        # orbs＝右邊一排球（預設）| grid＝舊的方塊格（配 window = "app" 最好看）
+effects = "light"      # light＝效能優先（預設：畫面靜止，沒有一直在動的裝飾）| full＝會動的背景、呼吸的光（比較吃 CPU／GPU）
 ```
 
 - 側邊欄：開 Edge／Chrome 的 app 視窗時先用參數告訴它位置，視窗一出現再用 Win32 把它**精確貼齊**
   主螢幕工作區（扣掉工作列）的右邊；每次叫出來都會重新貼齊（換過解析度、被拖走都會回去）。
 - 只會搬 GestureToy 自己開的那個視窗；找不到 Edge／Chrome、退回成預設瀏覽器的一般分頁時，**不會**去動你的瀏覽器。
-- `layout` 改了存檔馬上生效；`window` 要重新啟動。
+- `layout`、`effects` 改了存檔馬上生效；`window` 要重新啟動。
 
 ### 手勢綁定也是資料
 
@@ -759,7 +760,7 @@ Click an orb and its items fan out to the left: hotkeys, CLI tools, URLs (in a c
 folders and programs. Everything is data in your own `actions.toml`, editable from a built-in settings screen.
 Optionally, a webcam lets you trigger the same actions with hand gestures (70 built-in gestures including finger-combination
 swipes, two hands with per-hand bindings, plus gestures you record yourself), pinch to move through the orbs, and a
-practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.4.0 in development; the latest test build is v0.3.0)**: mouse, keyboard and
+practice area that shows what the camera sees and why a swipe missed. **This is a beta (v0.4.0, the first public release)**: mouse, keyboard and
 settings are well tested; the webcam features are tested on synthetic hands only so far. Mouse and keyboard work fully without a
 camera. It is an experiment: success means it is still running a week later.
 

@@ -102,6 +102,34 @@ def test_snapshots_are_built_only_when_they_are_sent(tmp_path, platform):
 
 # ---------------------------------------------------------------- 門檻照秒數：15／30 fps、抖動
 
+def test_detector_events_are_only_sent_when_something_changed(tmp_path, platform):
+    """鏡頭開著、沒有手（最常見的狀態）：偵測器的快照不變就不推給網頁——以前照樣每秒 10 筆，網頁就每秒醒來重畫 10 次。
+    手一出現、開始倒數，馬上照舊最多 10 次／秒。"""
+    rt = make_rt(tmp_path, platform)
+    got: list[dict] = []
+    rt.hub.publish = got.append
+    try:
+        for i in range(150):  # 5 秒沒有手
+            rt._on_frame(50.0 + i / 30, [])
+        assert len([e for e in got if e["type"] == "detector"]) <= 1, [e["type"] for e in got]
+        got.clear()
+        for t, hands in itertools.islice(demo_loop(30.0), 90):  # 3 秒合成的手：舉起來、準備、滑
+            rt._on_frame(60.0 + t, hands)
+        n = len([e for e in got if e["type"] == "detector"])
+        assert 10 <= n <= 45, n
+        got.clear()
+        for i in range(150):  # 手走了：最後的樣子送完就安靜
+            if i == 60:
+                settled = len(got)
+            rt._on_frame(70.0 + i / 30, [])
+        tail = [e for e in got if e["type"] == "detector"]
+        assert tail and len(tail) <= 8, len(tail)
+        assert not [e for e in got[settled:] if e["type"] == "detector"]  # 後面 3 秒一筆都沒有
+        assert tail[-1]["hand"] is False  # 網頁最後拿到的是「沒有手」
+    finally:
+        rt.shutdown()
+
+
 def test_smoothing_is_time_based():
     """「30 fps 時新值佔 a」：15 fps 的一步＝30 fps 的兩步（時間常數一樣），30 fps 就是原本的 a。"""
     for a in (0.45, 0.5, 0.6):

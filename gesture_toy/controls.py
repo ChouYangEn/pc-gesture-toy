@@ -456,7 +456,7 @@ def _hotkey_senders(cfg: Any, packs: dict | None = None, kits: Iterable[dict] = 
 
 def _kit_name(cfg: Any, aid: str) -> str:
     """這個動作是哪一組內建工具組的（P5 的 ``KitsConfig.kit_of``）：那一組的名字；不是＝空字串。"""
-    kits = getattr(cfg, "kits", None)
+    kits = cfg.kits
     kid = kits.kit_of(aid) if kits is not None and hasattr(kits, "kit_of") else None
     kit = kits.view.catalog.kits.get(kid) if kid and kits.view is not None else None
     return kit.name if kit is not None else ""
@@ -924,9 +924,9 @@ class ControlsExt(Extension):
 
         def failing() -> list:
             out = []
-            if cfg.app.summon_hotkey and getattr(rt, "hotkey_error", "") and hasattr(rt, "_register_hotkey"):
+            if cfg.app.summon_hotkey and rt.hotkey_error and hasattr(rt, "_register_hotkey"):
                 out.append(rt._register_hotkey)
-            if cfg.air_mouse.enabled and cfg.air_mouse.hotkey and getattr(rt, "air_hotkey_error", "") \
+            if cfg.air_mouse.enabled and cfg.air_mouse.hotkey and rt.air_hotkey_error \
                     and hasattr(rt, "_register_air_hotkey"):
                 out.append(rt._register_air_hotkey)
             return out
@@ -951,10 +951,10 @@ class ControlsExt(Extension):
         """每一格註冊不了的人話（含 runtime 那兩格：它記的是平台層的原文，這裡換成人話）。"""
         cfg = self.rt.config
         out = dict(self.errors)
-        raw = getattr(self.rt, "hotkey_error", "")
+        raw = self.rt.hotkey_error
         if raw and cfg.app.summon_hotkey:
             out["ui.toggle"] = plain_error(target_label(cfg, "ui.toggle"), cfg.app.summon_hotkey, raw)
-        raw = getattr(self.rt, "air_hotkey_error", "")
+        raw = self.rt.air_hotkey_error
         if raw and cfg.air_mouse.enabled and cfg.air_mouse.hotkey:
             out["lab.air_mouse"] = plain_error(target_label(cfg, "lab.air_mouse"), cfg.air_mouse.hotkey, raw)
         return out
@@ -972,11 +972,11 @@ class ControlsExt(Extension):
     def state(self) -> dict[str, Any]:
         cfg = self.rt.config
         catalog = self._catalog()
-        packs = getattr(self.rt, "packs", None) or {}
+        packs = self.rt.packs or {}
         conflicts = all_conflicts(cfg, catalog, packs, kit_hotkeys(cfg))
         errors = self.all_errors()
-        cam = (getattr(self.rt, "camera_state", None) or {}).get("state", "off") not in ("off", "error", "unavailable")
-        shell = getattr(self.rt, "shell", None)
+        cam = (self.rt.camera_state or {}).get("state", "off") not in ("off", "error", "unavailable")
+        shell = self.rt.shell
         edge = cfg.app.dock == "edge" and shell is not None
         used = {registry.canonical(registry.split(k)[1]): _alabel(cfg, aid) for k, aid in cfg.bindings.items()}
         gestures = [{"id": e["id"], "name": e["name"], "glyph": e.get("glyph", ""), "category": e.get("category", ""),
@@ -1000,7 +1000,7 @@ class ControlsExt(Extension):
         from . import config as configmod
         from .settings import SettingsError, apply_ops
 
-        store = getattr(self.rt, "store", None)
+        store = self.rt.store
         if store is None:
             return {"ok": False, "problems": ["這次啟動沒有設定檔可以改"], "conflicts": []}
         if not isinstance(ops, list) or not ops or len(ops) > 200:
@@ -1018,7 +1018,7 @@ class ControlsExt(Extension):
             problems = list(exc.problems)
         except (UnicodeDecodeError, ValueError) as exc:  # tomlkit 的語法錯也是 ValueError
             problems = [f"設定檔讀不了：{exc}"]
-        conflicts = check(old, new, ops, self._catalog(), getattr(self.rt, "packs", None) or {}, kit_hotkeys(new or old))
+        conflicts = check(old, new, ops, self._catalog(), self.rt.packs or {}, kit_hotkeys(new or old))
         return {"ok": not problems, "problems": problems, "conflicts": [c.public() for c in conflicts]}
 
     def routes(self, router: Any, kit: Any) -> None:

@@ -398,8 +398,6 @@ def negative_set(n_each: int = 30, seed: int = 0) -> list[tuple[str, list[Frame]
     return out
 
 
-def iter_names(events: Iterable) -> list[str]:
-    return [e.name for e in events if e.phase == "fire"]
 
 
 # ================================================================ v0.4.0 驗收（P14）：日常動作、難的條件、比較像真人的捏

@@ -67,6 +67,7 @@ window.GTNum = function (v) {
     flashUntil: 0,
     feed: [],
     points: null,
+    rev: 0,             // 骨架換了幾次（每筆 landmarks、鏡頭關掉、canvas 換大小）：畫骨架的地方沒換就不重畫
     hands: [],          // 每隻手：{hand: left|right, points, pointer, pinch, open}（只有座標）
     locked: false,      // 暫停手勢（雙手張開停住；ui.lock）
     aspect: 4 / 3,
@@ -85,6 +86,7 @@ window.GTNum = function (v) {
       opts.body = JSON.stringify(body);
     }
     const r = await fetch(path, opts);
+    wake();  // 回來的東西多半會改畫面
     if (r.status === 403) {
       showLock('token 不對或過期了（GestureToy 重新啟動過？）');
       throw new Error('forbidden');
@@ -190,7 +192,7 @@ window.GTNum = function (v) {
     const back = S.camera.state === 'off' && !!S.camera.message && c.state === 'watching';
     S.camera = c;
     document.body.dataset.cam = ['off', 'error', 'unavailable'].includes(c.state) ? 'off' : 'on';
-    if (!camOn()) { S.points = null; }
+    if (!camOn()) { S.points = null; S.rev += 1; }
     if (c.state === 'error' && c.message) toast('err', '鏡頭：' + c.message);
     if (back) toast('ok', '鏡頭開好了');
     renderStatus();
@@ -261,9 +263,23 @@ window.GTNum = function (v) {
   }
 
   // 整個畫面（練習場、錄自訂手勢）：兩隻手的骨架等比例放進 canvas、置中，標「左手／右手」。只有座標，沒有影像。
+  // canvas 在畫面上多大：問一次、之後由 ResizeObserver 告訴我們（每一格都 getBoundingClientRect 會逼瀏覽器在寫完 DOM 之後
+  // 馬上重排版面：練習場量到每秒 32 次，tools/page_perf.cjs）
+  const canvasSize = new WeakMap();
+  const canvasWatch = window.ResizeObserver ? new ResizeObserver((entries) => entries.forEach((e) => {
+    canvasSize.set(e.target, { width: e.contentRect.width, height: e.contentRect.height });
+    S.rev += 1;  // 大小變了：canvas 會被清掉，骨架要重畫
+    wake();
+  })) : null;
   function fitCanvas(cv) {
     const dpr = window.devicePixelRatio || 1;
-    const r = cv.getBoundingClientRect();
+    let r = canvasSize.get(cv);
+    if (!r || !r.width) {
+      const b = cv.getBoundingClientRect();
+      r = { width: b.width, height: b.height };
+      if (canvasWatch && !canvasSize.has(cv)) canvasWatch.observe(cv);
+      canvasSize.set(cv, r);
+    }
     const w = Math.max(1, Math.round(r.width * dpr));
     const h = Math.max(1, Math.round(r.height * dpr));
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -271,6 +287,19 @@ window.GTNum = function (v) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return { ctx, w: r.width, h: r.height };
   }
+  // 骨架的光：底下先畫一筆粗的、半透明的（canvas 的 shadowBlur 每一筆都要做一次高斯模糊，沒有 GPU 時很貴）
+  function strokeBones(ctx, P, color, width) {
+    const bones = () => { ctx.beginPath(); CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); }); ctx.stroke(); };
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = width * 2.6;
+    bones();
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = width;
+    bones();
+  }
+  let bodyFont = '';
   function drawStage(cv, opts) {
     opts = opts || {};
     const { ctx, w, h } = fitCanvas(cv);
@@ -289,15 +318,7 @@ window.GTNum = function (v) {
     (S.hands || []).forEach((hd) => {
       const color = opts.color || HAND_COLOR[hd.hand] || '#a3e635';
       const P = hd.points.map(map);
-      ctx.lineCap = 'round';
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 14 * k;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 3 * k;
-      ctx.beginPath();
-      CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); });
-      ctx.stroke();
-      ctx.shadowBlur = 0;
+      strokeBones(ctx, P, color, 3 * k);
       ctx.fillStyle = '#fff';
       P.forEach(([x, y], i) => { ctx.beginPath(); ctx.arc(x, y, ([4, 8, 12, 16, 20].includes(i) ? 4 : 2.6) * k, 0, Math.PI * 2); ctx.fill(); });
       if (hd.pinch) {
@@ -307,7 +328,8 @@ window.GTNum = function (v) {
         ctx.beginPath(); ctx.arc(x, y, 13 * k, 0, Math.PI * 2); ctx.stroke();
       }
       if (opts.labels !== false) {
-        ctx.font = '700 ' + Math.round(13 * k) + 'px ' + getComputedStyle(document.body).fontFamily;
+        if (!bodyFont) bodyFont = getComputedStyle(document.body).fontFamily;  // 問一次（每一格問＝每一格重算樣式）
+        ctx.font = '700 ' + Math.round(13 * k) + 'px ' + bodyFont;
         ctx.fillStyle = color;
         ctx.textAlign = 'center';
         ctx.fillText(HAND_NAME[hd.hand] || '', P[0][0], P[0][1] + 24 * k);
@@ -327,41 +349,37 @@ window.GTNum = function (v) {
   function drawHand(cv, size, color, zoom) {
     const dpr = window.devicePixelRatio || 1;
     if (cv.width !== Math.round(size * dpr)) { cv.width = Math.round(size * dpr); cv.height = Math.round(size * dpr); }
+    const pts = S.points;
+    const v = views.get(cv) || { view: null, trail: [], key: '' };
+    views.set(cv, v);
+    // 骨架沒換（S.rev：每來一筆 landmarks 加一）、顏色與大小也沒換：這一格不用重畫
+    const key = [S.rev, color, size, zoom, cv.width, visualState() === 'fired'].join('|');
+    if (v.key === key) return;
+    v.key = key;
     const ctx = cv.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size, size);
-    const pts = S.points;
-    const v = views.get(cv) || { view: null, trail: [] };
-    views.set(cv, v);
     if (!pts || visualState() === 'fired') { v.view = null; v.trail = []; return; }
     // 鏡頭慢慢跟著手走：手看得清楚，快速滑動時又看得出它往哪邊衝
     const palmN = [0, 5, 9, 13, 17].reduce((acc, i) => [acc[0] + pts[i][0] / 5, acc[1] + pts[i][1] / 5], [0, 0]);
     if (!v.view) v.view = palmN.slice();
-    v.view[0] += (palmN[0] - v.view[0]) * 0.12;
-    v.view[1] += (palmN[1] - v.view[1]) * 0.12;
+    v.view[0] += (palmN[0] - v.view[0]) * 0.32;  // 一秒畫 20 格（FRAME_MS）時跟 60 格的 0.12 一樣快
+    v.view[1] += (palmN[1] - v.view[1]) * 0.32;
     const W = size * (zoom || 2.2), H = W / S.aspect;
     const map = ([x, y]) => [size / 2 + (x - v.view[0]) * W, size * 0.45 + (y - v.view[1]) * H];
     const P = pts.map(map);
     const palm = map(palmN);
     v.trail.push(palmN);
-    if (v.trail.length > 14) v.trail.shift();
+    if (v.trail.length > 6) v.trail.shift();
     const k = size / 172;
     ctx.lineCap = 'round';
     v.trail.forEach((pn, i) => {
       const p = map(pn);
       ctx.fillStyle = color;
       ctx.globalAlpha = (i / v.trail.length) * 0.4;
-      ctx.beginPath(); ctx.arc(p[0], p[1], (2 + i * 0.3) * k, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p[0], p[1], (2 + i * 0.7) * k, 0, Math.PI * 2); ctx.fill();
     });
-    ctx.globalAlpha = 1;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 12 * k;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(1.2, 2.4 * k);
-    ctx.beginPath();
-    CONNECTIONS.forEach(([a, b]) => { ctx.moveTo(P[a][0], P[a][1]); ctx.lineTo(P[b][0], P[b][1]); });
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    strokeBones(ctx, P, color, Math.max(1.2, 2.4 * k));
     ctx.fillStyle = '#fff';
     P.forEach(([x, y], i) => {
       ctx.beginPath(); ctx.arc(x, y, ([4, 8, 12, 16, 20].includes(i) ? 3 : 2) * Math.max(0.6, k), 0, Math.PI * 2); ctx.fill();
@@ -827,6 +845,7 @@ window.GTNum = function (v) {
   function applyConfig(cfg) {
     S.config = cfg;
     if (S.state) S.state.config = cfg;
+    document.body.dataset.effects = cfg.effects === 'full' ? 'full' : 'light';  // 效能優先是預設；會一直動的裝飾只在 full（app.css）
     useLayout(cfg.layout || 'orbs');
     layout.render(false);
   }
@@ -854,6 +873,8 @@ window.GTNum = function (v) {
   }
 
   function handle(ev) {
+    // 縮成一條光時骨架沒有地方畫：它來了不用醒（別的事件照樣醒）
+    if (ev.type !== 'landmarks' || !document.body.classList.contains('is-strip')) wake();
     switch (ev.type) {
       case 'hello': S.replayUntil = performance.now() + 600; applyState(ev.state); break;
       case 'camera':
@@ -866,7 +887,7 @@ window.GTNum = function (v) {
         if (settings && settings.onEvent) settings.onEvent(ev);
         break;
       case 'recording': if (settings && settings.onEvent) settings.onEvent(ev); break;
-      case 'landmarks': S.points = ev.points; S.hands = ev.hands || []; if (ev.aspect) S.aspect = ev.aspect; break;
+      case 'landmarks': S.points = ev.points; S.hands = ev.hands || []; if (ev.aspect) S.aspect = ev.aspect; S.rev += 1; break;
       case 'pinch': case 'miss': if (practice) practice.onEvent(ev); break;
       case 'lock':
         S.locked = !!ev.locked;
@@ -998,8 +1019,24 @@ window.GTNum = function (v) {
     renderStatus();
   }
 
-  function frame(now) {
-    if (layout) {
+  // 畫面的節拍（效能優先）：有事才畫、最多一秒 20 格；沒事（沒有手、沒有疊層、剛才沒有事件也沒人碰）半秒才看一次——
+  // 以前不管有沒有事都一秒 60 格地重畫骨架、重寫狀態（tools/page_perf.cjs；tests/test_web_lean.py 守著）。
+  const FRAME_MS = 50;     // 最多 20 fps（骨架本來一秒最多來 15 次）
+  const AWAKE_MS = 2000;   // 有事之後照 20 fps 畫這麼久（轉場、倒數）
+  const IDLE_MS = 500;     // 沒事時多久看一次（保險：漏叫 wake() 的地方最慢半秒跟上）
+  let awakeUntil = 0;
+  let idleTimer = 0;
+  let lastFrame = -1e9;
+  function wake() {
+    awakeUntil = performance.now() + AWAKE_MS;
+    if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; requestAnimationFrame(frame); }
+  }
+  function busy(now) {
+    return now < awakeUntil || (!!S.points && !document.body.classList.contains('is-strip')) || currentPanel() !== 'none' || $('#parts-layer').childElementCount > 0;
+  }
+  function render(now) {
+    const covered = !!practice && practice.isOpen();  // 練習場、手勢盒蓋住整個畫面：底下的啟動器不用跟著畫
+    if (layout && !covered) {
       if (S.camera.state !== 'off') renderStatus();
       if (layout.frame) layout.frame(now);
     }
@@ -1007,7 +1044,12 @@ window.GTNum = function (v) {
     if (settings && settings.frame) settings.frame(now);
     if (nav) nav.frame(now);
     callParts('frame', now);
-    requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    if (now - lastFrame >= FRAME_MS - 12) { lastFrame = now; render(now); }
+    // 兩格之間睡覺（不是每個螢幕更新都醒來看一眼）：忙＝差不多 50 ms 後的那一個螢幕更新，沒事＝半秒後
+    if (busy(now)) setTimeout(() => requestAnimationFrame(frame), FRAME_MS - 12);
+    else idleTimer = setTimeout(() => { idleTimer = 0; requestAnimationFrame(frame); }, IDLE_MS);
   }
 
   // ---------------------------------------------------------------- 設定畫面（settings.js）
@@ -1068,7 +1110,7 @@ window.GTNum = function (v) {
     iconNode, detailNode, keycaps, feedItem, drawHand, status, camOn,
     openDrawer, closeDrawer, reopenDrawer, drawerOpen, modal, el, offerCameraInstall,
     openSettings, settingsSaved, iconImg, token, openPanel, syncPanel,
-    TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion,
+    TYPE_LABEL, GESTURE_META, HAND_COLOR, HAND_NAME, gestureMeta, drawStage, fitCanvas, reduceMotion, wake,
     layout: () => layout,
     parts: { call: callParts, claim: claimParts, list: () => parts.slice() },  // v0.4.0 的掛載點
     layer: () => $('#parts-layer'),
@@ -1084,6 +1126,9 @@ window.GTNum = function (v) {
     $('#edge-strip').addEventListener('click', () => api('/api/ui/show', {}).catch(() => {}));
     $('#banner-close').addEventListener('click', () => { $('#banner').hidden = true; });
     document.addEventListener('keydown', onKey);
+    ['keydown', 'pointerdown', 'pointermove', 'wheel', 'input', 'focusin'].forEach((type) =>
+      document.addEventListener(type, wake, { capture: true, passive: true }));
+    document.addEventListener('visibilitychange', wake);
     if (window.GTNav) nav = window.GTNav(core);
     startParts();
     api('/api/state').then((st) => {

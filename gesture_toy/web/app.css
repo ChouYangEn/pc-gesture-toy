@@ -4,8 +4,8 @@
 :root {
   --bg: #05060c;
   --bg-2: #0b0d1a;
-  --panel: rgba(18, 20, 38, 0.58);
-  --panel-strong: rgba(22, 24, 46, 0.82);
+  --panel: rgba(18, 20, 38, 0.9);
+  --panel-strong: rgba(22, 24, 46, 0.96);
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
   --text: #eceeff;
@@ -73,34 +73,38 @@ kbd {
 .bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; background:
   radial-gradient(1200px 700px at 50% -10%, #171a3a 0%, transparent 60%),
   linear-gradient(180deg, var(--bg-2), var(--bg) 70%); }
-/* 三團光：以前是 radial-gradient 再 filter: blur(80px)——濾鏡每一格都要重算（沒有 GPU 的時候一格 30～50 ms，
-   展開那一下要等它，P4 量 A14／A15 抓到的）。現在直接畫一個本來就很柔的漸層（看起來一樣），只動 transform：合成器自己搬 */
-.orb-bg { position: absolute; border-radius: 50%; opacity: .55; will-change: transform; }
-.orb-a { width: 680px; height: 680px; left: -220px; top: -20px; animation: drift-a 22s ease-in-out infinite alternate;
+/* 效能優先（預設，[app] effects = "light"）：背景是靜止的，沒有模糊、沒有一直在動的東西——收著不動時瀏覽器一格都不用重畫
+   （tools/page_perf.cjs；tests/test_web_lean.py 守著）。會一直動的裝飾只在 body[data-effects="full"]（設定檔自己打開）。 */
+.orb-bg { position: absolute; border-radius: 50%; opacity: .55; }
+.orb-a { width: 680px; height: 680px; left: -220px; top: -20px;
   background: radial-gradient(closest-side, rgba(109, 40, 217, .9), rgba(109, 40, 217, .55) 35%, rgba(109, 40, 217, .18) 68%, transparent); }
-.orb-b { width: 760px; height: 760px; right: -260px; top: -200px; animation: drift-b 26s ease-in-out infinite alternate;
+body[data-effects="full"] .orb-a { animation: drift-a 22s ease-in-out infinite alternate; }
+.orb-b { width: 760px; height: 760px; right: -260px; top: -200px;
   background: radial-gradient(closest-side, rgba(14, 116, 144, .9), rgba(14, 116, 144, .55) 35%, rgba(14, 116, 144, .18) 68%, transparent); }
-.orb-c { width: 620px; height: 620px; left: calc(40% - 80px); bottom: -340px; opacity: .35; animation: drift-c 30s ease-in-out infinite alternate;
+body[data-effects="full"] .orb-b { animation: drift-b 26s ease-in-out infinite alternate; }
+.orb-c { width: 620px; height: 620px; left: calc(40% - 80px); bottom: -340px; opacity: .35;
   background: radial-gradient(closest-side, rgba(190, 24, 93, .9), rgba(190, 24, 93, .55) 35%, rgba(190, 24, 93, .18) 68%, transparent); }
+body[data-effects="full"] .orb-c { animation: drift-c 30s ease-in-out infinite alternate; }
 @keyframes drift-a { to { transform: translate(140px, 80px) scale(1.15); } }
 @keyframes drift-b { to { transform: translate(-120px, 140px) scale(.9); } }
 @keyframes drift-c { to { transform: translate(-160px, -60px) scale(1.2); } }
 
-/* 地上的格子往前走：以前動 background-position（每一格整片重畫）；現在格子是裡面一層、只動 transform（合成器搬） */
-.floor {
+.floor { display: none; }
+body[data-effects="full"] .floor {
+  display: block;
   position: absolute; left: -50%; right: -50%; bottom: -10%; height: 60%; overflow: hidden;
   transform: perspective(520px) rotateX(62deg);
   transform-origin: 50% 0;
   mask-image: linear-gradient(to top, rgba(0, 0, 0, .85), transparent 85%);
 }
 .floor::before {
-  content: ""; position: absolute; left: 0; right: 0; top: -64px; bottom: 0; will-change: transform;
+  content: ""; position: absolute; left: 0; right: 0; top: -64px; bottom: 0;
   background-image:
     linear-gradient(rgba(139, 92, 246, .22) 1px, transparent 1px),
     linear-gradient(90deg, rgba(34, 211, 238, .16) 1px, transparent 1px);
   background-size: 64px 64px;
-  animation: floor 9s linear infinite;
 }
+body[data-effects="full"] .floor::before { animation: floor 9s linear infinite; }
 @keyframes floor { to { transform: translateY(64px); } }
 .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, .55)); }
 
@@ -128,8 +132,8 @@ kbd {
   background: linear-gradient(135deg, var(--cyan), var(--violet) 55%, var(--pink));
   -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 0 10px rgba(139, 92, 246, .7));
-  animation: twinkle 4s ease-in-out infinite;
 }
+body[data-effects="full"] .brand-mark { animation: twinkle 4s ease-in-out infinite; }
 @keyframes twinkle { 50% { filter: drop-shadow(0 0 18px rgba(34, 211, 238, .9)); } }
 .brand-name { font-weight: 700; font-size: 18px; letter-spacing: .02em; }
 .brand-sub { color: var(--muted); font-size: 13px; }
@@ -158,7 +162,7 @@ kbd {
 .cam-pill[data-state="cooldown"], .cam-pill[data-state="fired"] { --state: var(--pink); color: var(--text); border-color: rgba(244, 114, 182, .6); }
 .cam-pill[data-state="starting"] { --state: var(--violet); color: var(--text); }
 .cam-pill[data-state="error"], .cam-pill[data-state="unavailable"] { --state: var(--red); color: var(--red); border-color: rgba(251, 113, 133, .45); }
-.cam-pill:not([data-state="off"]):not([data-state="error"]):not([data-state="unavailable"]) .cam-dot { animation: breathe 1.6s ease-in-out infinite; }
+body[data-effects="full"] .cam-pill:not([data-state="off"]):not([data-state="error"]):not([data-state="unavailable"]) .cam-dot { animation: breathe 1.6s ease-in-out infinite; }
 @keyframes breathe { 50% { box-shadow: 0 0 0 5px transparent, 0 0 14px var(--state); transform: scale(1.15); } }
 
 .switch {
@@ -177,8 +181,8 @@ kbd {
 
 .banner {
   position: fixed; top: 58px; left: 50%; transform: translateX(-50%); width: min(900px, calc(100% - 40px)); z-index: 25;
-  padding: 10px 14px; display: flex; gap: 12px; align-items: flex-start; backdrop-filter: blur(12px);
-  border: 1px solid rgba(251, 113, 133, .45); border-radius: 12px; background: rgba(76, 5, 25, .55);
+  padding: 10px 14px; display: flex; gap: 12px; align-items: flex-start;
+  border: 1px solid rgba(251, 113, 133, .45); border-radius: 12px; background: rgba(76, 5, 25, .94);
   font-size: 13px;
 }
 .banner ul { margin: 4px 0 0; padding-left: 18px; color: #fecdd3; font-family: var(--mono); font-size: 12px; }
@@ -194,7 +198,7 @@ kbd {
 }
 .card {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 14px 16px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  padding: 14px 16px;
   min-height: 196px;
 }
 .card-title { font-weight: 650; font-size: 14px; margin-bottom: 10px; display: flex; align-items: baseline; gap: 8px; }
@@ -260,12 +264,12 @@ kbd {
   background: conic-gradient(from 0deg, transparent, color-mix(in srgb, var(--state) 80%, transparent), transparent 40%, transparent 60%, color-mix(in srgb, var(--violet) 70%, transparent), transparent);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor; mask-composite: exclude;
-  animation: spin 9s linear infinite;
 }
+body[data-effects="full"] .orb-ring-1 { animation: spin 9s linear infinite; }
 .orb-ring-2 {
   inset: 14px; border: 1px dashed color-mix(in srgb, var(--state) 35%, transparent);
-  animation: spin 40s linear infinite reverse;
 }
+body[data-effects="full"] .orb-ring-2 { animation: spin 40s linear infinite reverse; }
 .orb::after {
   content: ""; position: absolute; inset: 24px; border-radius: 50%;
   background: radial-gradient(circle at 50% 35%, rgba(40, 44, 84, .9), rgba(8, 9, 20, .95) 70%);
@@ -310,7 +314,6 @@ kbd {
   width: min(1180px, calc(100% - 48px)); margin: auto auto 22px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 26px;
   padding: 16px 18px 18px;
-  backdrop-filter: blur(22px) saturate(1.2); -webkit-backdrop-filter: blur(22px) saturate(1.2);
   box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 255, 255, .06);
   transition: transform .55s var(--ease-spring), opacity .35s ease;
   position: relative;
@@ -405,7 +408,6 @@ body.is-hidden .standby { opacity: 1; transform: translate(-50%, 0); }
 .drawer {
   position: fixed; top: 70px; right: 20px; bottom: 20px; width: min(560px, calc(100% - 40px));
   background: var(--panel-strong); border: 1px solid var(--line-strong); border-radius: 20px;
-  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
   box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .9);
   display: flex; flex-direction: column; z-index: 20;
   transform: translateX(calc(100% + 40px)); transition: transform .5s var(--ease-spring);
@@ -482,8 +484,7 @@ body.is-hidden .standby { opacity: 1; transform: translate(-50%, 0); }
 
 .modal-layer {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px;
-  background: radial-gradient(120% 80% at 50% 100%, rgba(80, 50, 180, .22), transparent 60%), rgba(3, 4, 10, .72);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  background: radial-gradient(120% 80% at 50% 100%, rgba(80, 50, 180, .22), transparent 60%), rgba(3, 4, 10, .86);
   animation: fade-in .25s ease;
 }
 @keyframes fade-in { from { opacity: 0; } }
@@ -567,8 +568,8 @@ body.is-strip .edge-strip {
   position: absolute; top: 8px; bottom: 8px; left: 50%; width: 4px; margin-left: -2px; border-radius: 4px;
   background: linear-gradient(180deg, var(--cyan), var(--violet) 55%, var(--pink));
   box-shadow: 0 0 8px var(--violet), 0 0 16px rgba(34, 211, 238, .55);
-  animation: strip-breathe 2.8s ease-in-out infinite;
 }
+body[data-effects="full"] .edge-strip span { animation: strip-breathe 2.8s ease-in-out infinite; }
 .edge-strip:hover span, .edge-strip:focus-visible span { width: 6px; margin-left: -3px; box-shadow: 0 0 10px var(--cyan), 0 0 24px var(--violet); }
 .edge-strip::after { /* 鏡頭開著：上面一個紅點（隱私：收起來也看得到） */
   content: ""; position: absolute; top: 2px; left: 50%; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%;
@@ -587,11 +588,13 @@ body[data-cam="on"] .edge-strip::after { opacity: 1; }
    data-hand（看到手）、data-arm（arming｜armed）、--fill（0～1），事件來的時候加 is-fired／is-miss／has-say */
 body[data-cam="off"] .edge-strip span { opacity: .5; animation: none; } /* 鏡頭關著：暗一點（還是點得到） */
 /* 等鏡頭（開不到、等每 30 秒一次的安靜重試，P13）：還想開著——紫色、慢慢呼吸，不是關著的暗 */
-body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gradient(180deg, var(--violet), #6d5bd0); box-shadow: 0 0 8px var(--violet); animation: strip-breathe 3.2s ease-in-out infinite; }
+body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gradient(180deg, var(--violet), #6d5bd0); box-shadow: 0 0 8px var(--violet); }
+body[data-effects="full"][data-camwait="true"] .edge-strip span { animation: strip-breathe 3.2s ease-in-out infinite; }
 .edge-strip[data-hand="true"] span { width: 5px; margin-left: -2.5px; filter: brightness(1.4) saturate(1.2); animation: none; } /* 看到手：亮一點（不呼吸） */
 /* 一個指示：接手中＝青、暫停＝琥珀（慢慢呼吸）；暫停全部手勢上面多一個 ⏸；快出畫面了＝橘色閃 */
 .edge-strip[data-presence="engaged"] span { background: var(--ind); box-shadow: 0 0 10px var(--ind), 0 0 22px color-mix(in srgb, var(--ind) 50%, transparent); animation: none; }
-.edge-strip[data-presence="paused"] span { background: var(--ind); box-shadow: 0 0 8px var(--ind); animation: strip-breathe 3.2s ease-in-out infinite; }
+.edge-strip[data-presence="paused"] span { background: var(--ind); box-shadow: 0 0 8px var(--ind); }
+body[data-effects="full"] .edge-strip[data-presence="paused"] span { animation: strip-breathe 3.2s ease-in-out infinite; }
 .edge-strip[data-locked="true"]::before { /* ⏸：兩條琥珀色的短棒，外面一圈深色（亮的那條光上也看得出來） */
   content: ""; position: absolute; z-index: 2; top: 12px; left: 50%; width: 6px; height: 9px; margin-left: -3px;
   background: linear-gradient(90deg, var(--ind-paused) 0 2px, #05060c 2px 4px, var(--ind-paused) 4px 6px);
@@ -625,7 +628,7 @@ body[data-camwait="true"] .edge-strip span { opacity: .9; background: linear-gra
 
 /* ---------------------------------------------------------------- 沒有 token */
 
-.lock { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(3, 4, 10, .86); backdrop-filter: blur(10px); z-index: 50; }
+.lock { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(3, 4, 10, .86); z-index: 50; }
 .lock-card { max-width: 520px; margin: 0 16px; text-align: center; padding: 34px 36px; border-radius: 24px; background: var(--panel-strong); border: 1px solid var(--line-strong); }
 .lock-mark { font-size: 34px; color: var(--violet); filter: drop-shadow(0 0 14px var(--violet)); }
 .lock h1 { font-size: 20px; margin: 10px 0 8px; }

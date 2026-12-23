@@ -809,7 +809,7 @@ def test_installer_version_is_0_4_0_dev():
     """0.4.0 的開發中版本（發版時才改成 0.4.0）：PEP 440 的預發行，CI 照樣建成 draft（ci_report.release-kind）。"""
     import gesture_toy
 
-    assert gesture_toy.__version__ == "0.4.0.dev0"
+    assert gesture_toy.__version__ == "0.4.0"
 
 
 def test_build_ps1_derives_a_numeric_windows_version_from_pep440():

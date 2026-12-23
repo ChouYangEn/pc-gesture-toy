@@ -562,8 +562,11 @@ def test_app_js_core_dispatches_to_parts():
     assert "callParts('applyState', st)" in apply
     on_key = js[js.index("function onKey(e)"):]
     assert on_key.index("onModalKey(e)") < on_key.index("claimParts('onKey', e)") < on_key.index("settings.onKey(e)")
+    # 每一格：frame() 決定這一格畫不畫（最多 20 fps、沒事時睡覺），真的畫的是 render()——各包的 frame 在那裡叫
+    render = js[js.index("function render(now)"):js.index("function frame(now)")]
+    assert "callParts('frame', now)" in render
     frame = js[js.index("function frame(now)"):]
-    assert "callParts('frame', now)" in frame[:frame.index("requestAnimationFrame(frame)")]
+    assert "render(now)" in frame[:frame.index("requestAnimationFrame(frame)")]
     assert "parts: { call: callParts, claim: claimParts" in js and "layer: () => $('#parts-layer')" in js
 
 

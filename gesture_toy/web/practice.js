@@ -353,6 +353,10 @@
       wrap.append(cols, live.extra);
       return wrap;
     }
+    // 每一格都會經過的寫入：值沒變就不碰 DOM（碰了瀏覽器就要重算樣式；量到光是 data-tone 每秒寫 195 次）
+    const setD = (n, k, v) => { if (n.dataset[k] !== v) n.dataset[k] = v; };
+    const setS = (n, k, v) => { if (n.style[k] !== v) n.style[k] = v; };
+    const setH = (n, v) => { if (n.hidden !== v) n.hidden = v; };
     function updateLive() {
       if (!live) return;
       const lib = (S.det || {}).lib || {};
@@ -360,7 +364,7 @@
         const n = live.hands[h];
         const d = libHand(h);
         const present = !!(d && d.present) && core.camOn();
-        n.col.classList.toggle('is-off', !present);
+        if (n.col.classList.contains('is-off') === present) n.col.classList.toggle('is-off', !present);
         const meta = present && d.pose ? core.gestureMeta(d.pose) : null;
         const text = !present ? '沒看到' : meta ? (meta.glyph ? meta.glyph + ' ' : '') + meta.text : '認不出來';
         if (n.name.textContent !== text) n.name.textContent = text;
@@ -374,11 +378,11 @@
           else mt = '看到：手指看不清楚';
         }
         if (n.mask.textContent !== mt) n.mask.textContent = mt;
-        n.mask.dataset.tone = fsw && fsw.state === 'ready' ? 'ready' : '';
+        setD(n.mask, 'tone', fsw && fsw.state === 'ready' ? 'ready' : '');
         FINGERS.forEach(([f]) => {
           const v = present && d.fingers ? d.fingers[f] || 0 : 0;
-          n.fill[f].style.height = Math.round(v * 100) + '%';
-          n.fill[f].dataset.tone = v >= 0.6 ? 'ext' : v <= 0.4 ? 'curl' : 'mid';
+          setS(n.fill[f], 'height', Math.round(v * 20) * 5 + '%');  // 5% 一格：手的小抖動不用每一格重排
+          setD(n.fill[f], 'tone', v >= 0.6 ? 'ext' : v <= 0.4 ? 'curl' : 'mid');
         });
         let p = 0;
         let ht = '';
@@ -389,7 +393,7 @@
         else if (fsw && fsw.state === 'ready') { p = 1; ht = '往上、左、右滑'; }
         else if (present && d.drag) ht = '拖曳 dx ' + d.drag.dx + ' · dy ' + d.drag.dy;
         else if (present && d.pinched) ht = '捏住';
-        n.holdBar.style.width = Math.round(p * 100) + '%';
+        setS(n.holdBar, 'width', Math.round(p * 100) + '%');
         if (n.holdText.textContent !== ht) n.holdText.textContent = ht;
       });
       const extra = [];
@@ -451,7 +455,7 @@
       return box;
     }
     function setBar(b, ratio, valText) {
-      b.fill.style.width = Math.round(Math.max(0, Math.min(1.25, ratio)) / 1.25 * 100) + '%';
+      setS(b.fill, 'width', Math.round(Math.max(0, Math.min(1.25, ratio)) / 1.25 * 100) + '%');
       if (b.val.textContent !== valText) b.val.textContent = valText;
     }
     // 量表：武裝中的這一筆（偵測器的快照，跟手勢庫同一個裁判）；沒在滑的時候停在上一次
@@ -476,7 +480,7 @@
       } else {
         text = '張開手掌停住準備，之後這裡會量你滑了多遠、多快。';
       }
-      meter.el.dataset.state = state;
+      setD(meter.el, 'state', state);
       if (meter.text.textContent !== text) meter.text.textContent = text;
       const palms = d && d.palms !== undefined ? d.palms : 0;
       const need = d && d.need ? d.need : 0;
@@ -485,7 +489,7 @@
       const secs = d && d.seconds !== undefined ? d.seconds : 0;
       const limit = d && (d.max_time || d.limit) ? (d.max_time || d.limit) : 0;
       setBar(meter.time, limit ? secs / limit : 0, limit ? secs.toFixed(1) + ' / ' + core.num(limit) + ' 秒' : '');
-      meter.time.fill.dataset.over = limit && secs > limit ? 'true' : 'false';
+      setD(meter.time.fill, 'over', limit && secs > limit ? 'true' : 'false');
     }
 
     function dots(n, need) {
@@ -700,23 +704,25 @@
         if (c) { c.classList.remove('is-click'); void c.offsetWidth; c.classList.add('is-click'); }
       }
     }
+    let stageDrawn = '';
     function frame() {
       if (!mode) return;
       if (mode === 'box') { boxFrame(); return; }
       const cv = $('#pr-canvas');
       if (!cv) return;
-      core.drawStage(cv);
+      const stageKey = S.rev + '|' + cv.width + '|' + cv.height;
+      if (stageKey !== stageDrawn) { core.drawStage(cv); stageDrawn = S.rev + '|' + cv.width + '|' + cv.height; }  // 骨架沒換就不重畫
       ['left', 'right'].forEach((hn) => {
         const chip = $('#pr-chip-' + hn);
         if (!chip) return;
         const st = handState(hn);
         if (chip.lastChild.textContent !== st.text) chip.lastChild.textContent = st.text;
-        chip.dataset.tone = st.tone;
+        setD(chip, 'tone', st.tone);
       });
       updateLive();
       updateMeter();
       const lock = $('#pr-lock');
-      if (lock) lock.hidden = !S.locked;
+      if (lock) setH(lock, !S.locked);
     }
 
     // ---------------------------------------------------------------- 開關

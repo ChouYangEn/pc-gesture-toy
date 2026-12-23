@@ -86,6 +86,10 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
 - 網頁分兩層：`app.js` 是核心（token、API、事件、鏡頭狀態、紀錄、toast、對話框、抽屜、顯示／收起），畫面是 layout 的事——
   `orbs.js`（右邊一排球，預設）與 `grid.js`（方塊格），由 `[app] layout` 選；兩者的約定寫在 `orbs.js` 開頭。
   動畫一律 CSS transform＋自己算的彈簧（CSS `linear()`），沒有函式庫；`prefers-reduced-motion` 時不播。
+  **效能優先是預設**（`[app] effects = "light"`；`tests/test_web_lean.py` 守著，數字用 `node tools/page_perf.cjs` 量）：
+  不准 `backdrop-filter`、`filter: blur`、`will-change`；一直重複的動畫只准在 `body[data-effects="full"]` 底下，或是「事情正在發生、做完就停」
+  的（登記在測試的 `TRANSIENT`）；畫面的節拍只在 `app.js` 的 `frame()`（最多 20 fps、沒事時睡覺；改了狀態卻不是從事件、按鍵、`api()` 來的要叫
+  `core.wake()`）；每一格都會經過的 DOM 寫入先比較再寫；一秒更新很多次的東西不掛 layout 屬性的 transition；骨架沒換（`S.rev`）不重畫。
 - 一個概念一個地方：
   **會觸發動作的手勢只從手勢庫來**（`gestures/library/`：70 個內建（含手指組合 `fingers.*`，`finger_swipes.py`）＋自訂，目錄 `catalog()` 是單一真理，純 Python）；
   鏡頭的手怎麼接進去、引擎的參數、評估哪些（有綁的；練習場全部）只在 `gestures/link.py`；
@@ -174,6 +178,7 @@ tests/                        pytest
 start.bat、start-camera.bat     雙擊啟動：先檢查環境（ASCII、CRLF；GESTURE_TOY_NONINTERACTIVE=1 不問不停）
 tools/                        start.ps1、autostart.ps1（ASCII）、screenshots.cjs（Playwright；v0.4.0 的種子）、build-installer.bat（自己建 exe 與安裝程式）、
                               perf_report.py（量哪裡花時間：Python 管線、手勢要幾秒、鏡頭排隊的模型、選配的 MediaPipe 推論）、
+                              page_perf.cjs（量網頁畫面花多少：收著不動、手在動、練習場各幾 % CPU、幾 fps；docs/research.md「畫面的效能」）、
                               acceptance_report.py（v0.4.0 的驗收表：A1～A18 每一條過了沒、量到的數字；docs/acceptance.md）、
                               area_perf_compare.py（偵測範圍與效能：同一份輸入跑過每一個 commit 的整條管線，比較、熱圖、擋住的原因）
 packaging/                    GestureToy.exe：PyInstaller spec、瘦身 prune.py、入口 launcher.py、圖示、授權清單（notices.py＋

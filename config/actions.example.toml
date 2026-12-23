@@ -15,6 +15,7 @@ browser = "auto"            # auto | edge | chrome | default | none（none＝不
 window = "sidebar"          # sidebar＝貼在主螢幕右邊、整個高度 | app＝獨立小視窗 | fullscreen＝全螢幕沉浸
 sidebar_width = 440         # sidebar 的寬度（跟 Windows 的縮放無關，150% 時實際是 660 個像素）
 layout = "orbs"             # orbs＝右邊一排球、點了往左展開選項 | grid＝舊的方塊格（配 window = "app" 最好看）
+effects = "light"           # light＝效能優先（預設：畫面靜止，沒有一直在動的裝飾）| full＝會動的背景、呼吸的光（比較吃 CPU／GPU）
 open_on_start = true        # 啟動時就把視窗開出來
 summon_hotkey = ["ctrl", "alt", "space"]   # 全域快捷鍵：叫出／收起選單。不要就寫 []
 # 原生視窗（Windows，WebView2）：永遠在最上層，收起時縮成右邊的一條光，滑鼠碰螢幕右邊停一下就展開

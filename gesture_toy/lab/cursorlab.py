@@ -25,6 +25,7 @@ from typing import Iterable, Sequence
 
 from ..gestures.landmarks import HandFrame
 from ..gestures.library.frame import Hand
+from ..gestures.library.realistic import min_jerk
 from ..gestures.library.synth import ASPECT, Pose, blend, make_hand, persona
 from ..gestures.synthetic import from_library
 
@@ -38,11 +39,6 @@ MIDDLE = Pose({"index": (5.0, 8.0, 5.0), "middle": (50.0, 60.0, 35.0), "ring": (
 # 拇指剛好落在食指與中指中間（兩根都差不多近：「沒認出是哪根手指」）
 BETWEEN = Pose({"index": (40.0, 50.0, 30.0), "middle": (45.0, 55.0, 30.0), "ring": (40.0, 55.0, 32.0),
                 "pinky": (45.0, 55.0, 32.0)}, (35.0, 40.0, 20.0, 15.0, 45.0))
-
-
-def min_jerk(k: float) -> float:
-    k = 0.0 if k < 0 else 1.0 if k > 1 else k
-    return k * k * k * (10 - 15 * k + 6 * k * k)
 
 
 @dataclass(frozen=True)

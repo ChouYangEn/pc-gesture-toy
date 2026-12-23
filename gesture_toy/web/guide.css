@@ -81,7 +81,6 @@ body.gd-no-recent .o-li:has(> #o-panel-feed), body.gd-no-recent .o-section:has(+
 .gd-ob {
   position: fixed; inset: 0; display: grid; place-items: center; padding: 12px;
   background: radial-gradient(120% 80% at 50% 20%, rgba(34, 18, 70, .62), rgba(4, 5, 12, .86));
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   animation: gd-fade .25s ease both;
 }
 .gd-ob-card {

@@ -385,7 +385,7 @@ class WizardExt(Extension):
         return paths.usage_file()
 
     def _usage_on(self) -> bool:
-        priv = getattr(self.rt.config, "privacy", None)
+        priv = self.rt.config.privacy
         return bool(getattr(priv, "usage", True))
 
     def stats(self) -> dict:
@@ -394,7 +394,7 @@ class WizardExt(Extension):
     # ---- 路由的本體（測試直接叫）
     def start_info(self) -> dict[str, Any]:
         cfg = self.rt.config
-        store = getattr(self.rt, "store", None)
+        store = self.rt.store
         if store is None:
             ok, why = False, "這次啟動沒有設定檔可以改"
         else:

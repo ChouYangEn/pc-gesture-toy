@@ -690,7 +690,7 @@ class CalibrateExt(Extension):
         self.take = None
 
     def _camera_on(self) -> bool:
-        cam = getattr(self.rt, "camera_state", None) or {}
+        cam = self.rt.camera_state or {}
         return cam.get("state", "off") not in CAMERA_OFF  # 跟網頁的 camOn() 同一個判斷
 
     def record(self, body: Any) -> dict[str, Any]:
@@ -729,7 +729,7 @@ class CalibrateExt(Extension):
                        "seen": len({s.t for s in take.samples}), "frames": take.frames}
             results = {k: dict(v) for k, v in self.results.items()}
             hand = self.hand
-        store = getattr(self.rt, "store", None)
+        store = self.rt.store
         writable, why = (store.writable() if store is not None else (False, "這次啟動沒有設定檔可以改"))
         return {"camera": self._camera_on(), "recording": rec, "results": results, "hand": hand,
                 "current": current(self.rt.config), "steps": list(STEPS), "seconds": dict(RECORD),
@@ -752,7 +752,7 @@ class CalibrateExt(Extension):
         return out
 
     def _write(self, values: dict[str, Any], rev: Any) -> dict[str, Any]:
-        store = getattr(self.rt, "store", None)
+        store = self.rt.store
         if store is None:
             raise LookupError("這次啟動沒有設定檔可以改")
         ops = ops_for(values)
