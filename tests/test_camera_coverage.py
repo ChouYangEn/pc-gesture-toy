@@ -1,0 +1,140 @@
+"""鏡頭偵測範圍（擁有者：「他似乎只是偵測一個……不可以真的就只偵測一點點範圍喔」）與左右手的綁定。
+
+- 鏡頭：永遠兩隻手、整個畫面（沒有裁切、沒有 ROI、沒有縮小），手出了畫面的點照原樣送；
+  只綁一個手勢時另一隻手照樣追蹤。狀態球裡放大的骨架只是畫面。
+- 左右手照 ``[camera] mirror`` 換算：mirror 開或關，綁在 ``right.``／``left.`` 的動作都對得上（方向是畫面上的方向）。
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from gesture_toy import config as configmod
+from gesture_toy.gestures import camera
+from gesture_toy.gestures.library.synth import ASPECT, Script, make_hand, move, still
+from gesture_toy.gestures.synthetic import library_frames
+from gesture_toy.runtime import Runtime
+
+from conftest import PORT, TOKEN, wait_for, write_config
+
+
+MINI = """
+[[actions]]
+id = "next"
+type = "hotkey"
+label = "下一個"
+keys = ["ctrl", "win", "right"]
+
+[[actions]]
+id = "play"
+type = "hotkey"
+label = "播放"
+keys = ["playpause"]
+
+[gestures.bindings]
+"""
+
+
+# ---------------------------------------------------------------- 鏡頭：整個畫面、兩隻手
+
+def test_camera_always_tracks_two_hands_on_the_whole_frame():
+    opts = camera.landmarker_options(configmod.CameraSettings())
+    assert camera.MAX_HANDS == 2 and opts["num_hands"] == 2 and opts["running_mode"] == "VIDEO"
+    assert set(opts) == {"running_mode", "num_hands", "min_hand_detection_confidence",
+                         "min_hand_presence_confidence", "min_tracking_confidence"}  # 沒有 ROI、裁切之類的設定
+
+
+def test_camera_feeds_the_whole_frame():
+    src = Path(camera.__file__).read_text(encoding="utf-8")
+    loop = src[src.index("def _run"):]
+    assert not re.search(r"\b(frame|rgb)\[", loop)                 # 沒有切一塊出來
+    assert not re.search(r"\bresize\b|\bcrop\b|\broi\b", loop, re.I)  # 沒有縮小、裁切
+    assert "num_hands=" not in loop or "num_hands=MAX_HANDS" in loop
+
+
+def _fake_result(hands):
+    """MediaPipe 結果的樣子：[(21 個 (x, y, z), "Left"/"Right")]。"""
+    lm = [[SimpleNamespace(x=x, y=y, z=z) for x, y, z in pts] for pts, _ in hands]
+    cats = [[SimpleNamespace(category_name=label, score=0.9)] for _, label in hands]
+    return SimpleNamespace(hand_landmarks=lm, handedness=cats)
+
+
+def test_camera_keeps_points_outside_the_frame_and_maps_hands():
+    h = make_hand("open_palm", center=(0.5, 0.08), size=0.2)        # 手指出了上緣
+    res = _fake_result([(h.landmarks, "Right"), (make_hand(center=(0.2, 0.5), hand="Left").landmarks, "Left")])
+    got = camera.hands_from_result(res, 640, 480, mirror=True)
+    assert [g.handedness for g in got] == ["right", "left"]
+    assert min(y for _, y in got[0].points) < 0                     # 沒有夾回畫面裡
+    assert [g.handedness for g in camera.hands_from_result(res, 640, 480, mirror=False)] == ["left", "right"]
+    assert got[0].aspect == pytest.approx(4 / 3) and len(got[0].z) == 21
+
+
+def test_both_hands_are_tracked_even_with_one_bound_gesture(tmp_path, platform):
+    rt = Runtime(configmod.load(write_config(tmp_path / "a.toml", MINI + '"right.motion.swipe_left" = "next"\n')),
+                 platform, token=TOKEN, port=PORT, home=tmp_path)
+    try:
+        assert rt.engine.enabled == ["motion.swipe_left"]
+        s = (Script(seed=1, noise=0.01).add(0.6, still("fist", (0.25, 0.6), hand="Left"),
+                                            still("open_palm", (0.75, 0.4), hand="Right")))
+        for t, hands in library_frames(s.build()):
+            rt._on_frame(t, hands)
+        lib = rt.engine.snapshot()["hands"]
+        assert [h["hand"] for h in lib if h["present"]] == ["left", "right"]   # 兩隻手都看得到
+        assert set(rt.detector.last) == {"left", "right"}
+    finally:
+        rt.shutdown()
+
+
+# ---------------------------------------------------------------- 左右手的綁定：mirror 開與關
+
+
+
+def _camera_sees(frames, mirror: bool):
+    """手勢庫的合成手是「自拍視角」（＝mirror 開著、翻過之後的畫面）。mirror 關著時鏡頭看到的是沒翻的畫面：
+    x 左右相反，MediaPipe（它假設畫面是翻過的）說的左右手也剛好相反。都走 ``camera.hands_from_result``。"""
+    out = []
+    for f in frames:
+        hands = []
+        for h in f.hands:
+            pts = h.landmarks if mirror else tuple((1.0 - x, y, z) for x, y, z in h.landmarks)
+            label = h.handedness if mirror else ("Left" if h.handedness == "Right" else "Right")
+            hands.append((pts, label))
+        out.append((f.t, camera.hands_from_result(_fake_result(hands), 640, 480, mirror)))
+    return out
+
+
+@pytest.mark.parametrize("mirror", [True, False])
+def test_per_hand_bindings_resolve_with_mirror_on_and_off(tmp_path, platform, mirror):
+    text = MINI + '"right.motion.swipe_left" = "next"\n"left.motion.swipe_left" = "play"\n' \
+                  '"right.motion.swipe_right" = "next"\n"left.motion.swipe_right" = "play"\n'
+    text += f"\n[camera]\nmirror = {'true' if mirror else 'false'}\n"
+    rt = Runtime(configmod.load(write_config(tmp_path / "a.toml", text)), platform, token=TOKEN, port=PORT,
+                 home=tmp_path)
+    got = []
+    rt.hub.publish = got.append
+    try:
+        a, b = (0.75, 0.55), (0.75 - 2.0 * 0.15 / ASPECT, 0.55)
+        # 你的右手往（自拍畫面上的）左滑，左手握拳放在旁邊；接著換左手往左滑
+        s = Script(seed=2, noise=0.01)
+        s.add(0.8, still("open_palm", a, hand="Right"), still("fist", (0.2, 0.6), hand="Left"))
+        s.add(0.3, move("open_palm", a, b, ease=True, hand="Right"), still("fist", (0.2, 0.6), hand="Left"))
+        s.add(0.4, still("open_palm", b, hand="Right"), still("fist", (0.2, 0.6), hand="Left")).gone(1.0)
+        c, d = (0.4, 0.55), (0.4 - 2.0 * 0.15 / ASPECT, 0.55)
+        s.add(0.8, still("open_palm", c, hand="Left")).add(0.3, move("open_palm", c, d, ease=True, hand="Left"))
+        s.add(0.4, still("open_palm", d, hand="Left")).gone(0.3)
+        for t, hands in _camera_sees(s.build(), mirror):
+            rt._on_frame(t, hands)
+        g = [(e["gesture"], e["hand"], e["action"]) for e in got if e["type"] == "gesture"]
+        # 方向是「畫面上的」：mirror 關著時，畫面沒翻，你往自己的左邊滑在畫面上是往右
+        way = "motion.swipe_left" if mirror else "motion.swipe_right"
+        assert g == [(way, "right", "next"), (way, "left", "play")]
+        assert wait_for(lambda: len([c for c in platform.calls if c[0] == "hotkey"]) == 2)
+        time.sleep(0.05)
+        assert [c[1] for c in platform.calls if c[0] == "hotkey"] == [("ctrl", "win", "right"), ("playpause",)]
+    finally:
+        rt.shutdown()
