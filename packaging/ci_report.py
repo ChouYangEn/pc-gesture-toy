@@ -401,7 +401,10 @@ def sha256_file(path: Path) -> str:
 def notes(template: Path, setup: Path, out: Path, ver: str, env=os.environ) -> int:
     """Release 的說明＝checked-in 的範本（{version} 換掉）＋這一次建出來的安裝檔的 SHA-256 與來源。"""
     digest = sha256_file(setup)
-    body = _internal_block(_maintainer_notes(_read(template)), keep=not is_public(ver)).replace("{version}", ver).rstrip()
+    # Windows 的 checkout（git 的 autocrlf）是 CRLF：先換成 \n，<!-- internal --> 那一段與給維護的人的註解才認得出來
+    # （v0.3.0 的 CI：公開版留下了標記）
+    template_text = _read(template).replace("\r\n", "\n")
+    body = _internal_block(_maintainer_notes(template_text), keep=not is_public(ver)).replace("{version}", ver).rstrip()
     rows = [f"| 檔案 | `{setup.name}`（{_mb(setup.stat().st_size)}） |", f"| SHA-256 | `{digest}` |",
             f"| 核對檔 | `{setup.name}.sha256`（內容：`<SHA-256> *{setup.name}`） |"]
     sha = env.get("GITHUB_SHA", "")

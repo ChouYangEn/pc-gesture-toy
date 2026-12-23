@@ -31,6 +31,10 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   「加入這組」只寫設定檔（`settings.Store.add_pack`：只加沒有的 id、使用者改過的不蓋、不綁手勢）；匯入只收檔案**內容**、過同一個驗證器、
   先預覽；讀按鍵檔只讀那一組 `[pack.env_map]` 裡的 key、只存按鍵；偵測只問視窗標題、只給畫面（`tests/test_packs.py`）。
   **repo 是公開的：內建的擴充組不准寫私人的產品**（名字、執行檔、視窗標題、設定的 key）；私人的那一組留在使用者自己手上、用匯入的。
+- **路徑可能有中文**（台灣很多 Windows 使用者名稱是中文，安裝位置與 `%APPDATA%`／`%LOCALAPPDATA%` 都在它底下）：
+  **檔案交給原生程式庫一律給 bytes、不給路徑**——MediaPipe 在 Windows 上用 ANSI 開檔，手部模型一律經過 `camera.base_options`
+  （Python 讀、`model_asset_buffer`；`test_rules.py` 擋 `model_asset_path`）；捷徑的目標用 Unicode 的 API 讀（`IShellLinkW`、
+  `Shell.Application`），不用 `WScript.Shell`（讀成 `??`）。盤點與 CI 怎麼證明：docs/build.md「路徑裡有中文」。
 - **鏡頭隱私**：影像只在記憶體裡，不寫檔、不編碼、不上網、不送給網頁（網頁只拿 21 個點）。
   不准在套件裡出現 `imwrite`／`imencode`／`VideoWriter`／`imshow`。鏡頭啟動就開（擁有者決定的預設），但**只在套件與模型都已經在本機時**
   （`runtime.camera_ready`；啟動時不為它連網，`[camera] enabled = false` 照樣不開、`--camera on` 才會順便下載）；UI 一定看得到開關狀態

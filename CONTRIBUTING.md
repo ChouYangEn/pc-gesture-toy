@@ -47,6 +47,7 @@ python3 -m venv .venv
 |---|---|---|
 | **範例一律虛構**：`C:/work/sandbox-app`、`C:/Users/me/…`、`/Users/me`、`example.com`、公開網站。不放任何人的名字、信箱、真的路徑、帳號、token；截圖只用 dry-run 與範例設定 | 這個 repo 是公開的，歷史也是 | `tests/test_rules.py`（`test_no_personal_data_in_repo`、`test_images_carry_no_metadata`） |
 | 文字 I/O **一律明寫 UTF-8**：`read_text`／`write_text`／`open`／文字模式 `subprocess` 都帶 `encoding=`；讀設定檔用 `utf-8-sig` | 很多 Windows 的系統編碼不是 UTF-8（例如 cp950），靠預設一定出事 | `test_rules.py` |
+| 檔案交給原生程式庫**給 bytes、不給路徑**：手部模型一律經過 `camera.base_options`（Python 讀、`model_asset_buffer`）；腳本讀捷徑的目標用 Unicode 的 API（`IShellLinkW`、`Shell.Application`），不用 `WScript.Shell` | MediaPipe 在 Windows 上用 ANSI 開檔：路徑有中文（中文的使用者名稱，安裝位置與本機資料都在它底下）就開不了；`WScript.Shell` 把中文讀成 `??` | `test_rules.py`、`test_packaging.py`；CI 的冒煙測試裝在中文資料夾 |
 | 指令一律 **argv list、`shell=False`**；不准 `os.system`／`os.popen`、不准把指令 join 成字串 | 設定檔裡的字永遠不經過 shell | `test_rules.py` |
 | **`.bat`、`.ps1` 只能 ASCII**；`.bat` 一定 CRLF、只用 `goto`（不要多行 `( )` 區塊） | cmd.exe 與 Windows PowerShell 5.1 用系統編碼讀檔 | `test_doctor.py`、`test_rules.py`、`.gitattributes` |
 | HTTP API **只能用設定檔裡的 id 執行動作**；永遠不加「執行請求內容（指令、網址、路徑）」的端點。加端點要更新 `tests/test_server.py` 的白名單並在 `docs/security.md` 寫一行 | 你正在瀏覽的網頁不能叫你的電腦做事 | `test_server.py` |
@@ -113,7 +114,7 @@ issues and PRs in English are welcome.
   `GESTURE_TOY_E2E=1 python -m pytest tests/test_e2e.py` (Node + Playwright + Chromium; it clicks through the real page
   in dry run and fails on any console error).
 - **Rules the tests enforce**: fictional examples only (`C:/Users/me`, `example.com`; no real names, emails, paths,
-  tokens; screenshots from dry runs); explicit UTF-8 for every text read/write; argv lists with `shell=False`, never
+  tokens; screenshots from dry runs); explicit UTF-8 for every text read/write; files go to native libraries as bytes, never as paths (MediaPipe cannot open non-ASCII paths on Windows); argv lists with `shell=False`, never
   `os.system`; ASCII-only `.bat`/`.ps1`, CRLF `.bat`; the HTTP API runs actions **by config id only**; camera frames never
   leave memory; `cv2`/`mediapipe` imported only on the camera path; OS code only in `gesture_toy/platform/`;
   packs (`config/packs/`, `docs/packs.md`) only launch a program and send the user's hotkeys, never script web pages,

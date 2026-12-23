@@ -43,6 +43,9 @@ SERVER_START_TIMEOUT = 15.0
 REQUIRED_MODULES = ("fastapi", "uvicorn", "starlette", "pydantic")
 CAMERA_MODULES = ("cv2", "mediapipe", "numpy")
 OPTIONAL_MODULES = (("webview", "pywebview"), ("pystray", "pystray"))
+# 手部模型的路徑有非 ASCII 的字（中文的使用者名稱）時，鏡頭那一行多寫這一句；冒煙測試（packaging/smoke_test.ps1）
+# 把程式裝進有中文的資料夾，就是看裝好的 exe 的報告裡有沒有這一句的 [OK]（v0.3.0：MediaPipe 開不了中文路徑）
+NON_ASCII_NOTE = "from a non-ASCII folder"
 
 
 # ---------------------------------------------------------------- 個別檢查
@@ -320,6 +323,7 @@ def check_camera(r: Report, home: Path) -> None:
     import numpy as np
     from mediapipe.tasks.python import BaseOptions, vision
 
+    from .gestures.camera import base_options
     from .gestures.model import MODEL_NAME, MODEL_SHA256, sha256_of
 
     frame = np.zeros((48, 64, 3), dtype=np.uint8)
@@ -343,7 +347,7 @@ def check_camera(r: Report, home: Path) -> None:
         return
     t0 = time.monotonic()
     options = vision.HandLandmarkerOptions(
-        base_options=BaseOptions(model_asset_path=str(model)),
+        base_options=base_options(model, BaseOptions),  # 跟鏡頭同一條路：讀成 bytes 給 MediaPipe（路徑有中文也開得了）
         running_mode=vision.RunningMode.VIDEO, num_hands=1,
     )
     landmarker = vision.HandLandmarker.create_from_options(options)
@@ -352,7 +356,8 @@ def check_camera(r: Report, home: Path) -> None:
     finally:
         landmarker.close()
     ms = (time.monotonic() - t0) * 1000
-    r.add(OK, f"Hand model ({where}, SHA-256 ok) loads and runs: {len(result.hand_landmarks)} hands "
+    folder = "" if str(model).isascii() else f", {NON_ASCII_NOTE}"
+    r.add(OK, f"Hand model ({where}, SHA-256 ok{folder}) loads and runs: {len(result.hand_landmarks)} hands "
               f"on a blank frame, {ms:.0f} ms")
 
 

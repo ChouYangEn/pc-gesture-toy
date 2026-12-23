@@ -176,7 +176,7 @@ def inference(image: Path | None, model: Path | None, frames: int = 40) -> list[
         opts = landmarker_options(configmod.CameraSettings())
         kw = {"cpu_num_threads": threads} if threads else {}
         lm = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model), **kw),
+            base_options=BaseOptions(model_asset_buffer=model.read_bytes(), **kw),  # 不給路徑：camera.base_options
             running_mode=vision.RunningMode[opts.pop("running_mode")], **opts))
         ms, seen = [], []
         for i in range(frames):
