@@ -548,9 +548,11 @@
       sw.id = 'o-cam-switch';
       sw.setAttribute('aria-hidden', 'true');
       sw.dataset.on = st.on ? 'true' : 'false';
+      sw.dataset.err = String(S.camera.state === 'error');
       sw.append(el('span', 'o-switch-knob'));
       const inst = (S.state || {}).camera_install || {};
-      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : '關著 · 按 C 或這裡打開')
+      // 鏡頭出錯停下來（重試用完了）：這一列就是「重試」（開關本來就是：error 算關著，按下去＝再開一次）
+      const camSub = st.supported ? (st.on ? '開著 · 按 C 或這裡關掉' : S.camera.state === 'error' ? '出錯了 · 按 C 或這裡重試' : '關著 · 按 C 或這裡打開')
         : inst.running ? '正在安裝鏡頭套件…' : inst.available ? '還沒安裝 · 按這裡一鍵安裝（約 ' + inst.estimate_mb + ' MB）' : '不能用 · 按這裡看原因';
       const camRow = add('camera', '鏡頭', camSub, sw, () => core.toggleCamera(), '#22d3ee');
       camRow.dataset.navGuard = 'camera'; // 用手捏「進入」關不了鏡頭（關了就沒有手勢能把它開回來）
@@ -661,9 +663,14 @@
       const preview = ((S.config || {}).camera || {}).preview !== false;
       let count = '鏡頭關著';
       if (on) count = hands.length === 2 ? '看到 2 隻手' : hands.length === 1 ? '看到' + core.HAND_NAME[hands[0].hand] : preview ? '沒看到手' : '偵測中';
-      const size = /(\d+×\d+)/.exec(S.camera.message || '');
+      // 鏡頭真的給的大小、寬高比、fps（camera.status_text：「整個畫面 1280×720（16:9，寬視野） · 30 fps · 提醒」）
+      const parts = String(S.camera.message || '').split(' · ');
+      const head = /(\d+×\d+)(?:（([^）]*)）)?/.exec(parts[0] || '');
+      const fps = parts.slice(1).find((x) => / fps$/.test(x));
+      const warn = parts.slice(1).filter((x) => !/ fps$/.test(x)).join('；');
+      const size = head ? '（' + [head[1], head[2], fps].filter(Boolean).join('，') + '）' : '';
       const note = !preview && on ? '預覽關著：看不到位置（偵測照常是整個畫面）'
-        : '偵測整個畫面、兩隻手' + (size ? '（' + size[1] + '）' : '') + '；上面的圓只是放大跟著手';
+        : '偵測整個畫面、兩隻手' + size + (warn ? '。' + warn : '；上面的圓只是放大跟著手');
       setText($('#o-cover-count'), count);
       setText($('#o-cover-note'), note);
       map.parentNode.dataset.n = String(hands.length);
@@ -951,7 +958,8 @@
             setText($('#o-cam-sub'), st.sub);
             $('#o-cam-privacy').hidden = !st.privacy;
             const sw = $('#o-cam-switch');
-            if (sw.dataset.on !== String(st.on) || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
+            if (sw.dataset.on !== String(st.on) || sw.dataset.err !== String(S.camera.state === 'error')
+              || lockShown !== S.locked || airShown !== !!(S.air && S.air.active)) renderStack(false);
           }
         }
       },

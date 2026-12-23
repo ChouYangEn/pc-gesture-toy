@@ -21,7 +21,7 @@ from . import config as configmod
 from .actions import ActionResult, Dispatcher
 from .config import Config, ConfigError
 from .events import EventHub
-from .gestures.camera import CameraWorker, FakeCameraWorker, camera_support
+from .gestures.camera import CameraWorker, FakeCameraWorker, camera_support, needs_restart
 from .gestures import link, registry
 from .gestures.hands import HANDS, HandTracker
 from .gestures.landmarks import HandFrame
@@ -39,6 +39,7 @@ DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗�
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
 CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
+CAMERA_JOIN_TIMEOUT = 3.0        # 關／重開鏡頭時等舊的執行緒放開裝置多久（卡在驅動裡的話，新的會在 DEVICE_GATE 前等它）
 # 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢。
 # end＝一次導覽的捏結束了：選過、換過頁、捏住一陣子、捏著動了一點才放開（放開不進入），都是在操作工具列，
 # 放開之後把手移開不能變成滑動（讓給手勢庫的那一次是 runtime 自己 abort 的，不經過這裡）
@@ -84,8 +85,10 @@ class Runtime:
         self.dispatcher = Dispatcher(platform, self, lambda: self.config)
         self.executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="action")
 
+        # 鏡頭一次只有一個：開、關、重開都拿著這把鎖做完（關＝叫停＋等它放開裝置），中間不會有別人插進來開第二個
         self._cam_lock = threading.Lock()
         self._camera: CameraWorker | FakeCameraWorker | None = None
+        self._config_lock = threading.RLock()  # 套用設定一次一個（設定畫面存檔與檔案監看會同時看到同一次改動）
         self._camera_gen = 0
         self.camera_state: dict[str, Any] = {"state": "off", "message": ""}
 
@@ -347,42 +350,73 @@ class Runtime:
 
     def camera_on(self) -> dict[str, Any]:
         with self._cam_lock:
-            if self._camera is not None and self._camera.is_alive():
-                return self.camera_state
-            if not self.fake_camera:
-                ok, why = camera_support()
-                if not ok:
-                    self._set_camera_state("unavailable", why)
-                    return self.camera_state
-            self._camera_gen += 1
-            sink = _Sink(self, self._camera_gen)
-            with self._det_lock:
-                self.detector = HandTracker(self.config.detector, mirror=self.config.camera.mirror)
-                self.engine.reset()
-            if self.fake_camera:
-                self._camera = FakeCameraWorker(sink)
-            else:
-                self._camera = CameraWorker(self.config.camera, self.home / "models", sink)
-            self._set_camera_state("starting", "")
-            self._camera.start()
-            return self.camera_state
+            return self._start_camera()
 
     def camera_off(self) -> dict[str, Any]:
         with self._cam_lock:
-            cam = self._camera
-            self._camera = None
-            self._camera_gen += 1  # 舊執行緒之後講的話都不算
-        if cam is not None:
-            cam.stop()
+            self._stop_camera()
+            self._drop_recording()
+            self._set_camera_state("off", "")
+            self.hub.publish({"type": "landmarks", "points": None})
+        return self.camera_state
+
+    def camera_restart(self) -> dict[str, Any]:
+        """鏡頭的設定改了：舊的停下來、**等它放開裝置**，再開新的。同一把鎖裡做完，中間不會有第二個打開同一支鏡頭。
+
+        鏡頭本來就沒開（沒按開、設定裡關著）就什麼都不做；出錯停下來的算「想開著」，用新設定再試一次。
+        """
+        with self._cam_lock:
+            if self._camera is None:
+                return self.camera_state
+            self._stop_camera()
+            self._drop_recording()
+            self.hub.publish({"type": "landmarks", "points": None})
+            return self._start_camera()
+
+    def _start_camera(self) -> dict[str, Any]:
+        """呼叫的人拿著 ``_cam_lock``。還活著（開著、重試中）就不開第二個。"""
+        if self._camera is not None and self._camera.is_alive():
+            return self.camera_state
+        if not self.fake_camera:
+            ok, why = camera_support()
+            if not ok:
+                self._set_camera_state("unavailable", why)
+                return self.camera_state
+        self._stop_camera()  # 出錯停下來的那個：確定結束了、舊的話不算
+        self._camera_gen += 1
+        sink = _Sink(self, self._camera_gen)
+        with self._det_lock:
+            self.detector = HandTracker(self.config.detector, mirror=self.config.camera.mirror)
+            self.engine.reset()
+        if self.fake_camera:
+            self._camera = FakeCameraWorker(sink)
+        else:
+            self._camera = CameraWorker(self.config.camera, self.home / "models", sink)
+        self._set_camera_state("starting", "")
+        self._camera.start()
+        return self.camera_state
+
+    def _stop_camera(self) -> None:
+        """叫停現在的鏡頭執行緒、等它結束（放開裝置）。呼叫的人拿著 ``_cam_lock``。"""
+        cam, self._camera = self._camera, None
+        self._camera_gen += 1  # 舊執行緒之後講的話都不算
+        if cam is None:
+            return
+        cam.stop()
+        if cam is threading.current_thread() or not cam.is_alive():
+            return
+        cam.join(CAMERA_JOIN_TIMEOUT)
+        if cam.is_alive():
+            log.warning("舊的鏡頭執行緒 %.0f 秒內沒有結束（卡在驅動裡？）；下一次打開會先等它放開鏡頭",
+                        CAMERA_JOIN_TIMEOUT)
+
+    def _drop_recording(self) -> None:
         with self._det_lock:
             recording = self.engine.recorder is not None
             if recording:
                 self.engine.cancel_recording()  # 沒有鏡頭就錄不了：錄到一半的丟掉（設定畫面會說）
         if recording:
             self.hub.publish({"type": "recording", "state": "cancelled", "message": "鏡頭關了，這次錄製取消了"})
-        self._set_camera_state("off", "")
-        self.hub.publish({"type": "landmarks", "points": None})
-        return self.camera_state
 
     def _set_camera_state(self, state: str, message: str = "") -> None:
         self.camera_state = {"state": state, "message": message}
@@ -590,25 +624,31 @@ class Runtime:
         src = self.config.source
         if src is None:
             return False
-        m = self._mtime()
-        if m == self._config_mtime:
-            return False
-        self._config_mtime = m
-        try:
-            new = configmod.load(src)
-        except ConfigError as exc:
-            log.warning("設定檔有錯，繼續用舊的：\n%s", exc)
-            self.hub.publish({"type": "config_error", "problems": exc.problems})
-            return False
-        self.apply_config(new)
-        return True
+        with self._config_lock:
+            m = self._mtime()
+            if m == self._config_mtime:
+                return False
+            self._config_mtime = m
+            try:
+                new = configmod.load(src)
+            except ConfigError as exc:
+                log.warning("設定檔有錯，繼續用舊的：\n%s", exc)
+                self.hub.publish({"type": "config_error", "problems": exc.problems})
+                return False
+            self.apply_config(new)
+            return True
 
     def settings_applied(self, new: Config) -> None:
         """設定畫面寫完檔：馬上套用（不等檔案監看），也記下新的 mtime，免得監看再套一次。"""
-        self.apply_config(new)
-        self._config_mtime = self._mtime()
+        with self._config_lock:
+            self.apply_config(new)
+            self._config_mtime = self._mtime()
 
     def apply_config(self, new: Config) -> None:
+        with self._config_lock:
+            self._apply_config(new)
+
+    def _apply_config(self, new: Config) -> None:
         old = self.config
         self.config = new
         self._sync_engine()  # 綁定改了＝要評估的手勢跟著改；參數改了＝引擎的門檻跟著改
@@ -626,13 +666,13 @@ class Runtime:
             self._register_hotkey()
         if self.shell is not None and hasattr(self.shell, "config_changed"):
             self.shell.config_changed()
-        running = self._camera is not None
-        if new.camera != old.camera or new.detector != old.detector:
-            if new.camera.enabled != old.camera.enabled:
-                (self.camera_on if new.camera.enabled else self.camera_off)()
-            elif running:
-                self.camera_off()
-                self.camera_on()
+        if new.detector != old.detector or new.camera.mirror != old.camera.mirror:
+            with self._det_lock:  # 偵測器的數字、左右手的換算改了：換一個新的就好，鏡頭不用為了它重開
+                self.detector = HandTracker(new.detector, mirror=new.camera.mirror)
+        if new.camera.enabled != old.camera.enabled:
+            (self.camera_on if new.camera.enabled else self.camera_off)()
+        elif needs_restart(old.camera, new.camera):
+            self.camera_restart()  # 只有鏡頭真的會用到的欄位改了才重開（而且先等舊的放開）
         log.info("設定檔已重新載入（%d 個動作）", len(new.actions))
         self.hub.publish({"type": "config", "config": new.public()})
 

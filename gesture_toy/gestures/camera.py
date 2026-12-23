@@ -13,6 +13,17 @@
 - 網頁的小預覽只拿到 21 個點的座標（畫骨架），拿不到影像。
 - 關掉鏡頭＝釋放裝置（鏡頭的燈會熄）。
 
+**一次只有一個人拿著鏡頭**（2026-12 擁有者在 Windows 上撞到：改了設定、設定檔重新載入、鏡頭重開，
+``cap.set(CAP_PROP_FRAME_HEIGHT)`` 丟「Unknown C++ exception from OpenCV code」，接著 ``cap.release()`` 也丟，把原本的錯蓋掉。
+原因是舊的執行緒只被叫停、沒人等它放開，新的執行緒就用 DirectShow 打開同一支鏡頭、改解析度）：
+- :data:`DEVICE_GATE`：打開 ``VideoCapture`` 之前先拿到這道門、放開裝置之後才還，還了之後至少隔 ``RELEASE_COOLDOWN`` 秒
+  才給下一個。runtime 也會先停、等舊的執行緒結束才開新的（``runtime.camera_restart``）；這道門是最後一道保險。
+- OpenCV 的呼叫都可能丟例外：``set`` 是盡力而為（不接受就用鏡頭自己的解析度，``cap.get`` 讀回來記在 log）；
+  ``release`` 丟例外只記一行，不蓋掉原本的錯、也不讓執行緒默默死掉（:func:`release_quietly`）。
+- Windows 先用 DirectShow，打不開或讀不到畫面就換 Media Foundation，再換 OpenCV 自己挑（:func:`backends`），log 寫用哪一個。
+- 暫時性的失敗（被佔用、還沒放開、沒畫面）自動重試幾次（``RETRY_DELAYS``，狀態 ``starting`` 寫「幾秒後自動重試」），
+  還是不行才停下來（狀態 ``error``），用一句中文說原因和怎麼辦；按鏡頭開關（或 C）就是重試。
+
 OpenCV／MediaPipe 是選配：沒裝的話 :func:`camera_support` 會說為什麼，其他功能照常。
 """
 
@@ -23,6 +34,7 @@ import logging
 import os
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -34,6 +46,31 @@ log = logging.getLogger(__name__)
 
 
 MAX_HANDS = 2
+FPS = 30
+
+RETRY_DELAYS = (2.0, 4.0, 8.0)  # 暫時性的失敗：等這麼久再試；用完了就停下來說原因
+RELEASE_COOLDOWN = 0.5          # 放開鏡頭之後，下一次打開前至少等多久（DirectShow 的驅動要一點時間真的放掉）
+GATE_TIMEOUT = 10.0             # 等上一個放開鏡頭最多等多久（卡在驅動裡的 read）：等不到就當暫時性的失敗
+PROBE_SECONDS = 3.0             # 打開之後在這麼久之內讀得到一格，才算這個後端能用（有些鏡頭剛打開前幾格是空的）
+SAMPLE_FRAMES = 8               # 試一個大小時再多讀幾格量 fps
+SAMPLE_SECONDS = 0.8            # 量 fps 最多花這麼久
+READ_FAILURES_MAX = 60          # 看著看著連續這麼多格沒畫面：放開、重開
+STABLE_SECONDS = 30.0           # 好好看了這麼久才又出問題＝新的一次，重試次數重算
+
+# 畫面大小（docs/gestures.md「鏡頭的視野」）：[camera] width／height 沒寫或 0＝自動，用鏡頭最寬的視野。
+# 16:9 的鏡頭要 4:3（640×480）時常常從感光元件中間切一塊，左右少掉四分之一，手很快就出了畫面——所以自動從 16:9 試起。
+AUTO_MODES = ((1280, 720), (960, 540), (848, 480), (640, 360))
+LEGACY_SIZE = (640, 480)  # 舊版內建的預設：設定檔裡還是這一組就當自動（真的要小畫面寫 640×360，一樣是完整視野）
+MIN_FPS = 20              # 自動挑大小時要這麼快才算夠（滑動要看得到過程）；不夠就換小一點的 16:9
+WIDE_ASPECT = 1.6         # 寬高比到這裡＝寬畫面（16:9、16:10）
+MJPG = ord("M") | (ord("J") << 8) | (ord("P") << 16) | (ord("G") << 24)  # FOURCC：大畫面要壓縮才有 30 fps
+EXPLORE_BACKENDS = ("CAP_DSHOW", "CAP_MSMF")  # 自動時這兩個只給窄畫面，就比一比誰的好
+
+# [camera] 裡鏡頭執行緒真的會用到的欄位：改了這些才要重開（enabled 是開關、preview 只是畫面，都不用重開）
+WORKER_FIELDS = ("device", "mirror", "width", "height", "model_path", "min_detection_confidence",
+                 "min_tracking_confidence")
+BACKEND_LABELS = {"CAP_DSHOW": "DirectShow", "CAP_MSMF": "Media Foundation", "CAP_ANY": "OpenCV 自動選"}
+GIVE_UP_HINT = "關掉正在用鏡頭的程式（視訊會議、相機 App）之後，按鏡頭開關（或 C）重試；一直這樣就換 [camera] device 的號碼"
 
 
 class FrameSink(Protocol):
@@ -97,20 +134,181 @@ def hands_from_result(result, width: int, height: int, mirror: bool) -> list[Han
     return hands
 
 
+def needs_restart(old, new) -> bool:
+    """``[camera]`` 改了要不要重開鏡頭（``runtime.apply_config``）：只看 :data:`WORKER_FIELDS`。"""
+    return any(getattr(old, f) != getattr(new, f) for f in WORKER_FIELDS)
+
+
+def wanted_size(s) -> tuple[int, int] | None:
+    """設定裡指定的畫面大小；``None``＝自動（用鏡頭最寬的視野）。沒寫、0、舊版預設的 640×480 都是自動。"""
+    w, h = int(s.width or 0), int(s.height or 0)
+    if not w or not h or (w, h) == LEGACY_SIZE:
+        return None
+    return w, h
+
+
+def ratio_text(w: int, h: int) -> str:
+    a = w / h if h else 0.0
+    for name, r in (("16:9", 16 / 9), ("16:10", 16 / 10), ("4:3", 4 / 3), ("3:2", 3 / 2), ("5:4", 5 / 4)):
+        if abs(a - r) < 0.03:
+            return name
+    return f"{a:.2f}:1"
+
+
+def status_text(w: int, h: int, fps: float = 0.0, note: str = "") -> str:
+    """狀態裡那一句：「整個畫面 1280×720（16:9，寬視野）· 30 fps」。**大小一定在最前面**（小地圖用正規表示式抓第一個「數字×數字」）。"""
+    wide = h > 0 and w / h >= WIDE_ASPECT
+    text = f"整個畫面 {w}×{h}（{ratio_text(w, h)}{'，寬視野' if wide else ''}）"
+    if fps:
+        text += f" · {fps:.0f} fps"
+    return text + (f" · {note}" if note else "")
+
+
+@dataclass(frozen=True)
+class Shot:
+    """一個畫面大小試讀出來的樣子：鏡頭真的給的寬高、量到的 fps（0＝量不出來）。"""
+
+    width: int
+    height: int
+    fps: float = 0.0
+
+    @property
+    def wide(self) -> bool:
+        return self.height > 0 and self.width / self.height >= WIDE_ASPECT
+
+    def rank(self) -> tuple:
+        """越大越好：寬畫面優先，再來是夠不夠快，再來是 fps（不夠快的時候）、大小。"""
+        return (self.wide, self.fps >= MIN_FPS, min(self.fps, MIN_FPS), self.width * self.height)
+
+
+def backends(os_name: str = os.name) -> tuple[str, ...]:
+    """依序試的 OpenCV 後端（cv2 的常數名）。Windows：DirectShow（開得快）→ Media Foundation → OpenCV 自己挑。"""
+    return ("CAP_DSHOW", "CAP_MSMF", "CAP_ANY") if os_name == "nt" else ("CAP_ANY",)
+
+
+class CameraTrouble(Exception):
+    """暫時性的鏡頭問題（被佔用、還沒放開、沒畫面）：放開裝置、等一下再試。訊息是給人看的中文。"""
+
+
+def _cv2_error(cv2) -> type[BaseException]:
+    return getattr(cv2, "error", RuntimeError)
+
+
+def release_quietly(cap) -> None:
+    """放開鏡頭；OpenCV 在這裡丟例外也只記一行：不能蓋掉原本的錯，也不能讓執行緒默默死掉。"""
+    if cap is None:
+        return
+    try:
+        cap.release()
+    except Exception as exc:  # noqa: BLE001 — 放不掉也要繼續往下走（還門、回報原本的錯）
+        log.warning("放開鏡頭時 OpenCV 出錯（不影響之後重開）：%s", exc)
+
+
+def _close_quietly(thing) -> None:
+    try:
+        thing.close()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("關掉手部模型時出錯：%s", exc)
+
+
+class DeviceGate:
+    """這個行程裡同一時間只有一個執行緒拿著鏡頭（一個打開的 ``VideoCapture``）。
+
+    打開之前 :meth:`acquire`、放開之後 :meth:`release`；還了之後至少隔 ``cooldown`` 秒才給下一個。
+    """
+
+    def __init__(self, cooldown: float = RELEASE_COOLDOWN) -> None:
+        self.cooldown = cooldown
+        self._lock = threading.Lock()
+        self._released_at = float("-inf")
+
+    def busy(self) -> bool:
+        return self._lock.locked()
+
+    def acquire(self, stop: threading.Event, timeout: float = GATE_TIMEOUT, poll: float = 0.05) -> bool:
+        """拿到了＝True；被叫停或等太久＝False（呼叫的人看 ``stop`` 分辨是哪一種）。"""
+        deadline = time.monotonic() + timeout
+        while not self._lock.acquire(timeout=poll):
+            if stop.is_set() or time.monotonic() >= deadline:
+                return False
+        wait = self._released_at + self.cooldown - time.monotonic()
+        if stop.is_set() or (wait > 0 and stop.wait(wait)):
+            self._lock.release()
+            return False
+        return True
+
+    def release(self) -> None:
+        self._released_at = time.monotonic()
+        self._lock.release()
+
+
+DEVICE_GATE = DeviceGate()
+
+
+class _MediaPipeHands:
+    """MediaPipe Hand Landmarker（:func:`landmarker_options`：VIDEO 模式、兩隻手、整個畫面）。測試換成假的。"""
+
+    def __init__(self, model: Path, s) -> None:
+        import mediapipe as mp  # 選配套件：只在真的開鏡頭時才載入
+        from mediapipe.tasks.python import BaseOptions, vision
+
+        opts = landmarker_options(s)
+        options = vision.HandLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(model)),
+            running_mode=vision.RunningMode[opts.pop("running_mode")], **opts,
+        )
+        self._mp = mp
+        self._landmarker = vision.HandLandmarker.create_from_options(options)
+
+    def detect(self, rgb, ts_ms: int):
+        mp = self._mp
+        return self._landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts_ms)
+
+    def close(self) -> None:
+        self._landmarker.close()
+
+
 class CameraWorker(threading.Thread):
-    def __init__(self, settings, model_dir: Path, sink: FrameSink) -> None:
+    """一支鏡頭的執行緒：載入模型 → 拿到 :data:`DEVICE_GATE` → 打開（換後端）→ 一直看到被叫停；
+    暫時性的失敗放開裝置、等一下重試。
+
+    ``cv2``、``hands``（``(model, settings) -> 有 detect／close 的物件``）、``gate`` 給測試換成假的。
+    """
+
+    def __init__(self, settings, model_dir: Path, sink: FrameSink, *, cv2=None, hands=None,
+                 gate: DeviceGate | None = None, retry_delays: tuple[float, ...] | None = None,
+                 os_name: str | None = None) -> None:
         super().__init__(name="camera", daemon=True)
         self.settings = settings
         self.model_dir = model_dir
         self.sink = sink
+        self.gate = gate or DEVICE_GATE
+        self.retry_delays = tuple(RETRY_DELAYS if retry_delays is None else retry_delays)
+        self.os_name = os_name or os.name
+        self.backend = ""  # 現在用哪個後端（給人看的名字）
+        self._cv2 = cv2
+        self._make_hands = hands or _MediaPipeHands
+        self._preferred = ""  # 上一次打得開的後端：重開時先試它
+        self._legacy_noted = False
+        self._good_since: float | None = None
+        self._t0 = time.monotonic()
+        self._last_ts = -1
         self._stop_event = threading.Event()
 
     def stop(self) -> None:
         self._stop_event.set()
 
+    @property
+    def stopping(self) -> bool:
+        return self._stop_event.is_set()
+
     def run(self) -> None:
         try:
             self._run()
+        except CameraTrouble as exc:  # 重試用完了：說原因和怎麼辦（按鏡頭開關就是重試）
+            log.error("鏡頭開不起來：%s", exc)
+            self.sink.on_status("error", f"{exc}。{GIVE_UP_HINT}")
+            return
         except Exception as exc:  # noqa: BLE001 — 任何錯誤都要回報到 UI，不能默默死掉
             log.exception("鏡頭執行緒失敗")
             self.sink.on_status("error", str(exc))
@@ -121,60 +319,306 @@ class CameraWorker(threading.Thread):
         s = self.settings
         self.sink.on_status("starting", "載入手部模型…")
         model = ensure_model(self.model_dir, s.model_path)
-        if self._stop_event.is_set():
+        if self.stopping:
             return
+        if self._cv2 is None:
+            import cv2  # 選配套件：只在真的開鏡頭時才載入
 
-        import cv2  # 選配套件：只在真的開鏡頭時才載入
-        import mediapipe as mp
-        from mediapipe.tasks.python import BaseOptions, vision
-
-        opts = landmarker_options(s)
-        options = vision.HandLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model)),
-            running_mode=vision.RunningMode[opts.pop("running_mode")], **opts,
-        )
-        self.sink.on_status("starting", f"打開鏡頭 #{s.device}…")
-        backend = cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY  # DirectShow 在 Windows 上開得比較快
-        cap = cv2.VideoCapture(s.device, backend)
-        landmarker = None
+            self._cv2 = cv2
+        hands = self._make_hands(model, s)
         try:
-            if not cap.isOpened():
-                raise RuntimeError(f"打不開鏡頭 #{s.device}（被別的程式佔用？或 [camera].device 要換一個號碼）")
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, s.width)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, s.height)
-            cap.set(cv2.CAP_PROP_FPS, 30)
-            landmarker = vision.HandLandmarker.create_from_options(options)
-            self.sink.on_status("watching")
-            t0 = time.monotonic()
-            last_ts = -1
-            failures = 0
-            size = None
-            while not self._stop_event.is_set():
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    failures += 1
-                    if failures > 60:
-                        raise RuntimeError("鏡頭一直沒有畫面")
-                    time.sleep(0.03)
-                    continue
-                failures = 0
-                if s.mirror:
-                    frame = cv2.flip(frame, 1)  # 自拍視角：你往右，畫面上也往右
-                h, w = frame.shape[:2]
-                if size != (w, h):  # 鏡頭真的給的大小（要 640×480 不一定拿到）：狀態裡看得到
-                    size = (w, h)
-                    self.sink.on_status("watching", f"整個畫面 {w}×{h}")
-                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # 整張畫面送進去：不裁切、不縮小
-                now = time.monotonic()
-                ts = max(int((now - t0) * 1000), last_ts + 1)  # VIDEO 模式的時間戳要嚴格遞增
-                last_ts = ts
-                result = landmarker.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), ts)
-                del frame, rgb  # 影像到此為止，只留下關鍵點
-                self.sink.on_frame(now, hands_from_result(result, w, h, s.mirror))
+            tries = 0
+            while not self.stopping:
+                try:
+                    self._session(hands)
+                    return  # 被叫停了（關鏡頭、換設定）
+                except CameraTrouble as exc:
+                    if self._good_since is not None and time.monotonic() - self._good_since >= STABLE_SECONDS:
+                        tries = 0  # 好好看了一陣子才出問題：重新算
+                    if tries >= len(self.retry_delays):
+                        raise
+                    delay = self.retry_delays[tries]
+                    tries += 1
+                    log.warning("%s；%g 秒後重試（%d/%d）", exc, delay, tries, len(self.retry_delays))
+                    self.sink.on_status("starting", f"{exc}，{delay:g} 秒後自動重試（{tries}/{len(self.retry_delays)}）")
+                    if self._stop_event.wait(delay):
+                        return
         finally:
-            cap.release()
-            if landmarker is not None:
-                landmarker.close()
+            _close_quietly(hands)
+
+    def _session(self, hands) -> None:
+        """拿到門 → 打開 → 一直看到停下來。不管怎麼結束都先放開裝置、再還門。"""
+        s = self.settings
+        if self.gate.busy():
+            self.sink.on_status("starting", "等剛才的鏡頭放開…")
+        if not self.gate.acquire(self._stop_event):
+            if self.stopping:
+                return
+            raise CameraTrouble("剛才的鏡頭還沒放開（驅動卡住了？拔掉再插上鏡頭，或重開 GestureToy）")
+        cap = None
+        self._good_since = None
+        try:
+            self.sink.on_status("starting", f"打開鏡頭 #{s.device}…")
+            cap, shot, note = self._open()
+            if cap is not None:
+                self._watch(cap, hands, shot, note)
+        except CameraTrouble:
+            raise
+        except _cv2_error(self._cv2) as exc:
+            raise CameraTrouble(f"鏡頭 #{s.device} 出錯了（OpenCV：{exc}）") from exc
+        finally:
+            release_quietly(cap)
+            self.gate.release()
+
+    def _open(self):
+        """照 :func:`backends` 的順序試：打得開、讀得到畫面才算數。回傳 ``(cap, Shot, 給人看的一句話)``；
+        被叫停回傳 ``(None, None, "")``。
+
+        自動大小時，DirectShow／Media Foundation 只給得出窄畫面（4:3）的話先放開，看看下一個後端給不給 16:9；
+        都只有窄的就回頭用最好的那一個（同一支鏡頭，兩個後端常常給不一樣的模式、不一樣的視野）。
+        """
+        cv2, s = self._cv2, self.settings
+        order = [b for b in backends(self.os_name) if hasattr(cv2, b)]
+        if self._preferred in order:
+            order.remove(self._preferred)
+            order.insert(0, self._preferred)
+        auto = wanted_size(s) is None
+        problems: list[str] = []
+        narrow: list[tuple] = []  # (rank, -順序, 後端)：只給窄畫面、先放開的
+        no_frames = False
+        for i, name in enumerate(order):
+            if self.stopping or (i and self._stop_event.wait(RELEASE_COOLDOWN)):  # 換後端之前也讓驅動放乾淨
+                return None, None, ""
+            label = BACKEND_LABELS.get(name, name)
+            cap, shot, note, why = self._try_backend(name, label)
+            if cap is None:
+                if self.stopping:
+                    return None, None, ""
+                problems.append(why)
+                no_frames = no_frames or why.endswith("讀不到畫面")
+                continue
+            if auto and not shot.wide and name in EXPLORE_BACKENDS:
+                rank = (shot.rank(), -i, name)
+                if any(b in EXPLORE_BACKENDS for b in order[i + 1:]):  # 還有別的後端可以比：先放開這個
+                    problems.append(f"{label} 只給 {shot.width}×{shot.height}")
+                    narrow.append(rank)
+                    release_quietly(cap)
+                    continue
+                if narrow and max(narrow) > rank:  # 前面那個比較好：放開這個，回頭重開那個
+                    release_quietly(cap)
+                    return self._reopen(max(narrow)[2], problems)
+            return self._chosen(name, label, cap, shot, note, problems)
+        if narrow and not self.stopping:
+            return self._reopen(max(narrow)[2], problems)
+        log.warning("鏡頭 #%s 打不開：%s", s.device, "；".join(problems) or "OpenCV 沒有可以用的後端")
+        if no_frames:
+            raise CameraTrouble(f"鏡頭 #{s.device} 打開了但讀不到畫面：被別的程式佔用，或鏡頭的隱私開關／蓋子關著")
+        raise CameraTrouble(f"鏡頭 #{s.device} 被別的程式佔用，或剛剛還沒放開")
+
+    def _reopen(self, name: str, problems: list[str]):
+        label = BACKEND_LABELS.get(name, name)
+        if self._stop_event.wait(RELEASE_COOLDOWN):
+            return None, None, ""
+        cap, shot, note, why = self._try_backend(name, label)
+        if cap is None:
+            if self.stopping:
+                return None, None, ""
+            raise CameraTrouble(f"鏡頭 #{self.settings.device} 剛剛還打得開、重開就不行了（{why}）")
+        return self._chosen(name, label, cap, shot, note, problems)
+
+    def _chosen(self, name: str, label: str, cap, shot: "Shot", note: str, problems: list[str]):
+        if problems:
+            log.info("鏡頭 #%s 改用 %s（%s）", self.settings.device, label, "；".join(problems))
+        log.info("鏡頭 #%s：%s（%s）", self.settings.device, status_text(shot.width, shot.height, shot.fps, note), label)
+        self._preferred, self.backend = name, label
+        return cap, shot, note
+
+    def _try_backend(self, name: str, label: str):
+        """用一個後端打開、挑大小、試讀。回傳 ``(cap, Shot, 一句話, "")``，不行就 ``(None, None, "", 原因)``（已經放開）。"""
+        cv2 = self._cv2
+        cap = None
+        try:
+            cap = cv2.VideoCapture(self.settings.device, getattr(cv2, name))
+            if not cap.isOpened():
+                release_quietly(cap)
+                return None, None, "", f"{label} 打不開"
+            shot, note = self._configure(cap, label)
+            if shot is None:
+                release_quietly(cap)
+                return None, None, "", f"{label} 讀不到畫面"
+            return cap, shot, note, ""
+        except _cv2_error(cv2) as exc:
+            release_quietly(cap)
+            return None, None, "", f"{label}：{exc}"
+        except BaseException:  # 意料之外的錯：照樣往上丟，但先放開這一個
+            release_quietly(cap)
+            raise
+
+    def _configure(self, cap, label: str):
+        """挑畫面大小（盡力而為：鏡頭不接受就用它給的），回傳 ``(Shot, 給人看的一句話)``；讀不到畫面回傳 ``(None, "")``。
+
+        - 自動（``[camera] width／height`` 沒寫、0，或舊版預設的 640×480）：照 :data:`AUTO_MODES` 從大的 16:9 試起，
+          第一個「寬畫面、夠快」的就用；都不夠就挑最好的（寬的優先，再來是 fps、大小）。**要完整的視野**：
+          16:9 的鏡頭給 4:3 常常是從中間切出來的，手很快就出了畫面。
+        - 指定了大小：就用那個。已經是那個大小就一個 set 都不送（DirectShow 每改一次都要重建一次，擁有者的例外就丟在這裡）。
+        """
+        s = self.settings
+        want = wanted_size(s)
+        if (s.width, s.height) == LEGACY_SIZE and not self._legacy_noted:
+            self._legacy_noted = True
+            log.info("[camera] width／height 是 640×480＝舊版的預設（4:3，16:9 的鏡頭會切掉兩邊）：當成自動，用鏡頭最寬的視野")
+        if want is not None:
+            refused = self._apply(cap, want, label) if self._size_now(cap) != want else []
+            shot = self._sample(cap)
+            if shot is None:
+                return None, ""
+            if refused:
+                return shot, f"這支鏡頭不支援 {want[0]}×{want[1]}，已改用它預設的解析度"
+            if not shot.wide:
+                return shot, (f"{shot.width}×{shot.height} 是設定裡指定的：16:9 的鏡頭給 4:3 常常是從中間切的，視野比較窄"
+                              "（刪掉 [camera] width／height 就用最寬的）")
+            return shot, ""
+        best = None
+        for size in AUTO_MODES:
+            if self.stopping:
+                return None, ""
+            applied = False
+            if self._size_now(cap) != size:
+                if self._apply(cap, size, label):
+                    continue  # 這個大小鏡頭直接拒絕（丟例外）：下一個
+                applied = True
+            shot = self._sample(cap)
+            if shot is not None and shot.wide and shot.fps < MIN_FPS and not applied:
+                if not self._apply(cap, size, label):  # 本來就是這個大小但太慢：要 MJPG 再試一次
+                    shot = self._sample(cap) or shot
+            if shot is None:
+                continue
+            if best is None or shot.rank() > best[0].rank():
+                best = (shot, size)
+            if shot.wide and shot.fps >= MIN_FPS:
+                break
+        if best is None:  # 一個都不行：用鏡頭自己的
+            shot = self._sample(cap)
+            return (shot, "") if shot is None else (shot, self._auto_note(shot))
+        shot, size = best
+        if self._size_now(cap) != size:  # 最好的不是最後試的那一個：換回去
+            self._apply(cap, size, label)
+            shot = self._sample(cap) or shot
+        return shot, self._auto_note(shot)
+
+    @staticmethod
+    def _auto_note(shot: "Shot") -> str:
+        if not shot.wide:
+            return "這支鏡頭沒有給 16:9：如果它是寬螢幕的鏡頭，兩邊被切掉了，視野比較窄"
+        if shot.fps and shot.fps < MIN_FPS:
+            return f"這支鏡頭只有 {shot.fps:.0f} fps：房間亮一點會快一點，揮太快會糊"
+        return ""
+
+    def _size_now(self, cap) -> tuple[int, int]:
+        cv2 = self._cv2
+        out = []
+        for prop in (cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT):
+            try:
+                out.append(int(round(float(cap.get(prop) or 0))))
+            except (_cv2_error(cv2), TypeError, ValueError):
+                out.append(0)
+        return out[0], out[1]
+
+    def _apply(self, cap, size: tuple[int, int], label: str) -> list[str]:
+        """送出一組大小（寬高一起：DirectShow 要兩個都設了才真的換）＋30 fps；大畫面先要 MJPG（沒壓縮的 720p
+        在 USB 2.0 上常常只有 5～10 fps）。每個 set 都可能丟例外：記一行、繼續。回傳被拒絕的是寬還是高。"""
+        cv2 = self._cv2
+        err = _cv2_error(cv2)
+        w, h = size
+        props = []
+        fourcc = getattr(cv2, "CAP_PROP_FOURCC", None)
+        if fourcc is not None and w * h > 640 * 480:
+            props.append((fourcc, MJPG, "MJPG"))
+        props += [(cv2.CAP_PROP_FRAME_WIDTH, w, "寬"), (cv2.CAP_PROP_FRAME_HEIGHT, h, "高"), (cv2.CAP_PROP_FPS, FPS, "fps")]
+        refused = []
+        for prop, value, what in props:
+            try:
+                cap.set(prop, value)
+            except err as exc:
+                refused.append((what, exc))
+        if refused:
+            log.warning("鏡頭 #%s（%s）要 %d×%d 時不接受 %s；照它的來", self.settings.device, label, w, h,
+                        "、".join(f"{what}（{exc}）" for what, exc in refused))
+        return [what for what, _ in refused if what in ("寬", "高")]
+
+    def _sample(self, cap) -> "Shot | None":
+        """試讀：``PROBE_SECONDS`` 內要讀到第一格（打開了不代表有畫面：被別的程式佔著時常常「打得開、讀不到」），
+        再讀幾格量 fps。大小以真的讀到的那一格為準（``cap.get`` 有時候說的跟給的不一樣）。"""
+        err = _cv2_error(self._cv2)
+        deadline = time.monotonic() + PROBE_SECONDS
+        first = last = None
+        n = 0
+        size = (0, 0)
+        while not self.stopping:
+            try:
+                ok, frame = cap.read()
+            except err as exc:
+                log.debug("試讀畫面失敗：%s", exc)
+                ok, frame = False, None
+            now = time.monotonic()
+            if ok and frame is not None:
+                h, w = frame.shape[:2]
+                del frame
+                size = (int(w), int(h))
+                if first is None:
+                    first = now
+                else:
+                    n, last = n + 1, now
+                if n >= SAMPLE_FRAMES or now - first >= SAMPLE_SECONDS:
+                    break
+                continue
+            if first is not None:
+                if now - first >= SAMPLE_SECONDS:
+                    break
+            elif now >= deadline:
+                return None
+            if self._stop_event.wait(0.02):
+                return None
+        if first is None:
+            return None
+        fps = n / (last - first) if n and last and last > first else 0.0
+        return Shot(size[0], size[1], round(fps, 1))
+
+    def _watch(self, cap, hands, shot: "Shot | None", note: str) -> None:
+        """一直讀、整張畫面送進 MediaPipe（只有鏡像翻轉、換色彩順序），直到被叫停。"""
+        cv2, s = self._cv2, self.settings
+        err = _cv2_error(cv2)
+        self.sink.on_status("watching")
+        self._good_since = time.monotonic()
+        failures = 0
+        size = None
+        while not self.stopping:
+            try:
+                ok, frame = cap.read()
+            except err as exc:  # 偶爾讀不到：跟沒畫面一樣算
+                log.debug("讀畫面失敗：%s", exc)
+                ok, frame = False, None
+            if not ok or frame is None:
+                failures += 1
+                if failures > READ_FAILURES_MAX:
+                    raise CameraTrouble(f"鏡頭 #{s.device} 沒有畫面了（拔掉了？被別的程式搶走？）")
+                self._stop_event.wait(0.03)
+                continue
+            failures = 0
+            if s.mirror:
+                frame = cv2.flip(frame, 1)  # 自拍視角：你往右，畫面上也往右
+            h, w = frame.shape[:2]
+            if size != (w, h):  # 鏡頭真的給的大小、寬高比：狀態裡看得到（大小一定寫在最前面，小地圖抓它）
+                size = (w, h)
+                fps = shot.fps if shot is not None and (shot.width, shot.height) == size else 0.0
+                self.sink.on_status("watching", status_text(w, h, fps, note))
+            rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)  # 整張畫面送進去：不裁切、不縮小
+            now = time.monotonic()
+            ts = max(int((now - self._t0) * 1000), self._last_ts + 1)  # VIDEO 模式的時間戳要嚴格遞增（重開也一樣）
+            self._last_ts = ts
+            result = hands.detect(rgb, ts)
+            del frame, rgb  # 影像到此為止，只留下關鍵點
+            self.sink.on_frame(now, hands_from_result(result, w, h, s.mirror))
 
 
 class FakeCameraWorker(threading.Thread):

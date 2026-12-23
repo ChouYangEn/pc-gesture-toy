@@ -138,3 +138,61 @@ def test_per_hand_bindings_resolve_with_mirror_on_and_off(tmp_path, platform, mi
         assert [c[1] for c in platform.calls if c[0] == "hotkey"] == [("ctrl", "win", "right"), ("playpause",)]
     finally:
         rt.shutdown()
+
+
+# ---------------------------------------------------------------- 16:9 的完整視野 vs 從中間切出來的 4:3
+
+def test_the_full_16_9_view_sees_the_same_gestures_as_its_4_3_center_crop(tmp_path, platform):
+    """擁有者：「偵測的範圍變小很多」。鏡頭現在預設用完整的 16:9（gestures/camera.py 的自動大小），
+    舊的 640×480 常常是從它中間切出來的 4:3（左右各少 1/8）。同一串動作在兩種畫面裡觸發的手勢要一模一樣：
+    距離都用手掌當尺、x 乘上寬高比（``HandFrame.aspect``），沒有藏著 4:3 的假設。差別只在 16:9 兩邊多了畫面。"""
+    text = MINI + '"motion.swipe_up" = "next"\n"motion.swipe_left" = "next"\n"motion.swipe_right" = "play"\n'
+    s = Script(seed=3, noise=0.01)
+    for a, b in (((0.5, 0.65), (0.5, 0.65 - 2.2 * 0.15)),                      # 上滑
+                 ((0.62, 0.55), (0.62 - 2.0 * 0.15 / ASPECT, 0.55)),           # 左滑
+                 ((0.38, 0.55), (0.38 + 2.0 * 0.15 / ASPECT, 0.55))):          # 右滑
+        s.add(0.8, still("open_palm", a, hand="Right")).add(0.3, move("open_palm", a, b, ease=True, hand="Right"))
+        s.add(0.4, still("open_palm", b, hand="Right")).gone(1.0)
+    frames = s.build()
+
+    def seen_through(view: str) -> list:
+        rt = Runtime(configmod.load(write_config(tmp_path / f"{view}.toml", text)), platform, token=TOKEN, port=PORT,
+                     home=tmp_path)
+        got: list[dict] = []
+        rt.hub.publish = got.append
+        try:
+            for f in frames:
+                hands = []
+                for h in f.hands:  # 4:3 的畫面是 16:9 中間那 3/4：x' = 1/8 + 3/4·x，z 跟著 x 的尺度
+                    pts = h.landmarks if view == "crop" else tuple((0.125 + 0.75 * x, y, 0.75 * z)
+                                                                   for x, y, z in h.landmarks)
+                    hands.append((pts, h.handedness))
+                size = (640, 480) if view == "crop" else (1280, 720)
+                rt._on_frame(f.t, camera.hands_from_result(_fake_result(hands), *size, mirror=True))
+            return [(e["gesture"], e["hand"]) for e in got if e["type"] == "gesture"]
+        finally:
+            rt.shutdown()
+
+    crop, wide = seen_through("crop"), seen_through("wide")
+    assert [g for g, _ in crop] == ["motion.swipe_up", "motion.swipe_left", "motion.swipe_right"]
+    assert wide == crop
+
+    # 更嚴的：手勢庫量到的手掌大小、手掌中心（換成手掌當尺）兩種畫面完全一樣（只差一個平移）
+    from gesture_toy.gestures import link
+    from gesture_toy.gestures.library.geometry import HandGeometry
+
+    def geometry(view: str, f) -> HandGeometry:
+        h = f.hands[0]
+        pts = h.landmarks if view == "crop" else tuple((0.125 + 0.75 * x, y, 0.75 * z) for x, y, z in h.landmarks)
+        size = (640, 480) if view == "crop" else (1280, 720)
+        hf = camera.hands_from_result(_fake_result([(pts, h.handedness)]), *size, mirror=True)[0]
+        fr = link.to_frame(f.t, {"right": hf})
+        return HandGeometry(fr.hands[0], fr.aspect)
+
+    shown = [f for f in frames if f.hands]
+    first = (geometry("crop", shown[0]), geometry("wide", shown[0]))
+    shift = first[1].center[0] - first[0].center[0]
+    for f in shown[::7]:
+        a, b = geometry("crop", f), geometry("wide", f)
+        assert b.palm == pytest.approx(a.palm, rel=1e-6)
+        assert b.center[0] - a.center[0] == pytest.approx(shift, abs=1e-6) and b.center[1] == pytest.approx(a.center[1])
