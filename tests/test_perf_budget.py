@@ -404,6 +404,7 @@ def _fake_camera_modules(detect_ms: float = 25.0, fail_after: int | None = None)
         CAP_PROP_BUFFERSIZE=38, COLOR_BGR2RGB=4, VideoCapture=_FakeCap,
         cvtColor=lambda src, code, dst=None: src.copy() if dst is None else _into(dst, src),
         flip=lambda src, code, dst=None: src.copy() if dst is None else _into(dst, src),
+        INTER_AREA=3, resize=lambda src, size, interpolation=None, dst=None: src.copy() if dst is None else _into(dst, src),
     )
 
     @dataclass

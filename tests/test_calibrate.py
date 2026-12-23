@@ -436,18 +436,20 @@ def _presence_run(cfg, seq):
 
 
 def test_a_hand_that_goes_straight_to_the_chin_is_busy_once_you_have_calibrated_your_palm():
-    """4.1：手直接伸到下巴（托腮）、比平常小——沒校正：這一次進畫面還沒有自己的中位數，presence 認不出；
-    校正過（``[presence] palm``）：一開始就是「碰臉」。2 秒後這隻手有了自己的中位數就照它（往後躺著用的人不會一直被擋）。"""
+    """4.1：手直接伸到下巴（托腮）、比平常小。沒校正（沒有 ``face_zone``）＝什麼都不擋（2026-12-23 的修正：只在校正過才擋）；
+    只有區域：這一次進畫面還沒有自己的中位數，認不出；區域＋``palm``：一開始就是「碰臉」，2 秒後這隻手有了自己的中位數就照它。"""
+    zone = (0.3, 0.0, 0.7, 0.45)                                                 # 校正量的頭的區域（沒校正＝沒有「碰臉」這一條）
     seq = [_frame(0.5, 0.35, 0.11, i / 30) for i in range(45)]
-    plain = _presence_run(PresenceConfig(), seq)
-    calibrated = _presence_run(PresenceConfig(palm=0.17), seq)
-    assert not any(plain)
+    assert not any(_presence_run(PresenceConfig(), seq))                         # 沒校正：什麼都不擋（跟以前一樣）
+    assert not any(_presence_run(PresenceConfig(face_zone=zone), seq))           # 只有區域：還沒有這隻手的中位數，認不出
+    calibrated = _presence_run(PresenceConfig(face_zone=zone, palm=0.17), seq)
     assert calibrated[20] == "face" and calibrated.count("face") >= 25
     long = [_frame(0.5, 0.35, 0.11, i / 30) for i in range(30 * 6)]
-    later = _presence_run(PresenceConfig(palm=0.17), long)
-    assert later[-1] == ""                                                       # 有了自己的中位數：不再擋
-    normal = _presence_run(PresenceConfig(palm=0.17), [_frame(0.5, 0.7, 0.17, i / 30) for i in range(45)])
+    later = _presence_run(PresenceConfig(face_zone=zone, palm=0.17), long)
+    assert later[-1] == ""                                                       # 有了自己的中位數：不再擋（躺著用的人）
+    normal = _presence_run(PresenceConfig(face_zone=zone, palm=0.17), [_frame(0.5, 0.7, 0.17, i / 30) for i in range(45)])
     assert not any(normal)                                                       # 平常的大小、在胸前：不擋
+    assert not any(_presence_run(PresenceConfig(palm=0.17), seq))                # 只有手掌、沒有區域：不擋
 
 
 def test_the_calibrated_keyboard_band_pauses_a_typing_hand():

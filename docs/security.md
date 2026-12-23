@@ -175,34 +175,42 @@ GestureToy 是一個**會在你電腦上執行指令、送快捷鍵、開程式*
 
 ## 實驗室：空中滑鼠（`gesture_toy/lab/air_mouse.py`、`gesture_toy/platform/mouse.py`）
 
-開著的時候**你的食指就是滑鼠：它可以點到任何東西**（包括「刪除」「送出」）。所以：
+開著的時候**你的手就是滑鼠：它可以點到任何東西**（包括「刪除」「送出」）。所以：
 
 - **預設關**（`[air_mouse] enabled = false`）。打開之後還要再按一下才開始：全域快捷鍵（預設 Ctrl+Alt+M，只有打開了才註冊）、
   或設定「實驗室」那一頁的「開始」（`POST /api/lab/air-mouse`，只收 `{"on": bool}`）。手勢、HTTP 都不能指定游標去哪、點哪。
 - **一定看得到它開著**：開始時把啟動器叫出來，最上面一條橫幅＋停止鍵——在動＝紅黃色會閃的「空中滑鼠開啟中」，
   暫停＝灰藍色的「暫停中：手回到鏡頭前就繼續」（還開著：停止鍵、Esc 照樣在）；收成右邊一條時那一條變色（在動紅黃、暫停黃灰）。
-- **手離開鏡頭＝暫停，不是停**（擁有者：手放下休息、換位置之後要能接著用）。暫停中不動、不點；不見的那一格**馬上放開按著的鍵**
-  （拖曳到一半＝放開）、取消還沒送出的點擊（`test_losing_the_hand_mid_drag_releases_the_button_immediately`、
-  `test_losing_the_hand_pauses_instead_of_turning_it_off`）。手回來先等 0.4 秒（不動、不點），然後從游標現在的位置接著走、不跳；
-  **回來的時候還捏著的那一次捏不算**，放開再捏才算（`test_a_pinch_held_when_the_hand_comes_back_does_not_count_until_pinched_again`、
-  `test_a_tracking_blip_ends_the_drag_and_the_held_pinch_does_not_resume_it`）。要「很久沒手就關掉」：`idle_off` 分鐘（預設 0＝不關）。
-  舊設定檔的 `lost_stop` 照收、不用（以前的範例設定都寫了 3 秒，照搬就是要改掉的行為）。
+  Windows 上游標旁還有光圈（P3 畫、`[air_mouse] overlay`；空中滑鼠用 `halo_state()` 說現在是什麼樣子）。
+- **手在不在只問 presence**（P1，docs/presence.md）：手離開鏡頭、握拳、讓位、系統暫停＝暫停（不是停），沒有手的那一格
+  **馬上放開按著的鍵**、取消還沒送出的點擊、停掉捲動的慣性（`tests/test_air_mouse.py::test_losing_the_hand_releases_the_button_the_same_frame_and_pauses`）。
+  回來先對位 0.4 秒（不動、不點），然後從游標現在的位置接著走、不跳；**回來的時候還捏著的那一次不算**（食指 presence 管、
+  中指空中滑鼠自己再看一次：`tests/test_mouse_buttons.py::test_coming_back_with_the_middle_finger_pinched_needs_a_release`）。
+  拖曳中追蹤閃了：最多 1 秒照樣按著、游標定住，回來還捏著就接著拖（presence 的拖曳寬限＋`AirMouse.regrab`）。
+  要「很久沒手就關掉」：`idle_off` 分鐘（預設 0＝不關）。舊設定檔的 `lost_stop` 照收、不用。
 - **停下來的方法很多，而且馬上停**：Esc（開著的時候註冊成全域快捷鍵，停了就放掉，Esc 回到原本的用途）、Ctrl+Alt+M、雙手張開停住
-  （那一下只停空中滑鼠，不會同時把手勢鎖上）、橫幅的「停止」、手勢鎖鎖上、設定裡關掉、錄自訂手勢、鏡頭關了或壞了、
-  結束 GestureToy、滑鼠送不出去（例如前景是系統管理員的視窗）、`idle_off`。**停的時候一定先放開按著的鍵**
-  （`test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button`：每一種都測）。
-- **不會亂點**（數字寫死在程式裡，不給調）：手剛進畫面或剛回來 0.4 秒內、指尖或手掌在畫面邊上 4% 以內（正在進來或離開，
-  橫幅同時提示「快出畫面了」）的捏不點；點擊等 0.1 秒才送出，這段時間手不見了就取消；**一組**點擊之間至少隔 0.35 秒（拖曳的按下也算一次）。
-  一組＝一下，或連按兩下：第二下在系統的連按兩下時間內（`GetDoubleClickTime`）、送在第一下的同一個點，第三下一定是新的一組
-  （`test_a_quick_double_pinch_is_a_double_click_at_the_same_point`、`test_a_third_rapid_pinch_starts_a_new_group_that_waits_for_the_gap`）。
-  3 秒內最多按下 6 次，第 7 次不送、自動暫停一下（`test_clicking_too_fast_pauses_for_a_moment`）。
-  其他：`test_no_click_right_after_the_hand_enters_the_frame`、`test_no_click_at_the_edge_of_the_frame_and_it_warns_first`、
-  `test_click_is_cancelled_when_the_hand_leaves_right_after`、`test_clicks_are_rate_limited`。
+  （那一下只停空中滑鼠，不會同時把手勢鎖上）、橫幅的「停止」、手勢鎖鎖上、設定裡關掉、錄自訂手勢、鏡頭關了或壞了、鎖定或睡眠（P3）、
+  結束 GestureToy、滑鼠送不出去、`idle_off`。**停的時候一定先放開按著的鍵**
+  （`tests/test_nav_runtime.py::test_every_explicit_stop_turns_it_off_and_lets_go_of_the_button`：每一種都測）。
+- **不會亂點、不會按錯鍵**（數字寫死在 `lab/air_mouse.py`，不給調；v040-experience.md 9.1 的「寧可漏、不可錯鍵」）：
+  - **延後按下**：捏的那一刻什麼鍵都不送；放開才點（再等 0.1 秒，手不見了就取消）、移出 0.25 個手掌的死區才按下去拖。
+    捏住不動不會按住任何鍵（`test_nothing_is_pressed_while_the_pinch_is_held_still`）。
+  - **哪一根要贏得明顯**：拇指碰到的那一根要比另外每一根近 1.5 倍以上、別根也沒碰到，開頭 0.1 秒每一格都要是同一根；
+    分不清楚＝什麼都不送（`test_a_thumb_between_two_fingers_sends_nothing_and_says_so`；1000 次食指捏 0 次右鍵、1000 次中指捏 0 次左鍵：
+    `test_a_thousand_index_pinches_never_send_right_or_middle`、`test_a_thousand_middle_pinches_never_send_left`、A17）。
+  - 不點的時候：手剛進畫面或剛回來（對位中）、指尖或手掌在畫面邊上 4% 以內（橫幅同時提示「快出畫面了」）、手在動（> 1.5 個手掌／秒）、
+    手指一直在碰（1 秒內兩次沒變成點擊的碰到：打字、講話）、拇指只是靠著（拿手機、杯子：碰著的中位數 > 0.22 個手掌）。
+    日常動作開著空中滑鼠 13 分鐘：0 個按下（A4，`tests/test_everyday.py`）。
+  - **點擊群**：第 2、3 下在系統的連按兩下時間內（`GetDoubleClickTime`）、送在第一下的同一個點；群與群之間至少 0.35 秒
+    （`test_double_and_triple_clicks_land_on_the_first_point`）。3 秒內最多按下 6 次，第 7 次不送、自動暫停一下
+    （`test_clicking_too_fast_pauses_for_a_moment`）。拖曳放開要連續兩格都分開、最久按 30 秒。
+  - **按下之前問游標底下是不是系統管理員的視窗**（`Mouse.elevated_at` → P3 的 `platform.elevated_at`）：是＝不送、光圈說
+    「系統管理員：點不到」（Windows 會默默丟掉，不能假裝點到了；`test_an_elevated_window_under_the_cursor_gets_no_press`）。
 - 控制游標的那隻手不觸發任何手勢；空中滑鼠開著（含暫停）時不導覽工具列；錄自訂手勢時自動停。
 - **平台層才動游標**：`platform/mouse.py`。Windows：`SendInput` 的 `MOUSEINPUT`（絕對座標、`MOUSEEVENTF_VIRTUALDESK`、
-  per-monitor DPI 讀螢幕大小；結構大小在 Linux 上測）；手回來時用 `GetCursorPos` **讀**游標在哪（只讀，從那裡接著走）；
-  其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
-- 影像的規矩照舊：空中滑鼠只用 21 個點裡的指尖、指根、手掌中心；設定頁的預覽一樣只畫點。
+  per-monitor DPI 讀螢幕大小；滾輪可以小於一格、水平捲動用 `MOUSEEVENTF_HWHEEL`；結構大小在 Linux 上測）；手回來時用 `GetCursorPos`
+  **讀**游標在哪（只讀，從那裡接著走）；其他系統與測試只記錄（`DryRunMouse`）；macOS 是還沒做的 stub。
+- 影像的規矩照舊：空中滑鼠只用 21 個點裡的指尖、指根、手掌中心、拇指到指尖的距離；設定頁的預覽一樣只畫點。
 
 ## 媒體控制（`gesture_toy/media/`、`platform/media_smtc.py`、`platform/appwindows.py`）
 
@@ -423,7 +431,52 @@ v0.4.0 的每一包從自己的檔接進 runtime 與 server（`gesture_toy/hooks
 
 ### 我的東西（P9，`myfiles.py`，`/api/myfiles/`）
 
-（還沒有路由。）**沒有任何端點收路徑**：選檔視窗回傳一次性的票、用票複製；`@files/…` 解析後一定在 `paths.files_dir()` 裡（v040-experience.md 7.6）。
+「我的東西」把人選的檔**複製**進 `%APPDATA%\GestureToy\files\<動作 id>\`（不是安裝資料夾：升級會整個換掉；解除安裝預設保留，
+`/DELETEUSERDATA` 或人按「是」才連 `files\` 一起刪），或「只連過去」（設定檔寫原本的路徑，跟以前一樣）。這是 GestureToy 第一個**讀任意檔案**的地方，所以：
+
+- **路徑不從網頁請求來。** 選檔視窗（server 這邊開系統的視窗）或原生視窗的拖放只給網頁一張**一次性的票**（`secrets.token_urlsafe`、
+  只在記憶體、5 分鐘、用一次就丟、綁用途：加進來／匯入）。複製、取代、匯入都只收票；**每一條路由只收寫明的欄位**，多一個（`path`、`source`…）就 422
+  （`tests/test_myfiles.py::test_no_myfiles_route_accepts_a_path_from_the_request`）。路徑會**回給**網頁（顯示、「只連過去」要寫進設定檔），
+  但網頁送回來的路徑一律不讀、不複製。
+- **拖放**：WebView2 裡頁面的 JS 拿不到檔案的完整路徑；pywebview 在 Python 這一側從 WebView2 的 `CoreWebView2File` 拿到、放在 drop 事件的
+  `pywebviewFullPath`。`myfiles.py` 在原生視窗載入時掛 DOM 的 `drop` 事件（每次頁面載入換掉舊的，不會掛兩次），拿到就換成票、送
+  `myfiles` 事件（`op: dropped`）。瀏覽器外殼沒有這條路：拖檔案進來退回「選檔案」。
+- **`@files/…` 的檢查只在 `myfiles.split_ref`**（設定檔的驗證器、`config.expand_path` 都叫它）：剛好兩段（資料夾＝動作 id 那一套字、
+  不能用 `.` 結尾；檔名一定是 `safe_name` 洗過的樣子：沒有 `\ / : * ? " < > |`、控制字元、看不見的方向字元、結尾的點與空白、
+  `CON` 之類的保留名，最多 120 字）、`..` 一律拒絕、解析後一定在 `files_dir()` 裡、不在 `.trash` 裡（跟圖示、備份同一套「解析後在資料夾裡」）。
+  `:` 不收也擋掉了 NTFS 的資料流（`x.txt:stream`）。
+- **複製只是複製**：Python 一塊一塊讀寫（不叫 shell、不解壓縮、不讀內容、不執行、不開），上限 2 GB（50 MB 以上先說、500 MB 以上預設改「只連過去」），
+  複製前看剩多少空間，先寫 `.gt-part-*.tmp` 再改名（取消、失敗不留半個檔），可以取消。**加的時候絕不執行、不開**；要按了那一格才開（跟以前一樣只用 id）。
+- **會執行的檔案**（`myfiles.EXEC_EXTS`：`.exe .bat .cmd .ps1 .lnk .vbs .js .msi .scr .com .hta .reg .url` 等）：預設「只連過去」；要複製，
+  請求要帶 `exec_ok: true`（畫面上多勾一行「我知道這是一個程式，按了就會執行」），沒帶就 422、票不用掉。精靈裡從「選檔案」或拖放進來的程式，
+  連「只連過去」也要先勾那一行才存（「選一個程式」本來就是在選程式，只提醒）。
+- **下載標記（Mark-of-the-Web）一起帶過去**：原本的檔有 `Zone.Identifier` 資料流就原樣寫到暫存檔上再改名（`platform/motw.py`，Unicode 路徑）；
+  從 .zip 匯入的檔蓋上 .zip 自己的標記。複製一份不會幫下載來的程式洗掉 SmartScreen 的警告。
+- **拿掉不是馬上刪**：搬進 `files/.trash/<時間>-<亂數>/<資料夾>/<檔名>`，30 天後或按「清空」才刪；還原舊的備份、設定又指到它時自己搬回來。
+  只搬沒有別的工具在用的檔；「清掉沒有工具在用的」只動 `files/<資料夾>/<檔名>` 這一層（資料夾名不合格的、你自己放的不碰）。
+- **匯入的 .zip**：也是用票選的。任何一個項目跑出資料夾（`../`、絕對路徑、`\`、磁碟代號、`:`）**整包拒絕**；只認得 `actions.toml`、
+  `files/<資料夾>/<檔名>`、`icons/<雜湊>.<副檔名>`、`gestures/<id>.json`，其他略過；每個檔名都洗過、目的地一定在 `files_dir()` 裡；
+  實際解出來比宣告的大＝不收（zip bomb）；總大小超過 1 GB 要再確認、超過 4 GB 不收；會執行的檔預設不勾。設定的部分走 `settings.Store.apply_import`
+  （同一個驗證器、要版本、先備份）；圖示過 `icons.IconStore.save`（看檔頭、SVG 白名單）；手勢過 `CustomGesture.from_json`、已經有的不蓋。
+- **log 只寫動作 id**：不寫檔名、路徑（P11 的 Redactor 也會洗）。
+- **假的選檔視窗**（`GESTURE_TOY_FAKE_PICK`，端到端測試用）**只在 dry-run** 有用：真的平台一律是系統的視窗。
+
+路由（`myfiles.MyFilesExt.ROUTES`）：
+
+- `GET /api/myfiles/state`：只讀。每一個開檔案的工具：複製的那一份在哪（`%APPDATA%` 縮寫）、多大、什麼時候複製的、從哪裡複製來的、找不找得到；
+  總大小、沒有工具在用的、垃圾桶。不收參數、不寫檔、不執行。
+- `POST /api/myfiles/pick`：`{"kind": "file|folder|program|import"}`。開系統的選檔視窗；選了＝回一張票＋檔名、大小、是不是程式、建議複製還是連過去。不讀內容、不開、不執行。
+- `POST /api/myfiles/add`：`{"ticket", "id", "exec_ok"}`。用票複製進 `files/<id>/`（id 過動作 id 的正則、不能是保留的前綴；別的工具在用那個資料夾就加 `-2`），
+  回 `@files/…`。**不寫設定檔**：設定照樣由網頁送核心的 `POST /api/settings/apply`（精靈的那一批 ops）。
+- `POST /api/myfiles/cancel`：`{"id"}`。取消那個工具正在複製的檔。
+- `POST /api/myfiles/replace`：`{"id", "ticket", "rev", "exec_ok"}`。換成新的版本：先看版本、用票複製、改那個動作的 `path`／`source`
+  （`settings.Store.apply`：驗證器、版本、備份）、舊的進 `.trash`。
+- `POST /api/myfiles/remove`：`{"id", "rev", "delete_copy"}`。拿掉這個工具（`settings.Store` 的 `delete_action`）；`delete_copy` 才把那一份搬進 `.trash`。
+- `POST /api/myfiles/reveal`：`{}` 或 `{"id"}`。在檔案總管打開「我的東西」的資料夾或那個工具的檔所在的資料夾——位置從設定檔算、一定是資料夾，這條路不開檔案。
+- `POST /api/myfiles/clean`、`POST /api/myfiles/trash/empty`：不收參數。沒有工具在用的搬進 `.trash`／清空 `.trash`（只動 `files/` 裡）。
+- `GET /api/myfiles/export`：只讀。`actions.toml`＋用到的 `files/`＋用到的自己上傳的圖示＋自己錄的手勢打成 .zip（暫存資料夾，送完就刪）。
+- `POST /api/myfiles/import/preview`：`{"ticket"}`（匯入用的票）。只看不寫：.zip 裡有什麼、設定會怎麼變。
+- `POST /api/myfiles/import/apply`：`{"ticket", "rev", "files", "big_ok"}`。`files` 是 .zip 裡要解開的項目名——只能是那個 .zip 自己有的，對不上的略過；不是路徑。
 
 ### 紀錄與隱私（P11，`history.py`，`/api/history/`）
 

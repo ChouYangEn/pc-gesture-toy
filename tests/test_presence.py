@@ -37,7 +37,8 @@ type = "hotkey"
 label = "播放"
 keys = ["playpause"]
 """
-AIR = MINI + "\n[air_mouse]\nenabled = true\n"
+# 固定增益（約 0.3.0 的手感：一個鏡頭畫面寬≈一個螢幕寬）：這裡測的是手的狀態，軌跡的幅度照舊（增益曲線是 P2 的 test_cursor_realism）
+AIR = MINI + "\n[air_mouse]\nenabled = true\ngain = [0.02, 0.02, 10.0, 3.5]\n"
 
 
 # ---------------------------------------------------------------- 共用
@@ -266,7 +267,8 @@ def test_6_fist_is_a_clutch(air):
 
 def test_7_a_short_fist_is_not_leaving_and_a_pinch_is_not_a_fist(air):
     seq = frames2([(0.6, {R: ((0.5, 0.5), None, "open")}), (0.2, {R: ((0.5, 0.5), None, "fist")}),
-                   (0.3, {R: ((0.5, 0.5), None, "open")}), (0.8, {R: ((0.5, 0.5), None, "pinch")})])
+                   (0.3, {R: ((0.5, 0.5), None, "open")}), (0.4, {R: ((0.5, 0.5), None, "pinch")}),
+                   (0.4, {R: ((0.5, 0.5), (0.55, 0.5), "pinch")})])  # P2：延後按下，捏住移出死區才是拖曳
     watch: list = []
     feed(air, seq, watch)
     assert all(w[1]["state"] == "engaged" for w in watch if w[0] >= 0.45)
@@ -698,10 +700,21 @@ def scaled(seq, k):
     return out
 
 
+FACE_CAL = '\n[presence]\nface_zone = [0.30, 0.0, 0.70, 0.45]\n'  # 校正過的臉的區域
+
+
+def test_face_guard_needs_a_calibrated_zone():
+    """沒校正（不知道臉在哪裡）：畫面上半部中間（往上滑的終點）不擋。"""
+    p = Presence()
+    drive(p, [(3.0, {R: ((0.5, 0.6), None, "open")})])
+    out = drive(p, [(1.0, {R: ((0.5, 0.25), None, "open")})], t0=3.1, size=PALM * 0.7)
+    assert out[-1][2][R] != "face"
+
+
 def test_touching_the_face_is_busy_but_the_same_move_elsewhere_is_not(tmp_path, platform):
     """手從中間移到頭的區域、縮小到 0.7 倍、做捏的形狀（抓頭髮）→ 0 個點擊；同一段在區域外、大小正常 → 會點。"""
     def run(zone_y, k):
-        r = make(tmp_path / f"{zone_y}-{k}", platform)
+        r = make(tmp_path / f"{zone_y}-{k}", platform, AIR + FACE_CAL)  # 碰臉只在校正過、知道臉在哪裡時才擋
         try:
             r.air_mouse_set(True)
             settle = frames2([(3.0, {R: ((0.5, 0.6), None, "open")})])
@@ -745,7 +758,7 @@ def test_the_camera_moving_does_not_move_the_cursor_or_fire(tmp_path, platform):
 
 
 def test_after_touching_the_face_the_cursor_continues_from_where_it_stopped(tmp_path, platform):
-    r = make(tmp_path, platform)
+    r = make(tmp_path, platform, AIR + FACE_CAL)
     try:
         r.air_mouse_set(True)
         settle = frames2([(3.0, {R: ((0.5, 0.6), None, "open")})])
@@ -775,7 +788,7 @@ def test_face_guard_can_be_turned_off():
 def test_low_confidence_and_flipping_hands_are_busy():
     p = Presence()
     drive(p, [(0.6, {R: ((0.5, 0.6), None, "open")})])
-    f = replace(hand(0.5, 0.6, PALM, handedness=R), score=0.4)
+    f = replace(hand(0.5, 0.6, PALM, handedness=R), score=0.2)
     p.update(0.7, {R: f}, ctx())
     assert p.tracks[R].occupied == "unsure" and p.skip(R) == "unsure"
     p2 = Presence()
@@ -787,7 +800,7 @@ def test_low_confidence_and_flipping_hands_are_busy():
 def test_busy_clears_only_after_it_stopped_for_a_while():
     p = Presence()
     drive(p, [(0.6, {R: ((0.5, 0.6), None, "open")})])
-    p.update(0.7, {R: replace(hand(0.5, 0.6, PALM, handedness=R), score=0.4)}, ctx())
+    p.update(0.7, {R: replace(hand(0.5, 0.6, PALM, handedness=R), score=0.2)}, ctx())
     out = drive(p, [(0.5, {R: ((0.5, 0.6), None, "open")})], t0=0.73)
     cleared = next(t for t, _st, occ in out if not occ[R])
     assert cleared - 0.73 >= pm.OCCUPIED_CLEAR - 0.04
@@ -797,7 +810,7 @@ def test_size_far_off_the_usual_is_busy():
     p = Presence()
     drive(p, [(3.0, {R: ((0.5, 0.6), None, "open")})])
     assert p.tracks[R].median == pytest.approx(PALM, rel=0.05)
-    out = drive(p, [(0.3, {R: ((0.5, 0.6), None, "open")})], t0=3.1, size=PALM * 1.8)
+    out = drive(p, [(0.3, {R: ((0.5, 0.6), None, "open")})], t0=3.1, size=PALM * 2.8)
     assert out[-1][2][R] == "size" and p.skip(R) == "hand_size"
     # 慢慢往前靠（10 秒裡）：中位數跟上，不算
     p2 = Presence()
@@ -847,7 +860,7 @@ def test_a_far_hand_cannot_take_over_after_you_leave(tmp_path, platform, ignore,
         seq = frames2([(2.0, {R: ((0.6, 0.5), None, "open")}), (0.6, {})])
         feed(r, seq)
         n = len(r.air.mouse.calls)
-        far = [(t, [hand(x, 0.45, PALM * 0.5, handedness=L)])
+        far = [(t, [hand(x, 0.45, PALM * 0.35, handedness=L)])
                for (t, _), x in zip(frames2([(1.5, {})], t0=end_of(seq)), (0.3 + i * 0.002 for i in range(60)))]
         feed(r, far)
         assert (pres(r)["hand"] == L) is takes
@@ -863,7 +876,7 @@ def test_far_hands_do_not_fire_gestures_while_you_are_there(tmp_path, platform):
         got = capture(r)
         seq = []
         for t, hs in frames2([(4.0, {R: ((0.6, 0.5), None, "open")})]):
-            extra = [hand(0.3, 0.4, PALM * 0.5, pose="fist", handedness=L)] if t > 1.0 else []
+            extra = [hand(0.3, 0.4, PALM * 0.35, pose="fist", handedness=L)] if t > 1.0 else []
             seq.append((t, hs + extra))
         feed(r, seq)
         fists = [e for e in got if e["type"] == "gesture" and e["gesture"] == "pose.fist" and e["hand"] == L]
@@ -976,4 +989,4 @@ def test_leaving(pt, vel, want):
 def test_the_numbers_are_the_documented_ones():
     assert (pm.LOST_GRACE, pm.SETTLE, pm.FIST_HOLD, pm.DRAG_GRACE, pm.EDGE_EXIT, pm.REGRAB) == (0.3, 0.4, 0.3, 1.0, 0.3, 1.5)
     assert (pm.EDGE_WARN, pm.EDGE_BLOCK, pm.OWNER_GRACE, pm.YIELD_PX, pm.YIELD_QUIET) == (0.08, 0.04, 0.5, 8.0, 1.0)
-    assert math.isclose(pm.FAR_HAND, 0.6) and pm.SIZE_BAND == (0.6, 1.6)
+    assert math.isclose(pm.FAR_HAND, 0.45) and pm.SIZE_BAND == (0.4, 2.5) and math.isclose(pm.LOW_SCORE, 0.35)
