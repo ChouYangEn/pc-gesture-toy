@@ -805,11 +805,12 @@ def test_iss_version_and_file_name_come_from_one_place():
         assert want in ps1, want
 
 
-def test_installer_version_is_0_4_0_dev():
-    """0.4.0 的開發中版本（發版時才改成 0.4.0）：PEP 440 的預發行，CI 照樣建成 draft（ci_report.release-kind）。"""
+def test_installer_version_is_0_4_1():
+    """0.4.1：8 fps 與左右手的修正（docs/research.md「8 fps、左右手一直換、要等好幾秒」）。0.4.0 之後的都是公開的 prerelease
+    （ci_report.release-kind）；版本只在 pyproject.toml＝__init__.py。"""
     import gesture_toy
 
-    assert gesture_toy.__version__ == "0.4.0"
+    assert gesture_toy.__version__ == "0.4.1"
 
 
 def test_build_ps1_derives_a_numeric_windows_version_from_pep440():

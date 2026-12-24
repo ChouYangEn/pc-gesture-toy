@@ -38,7 +38,7 @@ Windows 上的「生活啟動器」：貼在螢幕右邊的一排發光的球，
   `start /wait "" "%LOCALAPPDATA%\Programs\GestureToy\GestureToy.exe" --selftest %TEMP%\gesturetoy-selftest.txt`，
   再打開那個檔案看 `[XX]` 的行。
 
-## 0.4.0 之後修的（擁有者：「只有 8 fps」「左右手一直換」「要等好幾秒」）
+## 0.4.1 修了什麼（擁有者：「只有 8 fps」「左右手一直換」「要等好幾秒」）
 
 - **鏡頭回到 30 fps**：0.3.0～0.4.0 自動挑大小時「寬畫面優先」，從 1280×720 試起；DirectShow 又把要的 MJPG 蓋掉，
   720p 變成沒壓縮的 **8 fps**（不是房間暗）。現在從 **640×360** 試起（一樣完整的 16:9 視野；手部模型本來就只吃 640 寬），
