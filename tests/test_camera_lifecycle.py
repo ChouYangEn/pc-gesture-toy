@@ -23,6 +23,7 @@ v0.4.0（P13，計畫 4.5、4.10、驗收 A11）：**鏡頭執行緒丟任何例
 
 from __future__ import annotations
 
+import re
 import sys
 import threading
 import time
@@ -442,7 +443,9 @@ def test_720p_gets_mjpg_on_directshow_because_mjpg_is_asked_for_last(bench):
     w, cap = run_until_watching(bench, sink, os_name="nt")
     try:
         assert cap.api == cv2.CAP_DSHOW and cap.mode == (1280, 720) and cap.fourcc == cameramod.MJPG
-        assert cap.rate() == 30.0 and sink.last[1].startswith("整個畫面 1280×720（16:9，寬視野） · 30 fps")
+        assert cap.rate() == 30.0 and sink.last[1].startswith("整個畫面 1280×720（16:9，寬視野） · ")
+        # 量到的 fps 跟著機器的計時走（Windows CI 量到 32）：只看夠快，不看剛好幾格
+        assert int(re.search(r"· (\d+) fps", sink.last[1]).group(1)) >= cameramod.MIN_FPS, sink.last[1]
     finally:
         stop(w)
 
@@ -457,7 +460,7 @@ def test_a_fast_4_3_beats_an_8_fps_16_9(bench):
     try:
         assert cap.mode == (640, 480)
         msg = sink.last[1]
-        assert msg.startswith("整個畫面 640×480（4:3）") and "16:9 只有 8 fps，改用比較快的 640×480" in msg
+        assert msg.startswith("整個畫面 640×480（4:3）") and re.search(r"16:9 只有 \d+ fps，改用比較快的 640×480", msg), msg
     finally:
         stop(w)
 
