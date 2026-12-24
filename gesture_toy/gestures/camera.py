@@ -69,8 +69,9 @@ PROBE_SECONDS = 3.0             # 打開之後在這麼久之內讀得到一格�
 SAMPLE_FRAMES = 8               # 試一個大小時再多讀幾格量 fps
 SAMPLE_SECONDS = 0.8            # 量 fps 最多花這麼久
 SAMPLE_WARMUP = 0.25            # 換了大小之後頭幾格常常特別慢（驅動、自動曝光還在調）：這麼久之內的不算進 fps
-# 房間暗的時候，很多鏡頭為了亮會把快門拉長，fps 掉到 8～15（2026-12-23 擁有者的鏡頭：1280×720 只有 8 fps）。
-# 自動挑完大小還是不夠快，就改用固定的快門：2^-5 秒＝1/32 秒，最多 30 fps；畫面暗一點，手的骨架照樣認得出來。
+# 房間暗的時候，很多鏡頭為了亮會把快門拉長，fps 掉到 8～15。自動挑完大小還是不夠快，就改用固定的快門：
+# 2^-5 秒＝1/32 秒，最多 30 fps；畫面暗一點，手的骨架照樣認得出來。
+# （2026-12-23 擁有者的「1280×720 · 8 fps」其實不是暗：是 DirectShow 的 MJPG 被蓋掉、720p 沒壓縮——見 _apply。）
 AUTO_EXPOSURE_MANUAL = 0.25     # DirectShow 的 CAP_PROP_AUTO_EXPOSURE：0.25＝手動、0.75＝自動
 AUTO_EXPOSURE_AUTO = 0.75
 FAST_EXPOSURE = -5
@@ -84,11 +85,15 @@ STIR_LEVEL = 36                 # 一個點（B＋G＋R，0～765）變了這麼
 STIR_POINTS = 3                 # 至少這麼多個點動了＝畫面動了（手伸進來）
 ONE_HAND_NOTE = "只看一隻手（[camera] num_hands = 1）：雙手手勢不會觸發"
 
-# 畫面大小（docs/gestures.md「鏡頭的視野」）：[camera] width／height 沒寫或 0＝自動，用鏡頭最寬的視野。
-# 16:9 的鏡頭要 4:3（640×480）時常常從感光元件中間切一塊，左右少掉四分之一，手很快就出了畫面——所以自動從 16:9 試起。
-AUTO_MODES = ((1280, 720), (960, 540), (848, 480), (640, 360))
+# 畫面大小（docs/gestures.md「鏡頭的視野」）：[camera] width／height 沒寫或 0＝自動。
+# **先求快，再求寬，再求小**（2026-12-23 擁有者：「整個畫面現在只有八 FPS」「寧可弄小一點，讓它的速度一樣」）：
+# - MediaPipe 只吃 INFER_WIDTH（640）寬：比 640 寬的畫面只是多花 USB 頻寬、解壓縮、縮小，偵測範圍一樣（research.md）。
+#   所以從最小的 16:9（640×360，完整視野、不用壓縮也有 30 fps）試起，大的只在小的拿不到時才用。
+# - 16:9 的鏡頭要 4:3（640×480）時常常從中間切一塊（左右少四分之一）；但 8 fps 的寬畫面根本滑不成，
+#   所以 16:9 都不夠快時，夠快的 4:3 贏（0.2.0 就是 640×480、30 fps）。
+AUTO_MODES = ((640, 360), (848, 480), (960, 540), (1280, 720))
 LEGACY_SIZE = (640, 480)  # 舊版內建的預設：設定檔裡還是這一組就當自動（真的要小畫面寫 640×360，一樣是完整視野）
-MIN_FPS = 20              # 自動挑大小時要這麼快才算夠（滑動要看得到過程）；不夠就換小一點的 16:9
+MIN_FPS = 20              # 自動挑大小時要這麼快才算夠（滑動要看得到過程）；不夠就換下一個
 WIDE_ASPECT = 1.6         # 寬高比到這裡＝寬畫面（16:9、16:10）
 MJPG = ord("M") | (ord("J") << 8) | (ord("P") << 16) | (ord("G") << 24)  # FOURCC：大畫面要壓縮才有 30 fps
 EXPLORE_BACKENDS = ("CAP_DSHOW", "CAP_MSMF")  # 自動時這兩個只給窄畫面，就比一比誰的好
@@ -281,9 +286,15 @@ class Shot:
     def wide(self) -> bool:
         return self.height > 0 and self.width / self.height >= WIDE_ASPECT
 
+    @property
+    def good(self) -> bool:
+        """寬畫面、而且夠快：自動挑到這樣的就不用再試了。"""
+        return self.wide and self.fps >= MIN_FPS
+
     def rank(self) -> tuple:
-        """越大越好：寬畫面優先，再來是夠不夠快，再來是 fps（不夠快的時候）、大小。"""
-        return (self.wide, self.fps >= MIN_FPS, min(self.fps, MIN_FPS), self.width * self.height)
+        """越大越好：**夠快優先**（8 fps 的寬畫面滑不成），再來是寬畫面，再來是 fps（不夠快的時候），
+        最後是寬度離 :data:`INFER_WIDTH` 近的（再寬只是多花力氣，MediaPipe 一樣縮到 640）。"""
+        return (self.fps >= MIN_FPS, self.wide, min(self.fps, MIN_FPS), -abs(self.width - INFER_WIDTH))
 
 
 def backends(os_name: str = os.name) -> tuple[str, ...]:
@@ -778,9 +789,7 @@ class CameraWorker(threading.Thread):
     def _configure(self, cap, label: str):
         """挑畫面大小（盡力而為：鏡頭不接受就用它給的），回傳 ``(Shot, 給人看的一句話)``；讀不到畫面回傳 ``(None, "")``。
 
-        - 自動（``[camera] width／height`` 沒寫、0，或舊版預設的 640×480）：照 :data:`AUTO_MODES` 從大的 16:9 試起，
-          第一個「寬畫面、夠快」的就用；都不夠就挑最好的（寬的優先，再來是 fps、大小）。**要完整的視野**：
-          16:9 的鏡頭給 4:3 常常是從中間切出來的，手很快就出了畫面。
+        - 自動（``[camera] width／height`` 沒寫、0，或舊版預設的 640×480）：:meth:`_auto_size`。
         - 指定了大小：就用那個。已經是那個大小就一個 set 都不送（DirectShow 每改一次都要重建一次，擁有者的例外就丟在這裡）。
         """
         s = self.settings
@@ -799,7 +808,13 @@ class CameraWorker(threading.Thread):
                 return shot, (f"{shot.width}×{shot.height} 是設定裡指定的：16:9 的鏡頭給 4:3 常常是從中間切的，視野比較窄"
                               "（刪掉 [camera] width／height 就用最寬的）")
             return shot, ""
+        return self._auto_size(cap, label)
+
+    def _auto_size(self, cap, label: str):
+        """自動挑大小：照 :data:`AUTO_MODES`（小的 16:9 先）一個一個試，第一個「寬畫面、夠快」（:attr:`Shot.good`）的就用；
+        都不夠就挑 :meth:`Shot.rank` 最好的（夠快的優先）。還是不夠快（暗的房間）再試固定快門（:meth:`_fast_shutter`）。"""
         best = None
+        wide_fps = 0.0  # 試過的寬畫面最快幾 fps（最後用的是 4:3 時，狀態說為什麼）
         for size in AUTO_MODES:
             if self.stopping:
                 return None, ""
@@ -809,27 +824,30 @@ class CameraWorker(threading.Thread):
                     continue  # 這個大小鏡頭直接拒絕（丟例外）：下一個
                 applied = True
             shot = self._sample(cap)
-            if shot is not None and shot.wide and shot.fps < MIN_FPS and not applied:
-                if not self._apply(cap, size, label):  # 本來就是這個大小但太慢：要 MJPG 再試一次
+            if shot is not None and shot.fps < MIN_FPS and not applied:
+                if not self._apply(cap, size, label):  # 一打開就是這個大小但太慢：要 30 fps（大畫面要 MJPG）再試一次
                     shot = self._sample(cap) or shot
             if shot is None:
                 continue
+            if shot.wide:
+                wide_fps = max(wide_fps, shot.fps)
             if best is None or shot.rank() > best[0].rank():
                 best = (shot, size)
-            if shot.wide and shot.fps >= MIN_FPS:
+            if shot.good:
                 break
         if best is None:  # 一個都不行：用鏡頭自己的
             shot = self._sample(cap)
-            return (shot, "") if shot is None else (shot, self._auto_note(shot))
-        shot, size = best
-        if self._size_now(cap) != size:  # 最好的不是最後試的那一個：換回去
-            self._apply(cap, size, label)
+            return (shot, "") if shot is None else (shot, self._auto_note(shot, wide_fps))
+        shot, _ = best
+        real = (shot.width, shot.height)  # 鏡頭真的給的（要 640×360 給 640×480 的鏡頭：換回去要的是 640×480）
+        if self._size_now(cap) != real:  # 最好的不是最後試的那一個：換回去
+            self._apply(cap, real, label)
             shot = self._sample(cap) or shot
         if shot.fps and shot.fps < MIN_FPS:
             faster = self._fast_shutter(cap, label, shot)
             if faster is not None:
                 return faster, ""
-        return shot, self._auto_note(shot)
+        return shot, self._auto_note(shot, wide_fps)
 
     def _fast_shutter(self, cap, label: str, slow: "Shot") -> "Shot | None":
         """太慢（多半是房間暗、自動曝光把快門拉長）：改成固定的快快門再量一次；夠快就留著，不夠快就還原成自動。"""
@@ -857,7 +875,9 @@ class CameraWorker(threading.Thread):
         return None
 
     @staticmethod
-    def _auto_note(shot: "Shot") -> str:
+    def _auto_note(shot: "Shot", wide_fps: float = 0.0) -> str:
+        if not shot.wide and wide_fps:
+            return f"16:9 只有 {wide_fps:.0f} fps，改用比較快的 {shot.width}×{shot.height}（兩邊可能被切掉一點）"
         if not shot.wide:
             return "這支鏡頭沒有給 16:9：如果它是寬螢幕的鏡頭，兩邊被切掉了，視野比較窄"
         if shot.fps and shot.fps < MIN_FPS:
@@ -875,16 +895,19 @@ class CameraWorker(threading.Thread):
         return out[0], out[1]
 
     def _apply(self, cap, size: tuple[int, int], label: str) -> list[str]:
-        """送出一組大小（寬高一起：DirectShow 要兩個都設了才真的換）＋30 fps；大畫面先要 MJPG（沒壓縮的 720p
-        在 USB 2.0 上常常只有 5～10 fps）。每個 set 都可能丟例外：記一行、繼續。回傳被拒絕的是寬還是高。"""
+        """送出一組大小（寬高一起：DirectShow 要兩個都設了才真的換）＋30 fps，大畫面**最後**要 MJPG（沒壓縮的 720p
+        在 USB 2.0 上只有 5～10 fps）。每個 set 都可能丟例外：記一行、繼續。回傳被拒絕的是寬還是高。
+
+        **順序很重要**（OpenCV 的 DirectShow，cap_dshow.cpp）：設了高、或改了 fps，它都會用預設的格式清單重新接一次鏡頭，
+        清單裡沒壓縮的 YUY2 排在 MJPG 前面——先要的 MJPG 就這樣被蓋掉了（0.3.0～0.4.0 的 720p 只有 8 fps 就是這樣）。
+        MJPG 放在最後，它是在已經換好的大小上換格式。Media Foundation 不管 FOURCC（它自己挑 fps 最接近 30 的格式）。"""
         cv2 = self._cv2
         err = _cv2_error(cv2)
         w, h = size
-        props = []
+        props = [(cv2.CAP_PROP_FRAME_WIDTH, w, "寬"), (cv2.CAP_PROP_FRAME_HEIGHT, h, "高"), (cv2.CAP_PROP_FPS, FPS, "fps")]
         fourcc = getattr(cv2, "CAP_PROP_FOURCC", None)
         if fourcc is not None and w * h > 640 * 480:
             props.append((fourcc, MJPG, "MJPG"))
-        props += [(cv2.CAP_PROP_FRAME_WIDTH, w, "寬"), (cv2.CAP_PROP_FRAME_HEIGHT, h, "高"), (cv2.CAP_PROP_FPS, FPS, "fps")]
         refused = []
         for prop, value, what in props:
             try:

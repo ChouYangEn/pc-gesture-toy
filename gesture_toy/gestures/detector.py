@@ -171,6 +171,9 @@ class GestureDetector:
 
         if self.state == "cooldown" and t >= self._cooldown_until:
             self.state = "idle"
+            if self._hold:  # 冷卻中已經停住的那一段（_prehold）：接著算，不從頭來
+                self.state = "arming"
+                events.append(Event("arming", t))
         if self.state == "armed" and t > self._armed_until and not self._finishing(t):
             miss = self._judge.timeout_miss() if self._judge is not None else None
             self._to_idle()
@@ -204,6 +207,7 @@ class GestureDetector:
         x, y = self._smooth
 
         if self.state == "cooldown":
+            self._prehold(t, x, y, hand, teleport)
             return events
         if teleport:
             # 追蹤跳到別處：武裝中的軌跡從這裡重來，正在停住的重來
@@ -256,6 +260,21 @@ class GestureDetector:
     def _start_hold(self, t: float, x: float, y: float, hand: HandFrame) -> None:
         self._hold = [(t, x, y)]
         self._hold_sizes = [hand.palm_size]
+
+    def _prehold(self, t: float, x: float, y: float, hand: HandFrame, teleport: bool) -> None:
+        """冷卻中：張開手掌停住的時間先算著（跟手勢庫的 ``ClutchMotions._prehold`` 同一條規則：冷卻一結束、停夠了就武裝）。"""
+        if teleport or not hand.is_open_palm(self.cfg.require_thumb):
+            self._hold.clear()
+            self._hold_sizes.clear()
+            return
+        if self._hold:
+            mx = sum(h[1] for h in self._hold) / len(self._hold)
+            my = sum(h[2] for h in self._hold) / len(self._hold)
+            if math.hypot(x - mx, y - my) <= self.cfg.still_tolerance * statistics.median(self._hold_sizes):
+                self._hold.append((t, x, y))
+                self._hold_sizes.append(hand.palm_size)
+                return
+        self._start_hold(t, x, y, hand)
 
     def _check_early(self, t: float, raw: tuple[float, float], events: list[Event]) -> None:
         """還沒解鎖就滑了：停住被「動」打斷之後不久，手走了一筆的距離。"""
@@ -343,6 +362,9 @@ class GestureDetector:
             if self.state == "arming":
                 self._to_idle()
                 events.append(Event("cancel", t, reason="lost"))
+            elif self.state == "cooldown":  # 冷卻中停住的那一段（_prehold）：手走了就不算
+                self._hold.clear()
+                self._hold_sizes.clear()
             elif self.state == "armed" and self._judge is not None and not self._restart_judge:
                 # 手離開畫面：軌跡作廢，免得從旁邊再進來被當成滑動（武裝本身留到時間到）
                 v = self._judge.lost()

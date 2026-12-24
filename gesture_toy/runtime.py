@@ -47,6 +47,7 @@ WINDOW_TITLE = "GestureToy ✦ Launcher"  # 跟 web/index.html 的 <title> 一�
 DOCK_WAIT = 20.0               # 開瀏覽器之後最多等幾秒，等視窗出現再把它貼到右邊
 DETECTOR_PUSH_INTERVAL = 0.1   # 偵測器狀態最多 10 次／秒推給網頁
 LANDMARK_PUSH_INTERVAL = 1 / 15  # 骨架最多 15 次／秒
+PUSH_SLACK = 0.004             # 比上面早這麼多也算到了：30 fps 的兩格是 0.0666…，差一點點就要等第三格（骨架只剩 10 次／秒）
 CUSTOM_NAME_MAX = 24             # 自訂手勢的名字最多幾個字
 CAMERA_JOIN_TIMEOUT = 3.0        # 關／重開鏡頭時等舊的執行緒放開裝置多久（卡在驅動裡的話，新的會在 DEVICE_GATE 前等它）
 # 工具列導覽的這幾個動作＝那隻手真的在操作工具列（還沒動過的捏讓給手勢庫，所以 start 不算）：它進行中的武裝作廢
@@ -686,9 +687,10 @@ class Runtime:
             cooling = [e for e in lib_events if e.name == "clutch" and e.phase == "end" and e.data.get("reason") == "spent"
                        and e.data.get("cooling")]
             # 給網頁的快照最多 10 次／秒、骨架最多 15 次／秒：不推的那一格不算（鏡頭可能每秒 30 格）
-            push = bool(events or fired) or t - self._last_detector_push >= DETECTOR_PUSH_INTERVAL
+            push = bool(events or fired) or t - self._last_detector_push >= DETECTOR_PUSH_INTERVAL - PUSH_SLACK
             n_hands = len(self.detector.last) if self.config.camera.preview or self.panel != "none" else 0
-            draw = n_hands > 0 and (t - self._last_landmark_push >= LANDMARK_PUSH_INTERVAL or n_hands != self._n_hands)
+            draw = n_hands > 0 and (t - self._last_landmark_push >= LANDMARK_PUSH_INTERVAL - PUSH_SLACK
+                                    or n_hands != self._n_hands)
             snap = self.detector.snapshot(t) if push or draw else {}
             if push:
                 snap["lib"] = self.engine.snapshot()

@@ -216,6 +216,25 @@ def test_rearm_after_cooldown_allows_next_gesture():
     assert gestures(ev) == ["swipe_right", "swipe_left"]
 
 
+def test_holding_still_during_the_cooldown_counts_toward_the_next_arm():
+    """2026-12-23 擁有者：「要等好幾秒才能夠執行下一個動作」。觸發之後停著不動：冷卻（0.8 秒）一結束就武裝好，
+    不是再等 0.5 秒（同一隻手連續兩下最快從 1.3 秒變 0.8 秒）。跟手勢庫（``ClutchMotions._prehold``）同一條規則。"""
+    cfg = DetectorConfig(cooldown=0.8, arm_hold=0.5)
+    seq = frames([(1.0, (0.3, 0.5), None, "open"), (0.15, (0.3, 0.5), (0.7, 0.5), "open"),
+                  (1.2, (0.7, 0.5), None, "open")])
+    det, ev = run(seq, cfg)
+    fired = next(e.t for e in ev if e.kind == "gesture")
+    armed = [e.t for e in ev if e.kind == "armed" and e.t > fired]
+    assert armed and armed[0] - fired <= cfg.cooldown + 0.1, (fired, armed)
+    # 冷卻中手在動（收手、還沒停）：從停住的那一刻才開始算
+    seq = frames([(1.0, (0.3, 0.5), None, "open"), (0.15, (0.3, 0.5), (0.7, 0.5), "open"),
+                  (0.7, (0.7, 0.5), (0.3, 0.5), "open"), (1.2, (0.3, 0.5), None, "open")])
+    det, ev = run(seq, cfg)
+    fired = next(e.t for e in ev if e.kind == "gesture")
+    armed = [e.t for e in ev if e.kind == "armed" and e.t > fired]
+    assert gestures(ev) == ["swipe_right"] and armed[0] - fired >= 0.15 + 0.7 + cfg.arm_hold - 0.1
+
+
 # ---------------------------------------------------------------- 掉格、模糊、跳動
 
 def test_dropped_frames_mid_swipe_still_count():

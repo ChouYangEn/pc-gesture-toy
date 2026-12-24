@@ -98,6 +98,8 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   （`SwipeJudge`：手勢庫與偵測器共用，練習場說的原因跟真的觸發一致）；
   能綁的名字、舊名字（`swipe_up` → `motion.swipe_up`、`both_palms` → `two.both_open`）只在 `gestures/registry.py`
   （設定畫面、驗證器、模擬都讀它）；手勢庫不是執行緒安全的：鏡頭執行緒與 server 執行緒共用 `runtime._det_lock`；
+  **哪一隻手**（同一隻手一直是同一個名字）只在 `hands.Identity`：看位置接續，MediaPipe 的左右手是每一格各自猜的、手一動就常說反，
+  只在手慢、連續說反 0.5 秒才改名（`tests/test_hands.py`、`realistic.flip_labels`；mirror 時對調是用官方照片實測過的，別再翻）；
   查綁定只在 `Config.resolve_binding(手勢, 手)`（先 `left.`／`right.`，再不分手）；動作怎麼執行只在 `actions.py`＋`platform/`；
   設定的驗證只在 `config.py`（錯誤一次列完、帶位置與「是不是打錯字」）；
   **用手操作工具列**（捏住上下選、快速捏一下進入、左右換頁；放開本身什麼都不做）只在 `gestures/navigator.py`：它**不執行動作**，只送 `nav` 事件，
@@ -118,6 +120,7 @@ Windows 上的「生活啟動器」MVP：一個 Python 行程＝本機 web serve
   東西放在哪裡（唯讀資源、你的設定、本機狀態；原始碼與打包好的 exe 不一樣）只在 `paths.py`——
   **exe 不准把任何東西寫在自己旁邊**：設定在 `%APPDATA%\GestureToy`、狀態在 `%LOCALAPPDATA%\GestureToy`（→ docs/build.md）。
 - 手勢的數字（門檻、時間）是 `DetectorConfig` 的預設值，使用者可以在 `[gestures]` 覆寫（武裝、四個滑動、`both_hold`）；
+  觸發後冷卻中停住的時間先算著（`_prehold`：偵測器與手勢庫同一條，連續兩下 0.8 秒、不是 1.3 秒；被工具列打斷的不算）；
   滑動那幾個數字的起點是 `[gestures] sensitivity`（easy｜normal｜strict，`detector.PRESETS`；預設 easy）。
   逐個手勢的在 `[gestures.params]`（手勢庫的 `validate_overrides` 檢查）。改預設值要跑 `test_detector.py`、`test_library_*.py`
   與 `test_swipe_realism.py`（比較像真人的滑動的成功率下限、日常動作的誤觸上限；數字用 `python -m gesture_toy.gestures.swipelab` 量）。
@@ -243,7 +246,9 @@ node tools/screenshots.cjs             # 重拍 docs/screenshots/（需要 Node�
 - 滑動好不好滑：`tests/test_swipe_realism.py`（`library/realistic.py` 的真人滑動＋鏡頭模型，`swipelab` 走鏡頭的路）；
   鏡頭偵測範圍與左右手：`tests/test_camera_coverage.py`（兩隻手、整個畫面、mirror 開關的左右手綁定）。
   鏡頭的生命週期：`tests/test_camera_lifecycle.py`（假的 OpenCV：一次只有一個執行緒拿著鏡頭、OpenCV 丟例外撐得住、
-  後端退路 DirectShow → Media Foundation、自動挑最寬的 16:9、舊的 640×480 當成自動）。
+  後端退路 DirectShow → Media Foundation、舊的 640×480 當成自動）。**鏡頭先求快**（2026-12-23 擁有者：「只有八 FPS」）：
+  自動從 640×360 試起、夠快的優先（8 fps 的寬畫面輸給 30 fps 的 4:3）、MJPG 最後設（OpenCV 的 DirectShow 改大小、fps 都會用
+  沒壓縮的格式重接）——假鏡頭照真的 DirectShow 重接（`FakeCap._renegotiate`），**別把它改回「設了就一直在」**，那正是 8 fps 沒被抓到的原因。
 - 網頁端到端：`tests/e2e/e2e.cjs`（`tests/test_e2e.py` 叫它；`GESTURE_TOY_E2E=1` 才跑、沒有 Chromium 自動 skip）：真的起 dry-run 的
   GestureToy（鏡頭關、`--fake-camera` 各一份），點遍球、設定的每一種動作與流程、手勢分頁、練習場、手勢盒、小地圖、錄自訂手勢、
   用手操作工具列（nav 事件從頁面的 EventSource 注入）、實驗室；**主控台錯誤一律算失敗**（故意要 409／422 的那一步用 `allow()`）。

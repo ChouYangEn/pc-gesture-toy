@@ -66,6 +66,23 @@ def test_python_pipeline_fits_in_a_frame(tmp_path, platform, panel):
         rt.shutdown()
 
 
+@pytest.mark.parametrize("fps", [30, 15])
+def test_a_30_fps_camera_gets_the_full_skeleton_rate(tmp_path, platform, fps):
+    """30 fps 的兩格是 0.0666…（比 1/15 少一點點）：以前要等第三格，骨架只有 10 次／秒、快照 7.5 次／秒，畫面看起來一頓一頓的。"""
+    rt = make_rt(tmp_path, platform)
+    got: list[dict] = []
+    rt.hub.publish = got.append
+    try:
+        for t, hands in frames2([(4.0, {"right": ((0.4, 0.5), (0.6, 0.55), "fist")})], fps=fps):
+            rt._on_frame(t, hands)
+        marks = len([e for e in got if e["type"] == "landmarks"])
+        det = len([e for e in got if e["type"] == "detector"])
+        assert marks >= 4 * min(15, fps) - 2, marks
+        assert det >= 4 * fps / math.ceil(fps / 10 - 1e-6) - 2, det  # 30 fps：每 3 格（10 次／秒）；15 fps：每 2 格
+    finally:
+        rt.shutdown()
+
+
 def test_snapshots_are_built_only_when_they_are_sent(tmp_path, platform):
     """給網頁的偵測器快照最多 10 次／秒、骨架最多 15 次／秒，跟鏡頭的 fps 無關；不送的那一格不算快照。"""
     rt = make_rt(tmp_path, platform)

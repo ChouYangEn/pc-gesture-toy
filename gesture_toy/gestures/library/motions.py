@@ -113,6 +113,7 @@ class ClutchMotions:
         self.sizes_track: deque = deque()  # (t, x, y, palm)：推／拉
         self.smooth: tuple[float, float] | None = None
         self.blocked_until = -math.inf
+        self.prehold = False               # 冷卻中可以先算停住（自己剛觸發過；被別的事打斷的不行，_prehold）
         self.not_open_since: float | None = None
         self.first_missing = True
         self.restart_judge = False
@@ -130,6 +131,7 @@ class ClutchMotions:
     def consumed_by_fire(self, t: float, slot: Slot, ctx, own: bool) -> None:
         self._to_idle(t, slot, ctx, "fired" if own else "consumed")
         self.blocked_until = t + ctx.cfg.clutch_cooldown
+        self.prehold = own
 
     def snapshot(self, t: float, ctx) -> dict:
         snap: dict = {"state": self.state}
@@ -172,6 +174,8 @@ class ClutchMotions:
             a = ema_weight(cfg.smoothing, slot.gap_before)  # 照時間（不是照格數）：鏡頭掉到 15 fps 也一樣
             self.smooth = (a * raw[0] + (1 - a) * self.smooth[0], a * raw[1] + (1 - a) * self.smooth[1])
         if t < self.blocked_until:
+            if self.prehold:
+                self._prehold(t, slot, ctx)
             return
         if slot.teleport:
             self.sizes_track.clear()
@@ -212,6 +216,7 @@ class ClutchMotions:
             # cooling＝有開、只是冷卻中（runtime 記一行「被略過：還在冷卻」）
             self._to_idle(t, slot, ctx, "spent", gesture=gid, cooling=ctx.on(gid))
             self.blocked_until = t + ctx.cfg.clutch_cooldown
+            self.prehold = False
 
     def _push_pull(self, t: float, slot: Slot, ctx, raw, palm: float) -> None:
         for gid, grow in (("motion.push", True), ("motion.pull", False)):
@@ -236,6 +241,29 @@ class ClutchMotions:
         self.hold = [(t, self.smooth[0], self.smooth[1])]
         self.sizes = [g.palm]
 
+    def _prehold(self, t: float, slot: Slot, ctx) -> None:
+        """冷卻中：不會武裝、不會觸發，但張開手掌停住的時間**先算著**（2026-12-23 擁有者：「要等好幾秒才能執行下一個動作」）。
+        以前停住要等冷卻結束才開始算：同一隻手連續兩下至少 ``cooldown + arm_hold``（1.3 秒）；現在冷卻一結束、停夠了就武裝
+        （約 0.8 秒）。冷卻本身不變：0.8 秒內一樣不會再觸發，收手的那一下也一樣不算（沒武裝）。
+        只在**自己剛觸發過**時（``prehold``）：被別的事打斷的（捏住操作工具列，``engine.interrupt``）照舊等冷卻結束才算——
+        放開之後停著看工具列的那一段不是武裝（``tests/test_nav_runtime.py``）。"""
+        g = slot.geom
+        if not self._is_open(slot, ctx) or slot.gap_before > ctx.cfg.lost_grace or slot.teleport:
+            self.hold.clear()
+            self.sizes.clear()
+            return
+        x, y = self.smooth
+        if not self.hold:
+            self._start_hold(t, g)
+            return
+        mx = sum(h[1] for h in self.hold) / len(self.hold)
+        my = sum(h[2] for h in self.hold) / len(self.hold)
+        if math.hypot(x - mx, y - my) > ctx.cfg.clutch_still * statistics.median(self.sizes):
+            self._start_hold(t, g)
+            return
+        self.hold.append((t, x, y))
+        self.sizes.append(g.palm)
+
     def _arming(self, t: float, slot: Slot, ctx, raw) -> None:
         cfg = ctx.cfg
         g = slot.geom
@@ -244,14 +272,18 @@ class ClutchMotions:
                 self.not_open_since = t
             if self.state == "arming" and t - self.not_open_since > cfg.flicker_grace:
                 self._to_idle(t, slot, ctx, "not_open")
+            elif self.state == "idle" and self.hold:  # 冷卻中停住的那一段（_prehold）：手合起來就不算了
+                self.hold.clear()
+                self.sizes.clear()
             return
         self.not_open_since = None
         x, y = self.smooth
         if self.state == "idle":
             self.state = "arming"
-            self._start_hold(t, g)
             ctx.emit("clutch", slot.name, 1.0, "start", {"state": "arming"}, t)
-            return
+            if not self.hold or t - self.hold[-1][0] > cfg.lost_grace:  # 冷卻中停住的那一段照算（_prehold）
+                self._start_hold(t, g)
+                return
         mx = sum(h[1] for h in self.hold) / len(self.hold)
         my = sum(h[2] for h in self.hold) / len(self.hold)
         if math.hypot(x - mx, y - my) > cfg.clutch_still * statistics.median(self.sizes):
@@ -287,6 +319,9 @@ class ClutchMotions:
             self.smooth = None
             if self.state == "arming":
                 self._to_idle(t, slot, ctx, "lost")
+            elif self.state == "idle" and self.hold:  # 冷卻中停住的那一段（_prehold）：手走了就不算
+                self.hold.clear()
+                self.sizes.clear()
             elif self.state == "armed" and not self.restart_judge:
                 # 手離開畫面：軌跡作廢，免得從旁邊再進來被當成滑動（武裝本身留到時間到）
                 self.sizes_track.clear()
